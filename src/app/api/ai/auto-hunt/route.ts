@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
 import { canAssignLeads } from '@/lib/auth';
@@ -6,11 +7,15 @@ import { saveAutoHuntedLeads } from '@/lib/auto-hunter-save';
 import { db } from '@/lib/db';
 import type { AutoHuntChannel, AutoHuntResponse, ServiceLine } from '@/lib/types';
 
-export const maxDuration = 60;
+// Vercel Hobby & Pro with Fluid Compute support up to 300s (Hobby ceiling)
+export const maxDuration = 300;
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
+
+  const runId = `hunt_${crypto.randomUUID().slice(0, 8)}`;
+  const routeStart = Date.now();
 
   try {
     const body = (await req.json()) as {
@@ -51,6 +56,7 @@ export async function POST(req: NextRequest) {
     const existingCompanies = await db.listCompanies();
 
     const huntResult = await runMultiChannelAutoHunt({
+      runId,
       apiKey,
       model,
       prompt,
@@ -63,7 +69,10 @@ export async function POST(req: NextRequest) {
     });
 
     let autoSaved: AutoHuntResponse['auto_saved'];
+    let savingMs = 0;
+
     if (body.auto_save_mode === 'auto_add_pipeline' && huntResult.leads.length > 0) {
+      const saveStart = Date.now();
       const ownerId =
         body.assign_owner_id !== undefined && canAssignLeads(user)
           ? body.assign_owner_id
@@ -76,6 +85,7 @@ export async function POST(req: NextRequest) {
         promptSummary: prompt,
       });
 
+      savingMs = Date.now() - saveStart;
       autoSaved = {
         companiesCreated: saved.companiesCreated,
         contactsCreated: saved.contactsCreated,
@@ -83,11 +93,54 @@ export async function POST(req: NextRequest) {
         skippedDuplicates:
           saved.skippedDuplicates + huntResult.leads.filter((l) => l.is_duplicate).length,
       };
+
+      console.info(
+        '[auto-hunt]',
+        JSON.stringify({
+          run_id: runId,
+          phase: 'saving',
+          elapsed_ms: savingMs,
+          ...autoSaved,
+        })
+      );
     }
 
+    const totalMs = Date.now() - routeStart;
+    const timings = {
+      ...huntResult.timings,
+      saving_ms: savingMs,
+      total_ms: totalMs,
+    };
+
+    console.info(
+      '[auto-hunt]',
+      JSON.stringify({
+        run_id: runId,
+        phase: 'complete',
+        partial: huntResult.partial,
+        leads_count: huntResult.leads.length,
+        planning_ms: timings.planning_ms,
+        channels_ms: timings.channels_ms,
+        website_crawl_ms: timings.website_crawl_ms,
+        saving_ms: timings.saving_ms,
+        total_ms: timings.total_ms,
+        channel_outcomes: huntResult.channel_outcomes.map((c) => ({
+          channel: c.channel,
+          status: c.status,
+          count: c.count,
+          elapsed_ms: c.elapsed_ms,
+        })),
+      })
+    );
+
     const payload: AutoHuntResponse = {
+      run_id: runId,
+      partial: huntResult.partial,
+      warnings: huntResult.warnings,
       plan: huntResult.plan,
+      channel_outcomes: huntResult.channel_outcomes,
       channel_stats: huntResult.channel_stats,
+      timings,
       leads: huntResult.leads,
       model,
       grounded: huntResult.grounded,
@@ -96,7 +149,12 @@ export async function POST(req: NextRequest) {
 
     return jsonOk(payload);
   } catch (err) {
+    const totalMs = Date.now() - routeStart;
     const message = err instanceof Error ? err.message : 'Multi-channel auto-scrape failed.';
-    return jsonError(message, 500);
+    console.error(
+      '[auto-hunt]',
+      JSON.stringify({ run_id: runId, phase: 'error', elapsed_ms: totalMs, error: message })
+    );
+    return jsonError(message, 500, { run_id: runId, elapsed_ms: totalMs });
   }
 }

@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import AcesLoader from './AcesLoader';
+import { postScrapeJson } from '@/lib/scrape-client';
 import {
   addDaysIsoDate,
   CHANNEL_LABEL_MAP,
@@ -465,28 +466,21 @@ export default function CompaniesView({
     setScrapedResult(null);
     setScraping(true);
     try {
-      const res = await fetch('/api/ai/scrape', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          url: scrapeUrl.trim(),
-          platform: scrapePlatform,
-          pastedText: scrapePastedText.trim() || undefined,
-          providerPreference: scrapeProvider,
-        }),
+      const res = await postScrapeJson<{ result: ScrapedWebsiteResult }>('/api/ai/scrape', {
+        url: scrapeUrl.trim(),
+        platform: scrapePlatform,
+        pastedText: scrapePastedText.trim() || undefined,
+        providerPreference: scrapeProvider,
       });
-      const json = await res.json();
       if (!res.ok) {
-        setScrapeErr(json.error || 'Scrape failed.');
+        setScrapeErr(res.error);
         return;
       }
-      const result = json.result as ScrapedWebsiteResult;
+      const result = res.data.result;
       setScrapedResult(result);
       setDraftChannel(result.draft_outreach?.channel || 'email');
       setDraftSubject(result.draft_outreach?.subject || '');
       setDraftBody(result.draft_outreach?.body || '');
-    } catch {
-      setScrapeErr('Network error while extracting lead data.');
     } finally {
       setScraping(false);
     }

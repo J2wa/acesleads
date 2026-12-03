@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import AcesLoader from './AcesLoader';
+import { postScrapeJson } from '@/lib/scrape-client';
 import {
   formatCurrency,
   formatRelativeDate,
@@ -96,6 +97,7 @@ export default function DiscoveryView({
   const [huntOwnerId, setHuntOwnerId] = useState(currentUser.id);
   const [hunting, setHunting] = useState(false);
   const [huntErr, setHuntErr] = useState('');
+  const [huntUnconfirmedSave, setHuntUnconfirmedSave] = useState(false);
   const [huntResult, setHuntResult] = useState<AutoHuntResponse | null>(null);
   const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
   const [savedLeadIds, setSavedLeadIds] = useState<string[]>([]);
@@ -169,16 +171,16 @@ export default function DiscoveryView({
     e.preventDefault();
     if (!huntPrompt.trim()) return;
     setHuntErr('');
+    setHuntUnconfirmedSave(false);
     setHunting(true);
     setHuntResult(null);
     setSelectedLeadIds([]);
     setSavedLeadIds([]);
 
     try {
-      const res = await fetch('/api/ai/auto-hunt', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const result = await postScrapeJson<AutoHuntResponse>(
+        '/api/ai/auto-hunt',
+        {
           prompt: huntPrompt.trim(),
           channels: huntChannels,
           service_line: huntServiceLine,
@@ -187,31 +189,34 @@ export default function DiscoveryView({
           deep_scrape_websites: deepScrapeWebsites,
           auto_save_mode: autoSaveMode,
           assign_owner_id: canAssign ? huntOwnerId : currentUser.id,
-        }),
-      });
-      const json = (await res.json()) as AutoHuntResponse & { error?: string };
-      if (!res.ok) {
-        setHuntErr(json.error || 'Auto-scrape failed.');
+        },
+        { autoSaveRequested: autoSaveMode === 'auto_add_pipeline' }
+      );
+
+      if (!result.ok) {
+        setHuntErr(result.error);
+        setHuntUnconfirmedSave(result.unconfirmedSave);
         return;
       }
 
+      const json = result.data;
       setHuntResult(json);
 
       if (json.auto_saved) {
         setSavedLeadIds(json.leads.filter((l) => !l.is_duplicate).map((l) => l.id));
         await onRefreshWorkspace();
         onToast(
-          `Auto-scraped & added ${json.auto_saved.companiesCreated} companies, ${json.auto_saved.contactsCreated} contacts & ${json.auto_saved.opportunitiesCreated} pipeline opportunities.`
+          `Confirmed saved: ${json.auto_saved.companiesCreated} companies, ${json.auto_saved.contactsCreated} contacts & ${json.auto_saved.opportunitiesCreated} pipeline opportunities.`
         );
       } else {
         const freshIds = json.leads.filter((l) => !l.is_duplicate).map((l) => l.id);
         setSelectedLeadIds(freshIds);
         onToast(
-          `Found ${json.leads.length} matching businesses across ${huntChannels.join(', ')}.`
+          json.partial
+            ? `Returned ${json.leads.length} partial results (one or more channels stalled — see warning above).`
+            : `Found ${json.leads.length} matching businesses across ${huntChannels.join(', ')}.`
         );
       }
-    } catch {
-      setHuntErr('Network error while running multi-channel auto-scrape.');
     } finally {
       setHunting(false);
     }
@@ -674,19 +679,80 @@ export default function DiscoveryView({
         )}
 
         {huntErr && (
-          <div className="banner banner-danger" style={{ marginTop: 12 }}>
-            {huntErr}
+          <div
+            className="banner banner-danger"
+            style={{
+              marginTop: 12,
+              flexDirection: 'column',
+              alignItems: 'flex-start',
+              gap: 8,
+            }}
+          >
+            <div>
+              <strong>{huntErr}</strong>
+            </div>
+            {huntUnconfirmedSave && (
+              <div
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'rgba(255, 255, 255, 0.72)',
+                  border: '1px solid rgba(200, 45, 70, 0.25)',
+                  fontSize: 12.5,
+                  color: 'var(--ink)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <span>
+                  <strong>Unconfirmed save:</strong> Auto-add to pipeline was enabled, so some leads
+                  may have already been saved on the server before this failure. Refresh and check
+                  Companies / Pipeline before retrying.
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={async () => {
+                    await onRefreshWorkspace();
+                    onToast('Refreshed workspace — check Companies & Pipeline for any saved leads.');
+                  }}
+                >
+                  Refresh &amp; Check Saved Leads
+                </button>
+              </div>
+            )}
           </div>
         )}
 
         {/* ==================== LIVE AUTO-SCRAPE RESULTS ==================== */}
         {huntResult && (
           <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {huntResult.warnings && huntResult.warnings.length > 0 && (
+              <div
+                className="banner banner-warn"
+                style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
+              >
+                <strong>
+                  Partial results preserved ({huntResult.leads.length} lead
+                  {huntResult.leads.length === 1 ? '' : 's'} returned):
+                </strong>
+                {huntResult.warnings.map((w, idx) => (
+                  <div key={idx} style={{ fontSize: 12.5 }}>
+                    • {w}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {huntResult.auto_saved && (
               <div className="banner banner-ok">
                 <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
                 <span>
-                  <strong>Auto-added to CRM:</strong>{' '}
+                  <strong>Confirmed saved to CRM:</strong>{' '}
                   {huntResult.auto_saved.companiesCreated} companies,{' '}
                   {huntResult.auto_saved.contactsCreated} contacts, and{' '}
                   {huntResult.auto_saved.opportunitiesCreated} pipeline opportunities created
@@ -710,19 +776,51 @@ export default function DiscoveryView({
                   marginBottom: 8,
                 }}
               >
-                <strong style={{ fontSize: 14, color: 'var(--ink)' }}>
-                  Gemini Scraping Plan &amp; Channel Results
-                </strong>
+                <div>
+                  <strong style={{ fontSize: 14, color: 'var(--ink)' }}>
+                    Gemini Scraping Plan &amp; Channel Results
+                  </strong>
+                  {huntResult.run_id && (
+                    <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                      Run {huntResult.run_id} · Plan {(huntResult.timings.planning_ms / 1000).toFixed(1)}s ·
+                      Crawl {(huntResult.timings.website_crawl_ms / 1000).toFixed(1)}s
+                      {huntResult.timings.saving_ms > 0
+                        ? ` · Save ${(huntResult.timings.saving_ms / 1000).toFixed(1)}s`
+                        : ''}{' '}
+                      · Total {(huntResult.timings.total_ms / 1000).toFixed(1)}s
+                    </div>
+                  )}
+                </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <span className="pill pill-blue mono" style={{ fontSize: 11 }}>
-                    Google: {huntResult.channel_stats.google}
-                  </span>
-                  <span className="pill pill-blue mono" style={{ fontSize: 11 }}>
-                    Facebook: {huntResult.channel_stats.facebook}
-                  </span>
-                  <span className="pill pill-blue mono" style={{ fontSize: 11 }}>
-                    Instagram: {huntResult.channel_stats.instagram}
-                  </span>
+                  {(huntResult.channel_outcomes || []).map((co) => {
+                    const label =
+                      co.channel === 'google'
+                        ? 'Google'
+                        : co.channel === 'facebook'
+                          ? 'Facebook'
+                          : 'Instagram';
+                    const pillClass =
+                      co.status === 'completed'
+                        ? 'pill-blue'
+                        : co.status === 'timed_out'
+                          ? 'pill-warn'
+                          : 'pill-danger';
+                    return (
+                      <span
+                        key={co.channel}
+                        className={`pill ${pillClass} mono`}
+                        style={{ fontSize: 11 }}
+                        title={co.error || `${label} completed in ${(co.elapsed_ms / 1000).toFixed(1)}s`}
+                      >
+                        {label}:{' '}
+                        {co.status === 'completed'
+                          ? `${co.count} (${(co.elapsed_ms / 1000).toFixed(1)}s)`
+                          : co.status === 'timed_out'
+                            ? `Timed out (${(co.elapsed_ms / 1000).toFixed(1)}s)`
+                            : 'Failed'}
+                      </span>
+                    );
+                  })}
                   <span className="pill pill-ok mono" style={{ fontSize: 11 }}>
                     Websites Crawled: {huntResult.channel_stats.websites_crawled}
                   </span>

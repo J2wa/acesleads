@@ -363,8 +363,32 @@ export interface AutoHuntedLead {
   } | null;
 }
 
+export type AutoHuntChannelStatus = 'completed' | 'timed_out' | 'failed';
+
+export interface AutoHuntChannelOutcome {
+  channel: AutoHuntChannel;
+  status: AutoHuntChannelStatus;
+  count: number;
+  elapsed_ms: number;
+  grounded: boolean;
+  error?: string;
+}
+
+export interface AutoHuntTimings {
+  planning_ms: number;
+  channels_ms: number;
+  website_crawl_ms: number;
+  saving_ms: number;
+  total_ms: number;
+  channels: Partial<Record<AutoHuntChannel, AutoHuntChannelOutcome>>;
+}
+
 export interface AutoHuntResponse {
+  run_id: string;
+  partial: boolean;
+  warnings: string[];
   plan: AutoHuntPlan;
+  channel_outcomes: AutoHuntChannelOutcome[];
   channel_stats: {
     google: number;
     facebook: number;
@@ -372,6 +396,7 @@ export interface AutoHuntResponse {
     websites_crawled: number;
     live_emails_found: number;
   };
+  timings: AutoHuntTimings;
   leads: AutoHuntedLead[];
   model: string;
   grounded: boolean;

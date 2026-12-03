@@ -16,6 +16,9 @@ import type {
   SocialScrapeProviderPreference,
 } from '@/lib/types';
 
+// Vercel Hobby & Pro with Fluid Compute support up to 300s
+export const maxDuration = 300;
+
 export async function POST(req: NextRequest) {
   const { errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;

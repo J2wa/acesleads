@@ -2,11 +2,13 @@ import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 import { normalizeDomain, normalizeEmail } from './constants';
 import { buildFallbackScrapeDraft } from './gemini';
-import { scrapeWebsiteUrl } from './scraper';
+import { scrapeWebsiteUrl, type RawScrapedSite } from './scraper';
 import type {
   AutoHuntChannel,
+  AutoHuntChannelOutcome,
   AutoHuntedLead,
   AutoHuntPlan,
+  AutoHuntTimings,
   Company,
   FitTier,
   OutreachChannel,
@@ -30,6 +32,81 @@ const VALID_OUTREACH_CHANNELS: OutreachChannel[] = [
   'vendor_application',
   'meeting',
 ];
+
+const CHANNEL_DISPLAY: Record<AutoHuntChannel, string> = {
+  google: 'Google Search',
+  facebook: 'Facebook',
+  instagram: 'Instagram',
+};
+
+export interface AutoHuntBudgets {
+  /** Overall run ceiling before reserving time to save & return (default 240s inside 300s Fluid Compute limit). */
+  totalBudgetMs?: number;
+  /** Time reserved at the end for saving & response serialization (default 25s). */
+  reserveForSaveMs?: number;
+  /** Cancellable deadline for Gemini query planning (default 20s; falls back to deterministic queries). */
+  planningTimeoutMs?: number;
+  /** Cancellable deadline for each individual channel (Google / Facebook / Instagram) (default 55s). */
+  channelTimeoutMs?: number;
+  /** Per-site crawl timeout (default 6s). */
+  websiteCrawlPerSiteMs?: number;
+  /** Total ceiling for parallel website crawling phase (default 20s). */
+  websiteCrawlBudgetMs?: number;
+}
+
+const DEFAULT_BUDGETS: Required<AutoHuntBudgets> = {
+  totalBudgetMs: 240_000,
+  reserveForSaveMs: 25_000,
+  planningTimeoutMs: 20_000,
+  channelTimeoutMs: 55_000,
+  websiteCrawlPerSiteMs: 6_000,
+  websiteCrawlBudgetMs: 20_000,
+};
+
+export class DeadlineExceededError extends Error {
+  readonly timeoutMs: number;
+  readonly phase: string;
+  constructor(phase: string, timeoutMs: number) {
+    super(`${phase} timed out after ${(timeoutMs / 1000).toFixed(1)}s`);
+    this.name = 'DeadlineExceededError';
+    this.phase = phase;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+export async function withCancellableDeadline<T>(
+  timeoutMs: number,
+  phaseLabel: string,
+  fn: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const safeTimeout = Math.max(50, timeoutMs);
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new DeadlineExceededError(phaseLabel, safeTimeout));
+      reject(new DeadlineExceededError(phaseLabel, safeTimeout));
+    }, safeTimeout);
+  });
+
+  try {
+    return await Promise.race([fn(controller.signal), timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function isAbortOrDeadlineError(err: unknown): boolean {
+  if (err instanceof DeadlineExceededError) return true;
+  if (err && typeof err === 'object') {
+    const name = (err as { name?: string }).name || '';
+    const msg = (err as { message?: string }).message || '';
+    if (name === 'AbortError' || name === 'DeadlineExceededError') return true;
+    if (/abort|timed out|timeout/i.test(msg)) return true;
+  }
+  return false;
+}
 
 function extractJson<T>(raw: string): T {
   const cleaned = raw
@@ -57,20 +134,34 @@ function extractJson<T>(raw: string): T {
 async function generateWithGroundingFallback(
   ai: GoogleGenAI,
   model: string,
-  prompt: string
+  prompt: string,
+  abortSignal: AbortSignal
 ): Promise<{ text: string; grounded: boolean }> {
+  if (abortSignal.aborted) {
+    throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
+  }
+
   try {
     const groundedRes = await ai.models.generateContent({
       model,
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
+        abortSignal,
       },
     });
     const text = (groundedRes.text || '').trim();
     if (text) return { text, grounded: true };
-  } catch {
-    // Fallback to standard structured JSON generation if Google Search grounding is unavailable
+  } catch (err) {
+    // Do not retry if the deadline already aborted this channel!
+    if (abortSignal.aborted || isAbortOrDeadlineError(err)) {
+      throw err;
+    }
+    // Otherwise gracefully fallback to standard structured JSON generation if Google Search grounding is unavailable
+  }
+
+  if (abortSignal.aborted) {
+    throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
   }
 
   const stdRes = await ai.models.generateContent({
@@ -78,6 +169,7 @@ async function generateWithGroundingFallback(
     contents: prompt,
     config: {
       responseMimeType: 'application/json',
+      abortSignal,
     },
   });
   return { text: (stdRes.text || '').trim(), grounded: false };
@@ -106,6 +198,38 @@ function cleanSocialUrl(raw: string | undefined, platform: 'instagram' | 'facebo
     : `https://www.facebook.com/${handle}`;
 }
 
+export function buildDeterministicPlan(
+  requirementPrompt: string,
+  options: {
+    channels: AutoHuntChannel[];
+    region: string;
+  }
+): AutoHuntPlan {
+  const regionSuffix = options.region && options.region !== 'Global' ? ` ${options.region}` : '';
+  return {
+    summary: `Multi-channel prospect hunt for "${requirementPrompt}" across ${options.channels.join(', ')} (${options.region || 'Global'}).`,
+    ideal_customer_profile: `Companies & organizations matching "${requirementPrompt}" that benefit from ACES Intelligence data annotation, model evaluation, business systems, or AI agents.`,
+    google_queries: options.channels.includes('google')
+      ? [
+          `${requirementPrompt}${regionSuffix} companies partnership`,
+          `${requirementPrompt} AI startup vendor RFP contact`,
+        ]
+      : [],
+    facebook_queries: options.channels.includes('facebook')
+      ? [
+          `site:facebook.com ${requirementPrompt}${regionSuffix}`,
+          `site:facebook.com "${requirementPrompt}" official page`,
+        ]
+      : [],
+    instagram_queries: options.channels.includes('instagram')
+      ? [
+          `site:instagram.com ${requirementPrompt}${regionSuffix}`,
+          `site:instagram.com "${requirementPrompt}" startup OR company`,
+        ]
+      : [],
+  };
+}
+
 export async function planAutoHuntStrategy(
   apiKey: string,
   model: string,
@@ -114,32 +238,11 @@ export async function planAutoHuntStrategy(
     channels: AutoHuntChannel[];
     serviceLine: ServiceLine | 'auto';
     region: string;
+    timeoutMs?: number;
   }
 ): Promise<AutoHuntPlan> {
+  const fallback = buildDeterministicPlan(requirementPrompt, options);
   const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-
-  const fallback: AutoHuntPlan = {
-    summary: `Multi-channel prospect hunt for "${requirementPrompt}" across ${options.channels.join(', ')} (${options.region || 'Global'}).`,
-    ideal_customer_profile: `Companies & organizations matching "${requirementPrompt}" that benefit from ACES Intelligence data annotation, model evaluation, business systems, or AI agents.`,
-    google_queries: options.channels.includes('google')
-      ? [
-          `${requirementPrompt} ${options.region !== 'Global' ? options.region : ''} companies partnership`,
-          `${requirementPrompt} AI startup vendor RFP contact`,
-        ]
-      : [],
-    facebook_queries: options.channels.includes('facebook')
-      ? [
-          `site:facebook.com ${requirementPrompt} ${options.region !== 'Global' ? options.region : ''}`,
-          `site:facebook.com "${requirementPrompt}" official page`,
-        ]
-      : [],
-    instagram_queries: options.channels.includes('instagram')
-      ? [
-          `site:instagram.com ${requirementPrompt} ${options.region !== 'Global' ? options.region : ''}`,
-          `site:instagram.com "${requirementPrompt}" startup OR company`,
-        ]
-      : [],
-  };
 
   try {
     const prompt = `You are a lead-sourcing strategist for ACES Intelligence (acesintelligence.xyz — multimodal data annotation, RLHF/model evaluation, business systems, AI agents).
@@ -157,26 +260,38 @@ Construct a crisp multi-channel scraping plan. Return ONLY valid JSON:
   "instagram_queries": ["2-3 site:instagram.com queries to find relevant Instagram business accounts"]
 }`;
 
-    const res = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: { responseMimeType: 'application/json' },
-    });
+    const res = await withCancellableDeadline(
+      options.timeoutMs ?? DEFAULT_BUDGETS.planningTimeoutMs,
+      'Query planning',
+      (signal) =>
+        ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: { responseMimeType: 'application/json', abortSignal: signal },
+        })
+    );
+
     const parsed = extractJson<Partial<AutoHuntPlan>>(res.text || '{}');
     return {
       summary: parsed.summary?.trim() || fallback.summary,
       ideal_customer_profile:
         parsed.ideal_customer_profile?.trim() || fallback.ideal_customer_profile,
       google_queries:
-        options.channels.includes('google') && Array.isArray(parsed.google_queries) && parsed.google_queries.length > 0
+        options.channels.includes('google') &&
+        Array.isArray(parsed.google_queries) &&
+        parsed.google_queries.length > 0
           ? parsed.google_queries.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
           : fallback.google_queries,
       facebook_queries:
-        options.channels.includes('facebook') && Array.isArray(parsed.facebook_queries) && parsed.facebook_queries.length > 0
+        options.channels.includes('facebook') &&
+        Array.isArray(parsed.facebook_queries) &&
+        parsed.facebook_queries.length > 0
           ? parsed.facebook_queries.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
           : fallback.facebook_queries,
       instagram_queries:
-        options.channels.includes('instagram') && Array.isArray(parsed.instagram_queries) && parsed.instagram_queries.length > 0
+        options.channels.includes('instagram') &&
+        Array.isArray(parsed.instagram_queries) &&
+        parsed.instagram_queries.length > 0
           ? parsed.instagram_queries.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
           : fallback.instagram_queries,
     };
@@ -185,7 +300,7 @@ Construct a crisp multi-channel scraping plan. Return ONLY valid JSON:
   }
 }
 
-interface RawCandidateFromGemini {
+export interface RawCandidateFromGemini {
   company_name?: string;
   website?: string;
   instagram_url?: string;
@@ -233,6 +348,7 @@ async function huntSingleChannel(
     serviceLine: ServiceLine | 'auto';
     region: string;
     excludeDomains: string[];
+    abortSignal: AbortSignal;
   }
 ): Promise<{ candidates: RawCandidateFromGemini[]; grounded: boolean }> {
   const channelDirective: Record<AutoHuntChannel, string> = {
@@ -300,7 +416,12 @@ Return ONLY a valid JSON array of objects matching this exact schema:
   }
 ]`;
 
-  const { text, grounded } = await generateWithGroundingFallback(ai, model, prompt);
+  const { text, grounded } = await generateWithGroundingFallback(
+    ai,
+    model,
+    prompt,
+    options.abortSignal
+  );
   const parsed = extractJson<RawCandidateFromGemini[] | { leads?: RawCandidateFromGemini[] }>(text);
   const list = Array.isArray(parsed)
     ? parsed
@@ -462,14 +583,33 @@ function normalizeLeadFromCandidate(
   };
 }
 
-async function crawlWithTimeout(url: string, timeoutMs = 5500) {
+async function crawlWithDeadline(
+  url: string,
+  timeoutMs: number,
+  crawler: (targetUrl: string) => Promise<RawScrapedSite | null>
+): Promise<RawScrapedSite | null> {
   return Promise.race([
-    scrapeWebsiteUrl(url).catch(() => null),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
+    crawler(url).catch(() => null),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(100, timeoutMs))),
   ]);
 }
 
+export interface AutoHuntHooks {
+  planExecutor?: (
+    prompt: string,
+    options: { channels: AutoHuntChannel[]; serviceLine: ServiceLine | 'auto'; region: string; timeoutMs: number }
+  ) => Promise<AutoHuntPlan>;
+  channelExecutor?: (input: {
+    channel: AutoHuntChannel;
+    queries: string[];
+    count: number;
+    abortSignal: AbortSignal;
+  }) => Promise<{ candidates: RawCandidateFromGemini[]; grounded: boolean }>;
+  crawlExecutor?: (url: string) => Promise<RawScrapedSite | null>;
+}
+
 export async function runMultiChannelAutoHunt(params: {
+  runId?: string;
   apiKey: string;
   model: string;
   prompt: string;
@@ -479,10 +619,16 @@ export async function runMultiChannelAutoHunt(params: {
   targetCount: number;
   deepScrapeWebsites: boolean;
   existingCompanies: Company[];
+  budgets?: AutoHuntBudgets;
+  hooks?: AutoHuntHooks;
 }): Promise<{
+  run_id: string;
+  partial: boolean;
+  warnings: string[];
   plan: AutoHuntPlan;
   leads: AutoHuntedLead[];
   grounded: boolean;
+  channel_outcomes: AutoHuntChannelOutcome[];
   channel_stats: {
     google: number;
     facebook: number;
@@ -490,8 +636,19 @@ export async function runMultiChannelAutoHunt(params: {
     websites_crawled: number;
     live_emails_found: number;
   };
+  timings: AutoHuntTimings;
 }> {
-  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const runId = params.runId || `hunt_${crypto.randomUUID().slice(0, 8)}`;
+  const runStart = Date.now();
+  const budgets: Required<AutoHuntBudgets> = {
+    ...DEFAULT_BUDGETS,
+    ...(params.budgets || {}),
+  };
+
+  const remainingBeforeReserve = () =>
+    budgets.totalBudgetMs - budgets.reserveForSaveMs - (Date.now() - runStart);
+
+  const ai = params.apiKey ? new GoogleGenAI({ apiKey: params.apiKey.trim() }) : null;
   const channels: AutoHuntChannel[] =
     params.channels.length > 0 ? params.channels : ['google', 'facebook', 'instagram'];
 
@@ -502,54 +659,152 @@ export async function runMultiChannelAutoHunt(params: {
   );
   const excludeDomains = Array.from(existingByDomain.keys());
 
-  // 1. Construct multi-channel scraping strategy & queries
-  const plan = await planAutoHuntStrategy(params.apiKey, params.model, params.prompt, {
-    channels,
-    serviceLine: params.serviceLine,
-    region: params.region,
-  });
-
-  // 2. Hunt all selected channels (Google Search, Facebook, Instagram) in parallel
-  const perChannelCount = Math.max(2, Math.ceil(params.targetCount / channels.length));
-  const channelResults = await Promise.allSettled(
-    channels.map(async (ch) => {
-      const queries =
-        ch === 'google'
-          ? plan.google_queries
-          : ch === 'facebook'
-            ? plan.facebook_queries
-            : plan.instagram_queries;
-      const res = await huntSingleChannel(ai, params.model, ch, params.prompt, queries, perChannelCount, {
+  // 1. Planning phase (bounded by planningTimeoutMs; falls back cleanly on timeout)
+  const planStart = Date.now();
+  const planBudget = Math.min(budgets.planningTimeoutMs, Math.max(1000, remainingBeforeReserve() * 0.25));
+  const plan = params.hooks?.planExecutor
+    ? await withCancellableDeadline(planBudget, 'Query planning', () =>
+        params.hooks!.planExecutor!(params.prompt, {
+          channels,
+          serviceLine: params.serviceLine,
+          region: params.region,
+          timeoutMs: planBudget,
+        })
+      ).catch(() => buildDeterministicPlan(params.prompt, { channels, region: params.region }))
+    : await planAutoHuntStrategy(params.apiKey, params.model, params.prompt, {
+        channels,
         serviceLine: params.serviceLine,
         region: params.region,
-        excludeDomains,
+        timeoutMs: planBudget,
       });
-      return { channel: ch, ...res };
-    })
+  const planningMs = Date.now() - planStart;
+  console.info(
+    '[auto-hunt]',
+    JSON.stringify({ run_id: runId, phase: 'planning', elapsed_ms: planningMs, channels })
   );
+
+  // 2. Multi-channel parallel scraping — each channel has its own cancellable deadline
+  const channelsStart = Date.now();
+  const perChannelCount = Math.max(2, Math.ceil(params.targetCount / channels.length));
+  const effectiveChannelDeadlineMs = Math.min(
+    budgets.channelTimeoutMs,
+    Math.max(500, remainingBeforeReserve() - (params.deepScrapeWebsites ? Math.min(budgets.websiteCrawlBudgetMs, 12_000) : 0))
+  );
+
+  const channelTasks = channels.map(async (ch) => {
+    const chStart = Date.now();
+    const queries =
+      ch === 'google'
+        ? plan.google_queries
+        : ch === 'facebook'
+          ? plan.facebook_queries
+          : plan.instagram_queries;
+
+    try {
+      const res = await withCancellableDeadline(
+        effectiveChannelDeadlineMs,
+        CHANNEL_DISPLAY[ch],
+        async (signal) => {
+          if (params.hooks?.channelExecutor) {
+            return params.hooks.channelExecutor({
+              channel: ch,
+              queries,
+              count: perChannelCount,
+              abortSignal: signal,
+            });
+          }
+          if (!ai) {
+            throw new Error('Gemini API key is not configured.');
+          }
+          return huntSingleChannel(ai, params.model, ch, params.prompt, queries, perChannelCount, {
+            serviceLine: params.serviceLine,
+            region: params.region,
+            excludeDomains,
+            abortSignal: signal,
+          });
+        }
+      );
+
+      const elapsedMs = Date.now() - chStart;
+      console.info(
+        '[auto-hunt]',
+        JSON.stringify({
+          run_id: runId,
+          phase: 'channel',
+          channel: ch,
+          status: 'completed',
+          raw_candidates: res.candidates.length,
+          grounded: res.grounded,
+          elapsed_ms: elapsedMs,
+        })
+      );
+
+      return {
+        channel: ch,
+        status: 'completed' as const,
+        candidates: res.candidates,
+        grounded: res.grounded,
+        elapsed_ms: elapsedMs,
+      };
+    } catch (err) {
+      const elapsedMs = Date.now() - chStart;
+      const timedOut = isAbortOrDeadlineError(err);
+      const errMsg = timedOut
+        ? `${CHANNEL_DISPLAY[ch]} timed out after ${(elapsedMs / 1000).toFixed(1)}s`
+        : err instanceof Error
+          ? err.message
+          : `${CHANNEL_DISPLAY[ch]} scrape failed`;
+
+      console.warn(
+        '[auto-hunt]',
+        JSON.stringify({
+          run_id: runId,
+          phase: 'channel',
+          channel: ch,
+          status: timedOut ? 'timed_out' : 'failed',
+          elapsed_ms: elapsedMs,
+          error: errMsg,
+        })
+      );
+
+      return {
+        channel: ch,
+        status: timedOut ? ('timed_out' as const) : ('failed' as const),
+        candidates: [] as RawCandidateFromGemini[],
+        grounded: false,
+        elapsed_ms: elapsedMs,
+        error: errMsg,
+      };
+    }
+  });
+
+  const channelResults = await Promise.all(channelTasks);
+  const channelsMs = Date.now() - channelsStart;
 
   let anyGrounded = false;
   const mergedMap = new Map<string, AutoHuntedLead>();
   const channelCounts = { google: 0, facebook: 0, instagram: 0 };
+  const channelOutcomes: AutoHuntChannelOutcome[] = [];
+  const channelTimingMap: Partial<Record<AutoHuntChannel, AutoHuntChannelOutcome>> = {};
 
-  for (const settled of channelResults) {
-    if (settled.status !== 'fulfilled') continue;
-    const { channel, candidates, grounded } = settled.value;
-    if (grounded) anyGrounded = true;
+  for (const res of channelResults) {
+    if (res.grounded) anyGrounded = true;
+    let validForChannel = 0;
 
-    for (const raw of candidates) {
-      const normalized = normalizeLeadFromCandidate(raw, channel, existingByDomain);
+    for (const raw of res.candidates) {
+      const normalized = normalizeLeadFromCandidate(raw, res.channel, existingByDomain);
       if (!normalized) continue;
 
-      channelCounts[channel]++;
+      validForChannel++;
+      channelCounts[res.channel]++;
       const dedupeKey =
         normalized.domain ||
         normalized.company_name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
       const existing = mergedMap.get(dedupeKey);
       if (existing) {
-        if (!existing.discovered_via.includes(channel)) {
-          existing.discovered_via.push(channel);
+        if (!existing.discovered_via.includes(res.channel)) {
+          existing.discovered_via.push(res.channel);
         }
         if (!existing.website && normalized.website) existing.website = normalized.website;
         if (!existing.domain && normalized.domain) existing.domain = normalized.domain;
@@ -571,59 +826,128 @@ export async function runMultiChannelAutoHunt(params: {
         mergedMap.set(dedupeKey, normalized);
       }
     }
+
+    const outcome: AutoHuntChannelOutcome = {
+      channel: res.channel,
+      status: res.status,
+      count: validForChannel,
+      elapsed_ms: res.elapsed_ms,
+      grounded: res.grounded,
+      error: res.error,
+    };
+    channelOutcomes.push(outcome);
+    channelTimingMap[res.channel] = outcome;
   }
 
   const leads = Array.from(mergedMap.values()).slice(0, params.targetCount);
 
-  // 3. Live parallel website crawl to pull real verified emails, phones & LinkedIn URLs
+  // 3. Live parallel website crawl — strictly bounded by remaining budget before reserveForSaveMs
+  const crawlStart = Date.now();
   let websitesCrawled = 0;
   let liveEmailsFound = 0;
+  const warnings: string[] = [];
 
-  if (params.deepScrapeWebsites) {
+  const crawlTimeAvailable = Math.min(budgets.websiteCrawlBudgetMs, remainingBeforeReserve());
+  if (params.deepScrapeWebsites && leads.length > 0 && crawlTimeAvailable >= 250) {
     const toCrawl = leads.filter((l) => l.website && !l.is_duplicate).slice(0, 6);
-    await Promise.allSettled(
-      toCrawl.map(async (lead) => {
-        const crawled = await crawlWithTimeout(lead.website, 5500);
-        if (!crawled) return;
-        websitesCrawled++;
-        lead.live_crawled = true;
+    const perSiteMs = Math.min(budgets.websiteCrawlPerSiteMs, crawlTimeAvailable);
+    const crawler = params.hooks?.crawlExecutor || scrapeWebsiteUrl;
 
-        if (crawled.emails.length > 0) {
-          const before = lead.emails.length;
-          lead.emails = Array.from(new Set([...lead.emails, ...crawled.emails])).slice(0, 10);
-          liveEmailsFound += Math.max(0, lead.emails.length - before);
-          for (const em of crawled.emails.slice(0, 3)) {
-            if (!lead.contacts.some((c) => normalizeEmail(c.email) === em)) {
-              lead.contacts.push({
-                full_name: em.split('@')[0].replace(/[._-]+/g, ' '),
-                role: 'Live Website Contact',
-                email: em,
-                linkedin_url: crawled.linkedinUrls[0] || '',
-                whatsapp: crawled.phones[0] || '',
-              });
+    await Promise.race([
+      Promise.allSettled(
+        toCrawl.map(async (lead) => {
+          const crawled = await crawlWithDeadline(lead.website, perSiteMs, crawler);
+          if (!crawled) return;
+          websitesCrawled++;
+          lead.live_crawled = true;
+
+          if (crawled.emails.length > 0) {
+            const before = lead.emails.length;
+            lead.emails = Array.from(new Set([...lead.emails, ...crawled.emails])).slice(0, 10);
+            liveEmailsFound += Math.max(0, lead.emails.length - before);
+            for (const em of crawled.emails.slice(0, 3)) {
+              if (!lead.contacts.some((c) => normalizeEmail(c.email) === em)) {
+                lead.contacts.push({
+                  full_name: em.split('@')[0].replace(/[._-]+/g, ' '),
+                  role: 'Live Website Contact',
+                  email: em,
+                  linkedin_url: crawled.linkedinUrls[0] || '',
+                  whatsapp: crawled.phones[0] || '',
+                });
+              }
             }
           }
-        }
-        if (crawled.phones.length > 0) {
-          lead.phones = Array.from(new Set([...lead.phones, ...crawled.phones])).slice(0, 6);
-        }
-        if (crawled.linkedinUrls.length > 0) {
-          lead.linkedin_urls = Array.from(
-            new Set([...lead.linkedin_urls, ...crawled.linkedinUrls])
-          ).slice(0, 6);
-        }
-      })
+          if (crawled.phones.length > 0) {
+            lead.phones = Array.from(new Set([...lead.phones, ...crawled.phones])).slice(0, 6);
+          }
+          if (crawled.linkedinUrls.length > 0) {
+            lead.linkedin_urls = Array.from(
+              new Set([...lead.linkedin_urls, ...crawled.linkedinUrls])
+            ).slice(0, 6);
+          }
+        })
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, crawlTimeAvailable)),
+    ]);
+  } else if (params.deepScrapeWebsites && leads.length > 0 && crawlTimeAvailable < 250) {
+    warnings.push(
+      'Skipped live website crawling to reserve time for returning leads already found.'
     );
   }
+  const websiteCrawlMs = Date.now() - crawlStart;
+  console.info(
+    '[auto-hunt]',
+    JSON.stringify({
+      run_id: runId,
+      phase: 'website_crawl',
+      websites_crawled: websitesCrawled,
+      live_emails_found: liveEmailsFound,
+      elapsed_ms: websiteCrawlMs,
+    })
+  );
+
+  // Build explicit partial-result warnings identifying stalled / failed channels
+  const failedOrTimedOut = channelOutcomes.filter((c) => c.status !== 'completed');
+  const completedChannels = channelOutcomes.filter((c) => c.status === 'completed');
+  const partial = failedOrTimedOut.length > 0;
+
+  for (const ch of failedOrTimedOut) {
+    const completedNames = completedChannels.map((c) => CHANNEL_DISPLAY[c.channel]).join(' & ');
+    if (ch.status === 'timed_out') {
+      warnings.push(
+        completedNames
+          ? `${CHANNEL_DISPLAY[ch.channel]} stalled and timed out after ${(ch.elapsed_ms / 1000).toFixed(1)}s — showing completed results from ${completedNames}.`
+          : `${CHANNEL_DISPLAY[ch.channel]} timed out after ${(ch.elapsed_ms / 1000).toFixed(1)}s.`
+      );
+    } else {
+      warnings.push(
+        `${CHANNEL_DISPLAY[ch.channel]} failed (${ch.error || 'unknown error'})${completedNames ? ` — showing completed results from ${completedNames}` : ''}.`
+      );
+    }
+  }
+
+  const timings: AutoHuntTimings = {
+    planning_ms: planningMs,
+    channels_ms: channelsMs,
+    website_crawl_ms: websiteCrawlMs,
+    saving_ms: 0,
+    total_ms: Date.now() - runStart,
+    channels: channelTimingMap,
+  };
 
   return {
+    run_id: runId,
+    partial,
+    warnings,
     plan,
     leads,
     grounded: anyGrounded,
+    channel_outcomes: channelOutcomes,
     channel_stats: {
       ...channelCounts,
       websites_crawled: websitesCrawled,
       live_emails_found: liveEmailsFound,
     },
+    timings,
   };
 }
