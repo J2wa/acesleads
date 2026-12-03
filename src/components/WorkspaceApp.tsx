@@ -25,6 +25,7 @@ import type {
   Role,
   WorkspacePayload,
 } from '@/lib/types';
+import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
 import CompaniesView from './CompaniesView';
 import CompanyDrawer from './CompanyDrawer';
 import DashboardView from './DashboardView';
@@ -186,7 +187,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
       <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`}>
         <div className="sidebar-brand" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div className="aces-brand">
-            <img src="/logo.svg" alt="ACES Intelligence" className="aces-brand-mark" />
+            <InteractiveAcesLogo size={42} animate={refreshing} />
             <span>
               ACES<br />INTELLIGENCE
               <span className="aces-brand-sub">LEADS CRM</span>
@@ -379,6 +380,14 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             </button>
           </div>
         </header>
+
+        {refreshing && (
+          <AcesLoader
+            variant="topbar"
+            title="Syncing latest ACES workspace data…"
+            estimatedMs={1800}
+          />
+        )}
 
         <main className="workspace-content">
           {activeTab === 'my-work' && (

@@ -12,6 +12,7 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import AcesLoader from './AcesLoader';
 import {
   formatCurrency,
   formatRelativeDate,
@@ -654,6 +655,24 @@ export default function DiscoveryView({
           </div>
         </form>
 
+        {hunting && (
+          <div style={{ marginTop: 16 }}>
+            <AcesLoader
+              variant="card"
+              title="AI Lead Hunter is auto-scraping matching companies…"
+              estimatedMs={14000}
+              steps={[
+                `Constructing Google, Facebook & Instagram queries for "${huntPrompt.slice(0, 46)}"…`,
+                `Scraping matching businesses across ${huntChannels.join(', ')}…`,
+                deepScrapeWebsites
+                  ? 'Live-crawling discovered websites for verified emails, phones & LinkedIn…'
+                  : 'Deduplicating & verifying cross-channel company links…',
+                'Auto-drafting pipeline opportunities & tailored outreach pitches…',
+              ]}
+            />
+          </div>
+        )}
+
         {huntErr && (
           <div className="banner banner-danger" style={{ marginTop: 12 }}>
             {huntErr}
@@ -1131,6 +1150,21 @@ export default function DiscoveryView({
               </button>
             </div>
           </div>
+
+          {runningAlertId && (
+            <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--line)' }}>
+              <AcesLoader
+                variant="compact"
+                title="Running Gemini signal scan…"
+                estimatedMs={6500}
+                steps={[
+                  'Searching live buying signals for your saved alert…',
+                  'Filtering duplicates against existing ACES CRM domains…',
+                  'Populating review queue with fresh leads…',
+                ]}
+              />
+            </div>
+          )}
 
           {visibleMatches.length === 0 ? (
             <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)' }}>

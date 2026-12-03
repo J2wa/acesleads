@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowUpRight, Lock, Mail, ShieldCheck } from 'lucide-react';
+import AcesLoader, { InteractiveAcesLogo } from '@/components/AcesLoader';
 import { getSupabaseBrowser } from '@/lib/supabase';
 
 export default function LoginPage() {
@@ -101,13 +102,13 @@ export default function LoginPage() {
       {/* Left editorial showcase matching acesintelligence.xyz */}
       <section className="login-editorial">
         <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-          <a className="aces-brand" href="https://acesintelligence.xyz" target="_blank" rel="noreferrer">
-            <img src="/logo.svg" alt="ACES Intelligence" className="aces-brand-mark" />
-            <span>
+          <div className="aces-brand">
+            <InteractiveAcesLogo size={46} animate={false} />
+            <a href="https://acesintelligence.xyz" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>
               ACES<br />INTELLIGENCE
               <span className="aces-brand-sub">LEADS WORKSPACE</span>
-            </span>
-          </a>
+            </a>
+          </div>
           <a
             href="https://acesintelligence.xyz"
             target="_blank"
@@ -300,6 +301,25 @@ export default function LoginPage() {
             </svg>
             {googleLoading ? 'Redirecting to Google…' : 'Continue with Google'}
           </button>
+
+          {(loading || googleLoading) && (
+            <div style={{ marginTop: 14 }}>
+              <AcesLoader
+                variant="compact"
+                title={
+                  googleLoading
+                    ? 'Connecting to Google Sign-In…'
+                    : 'Verifying ACES workspace access…'
+                }
+                estimatedMs={2600}
+                steps={
+                  googleLoading
+                    ? ['Preparing secure Google OAuth redirect…', 'Opening Google authentication…']
+                    : ['Checking @acesintelligence.xyz domain & invite list…', 'Creating encrypted workspace session…']
+                }
+              />
+            </div>
+          )}
 
           <div
             style={{

@@ -2,11 +2,13 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import AcesLoader, { InteractiveAcesLogo } from '@/components/AcesLoader';
 import { getSupabaseBrowser } from '@/lib/supabase';
 
 export default function AuthCallbackPage() {
   const router = useRouter();
   const [status, setStatus] = useState('Completing Google sign-in…');
+  const [progress, setProgress] = useState(22);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -26,7 +28,11 @@ export default function AuthCallbackPage() {
         return;
       }
 
-      setStatus('Verifying ACES domain & invite list…');
+      if (mounted) {
+        setStatus('Verifying ACES domain & invite list…');
+        setProgress(62);
+      }
+
       const res = await fetch('/api/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -36,6 +42,11 @@ export default function AuthCallbackPage() {
       if (!res.ok) {
         if (mounted) setError(json.error || 'Access denied.');
         return;
+      }
+
+      if (mounted) {
+        setStatus('Opening ACES Leads workspace…');
+        setProgress(100);
       }
       router.replace('/');
       router.refresh();
@@ -47,38 +58,28 @@ export default function AuthCallbackPage() {
     };
   }, [router]);
 
+  if (!error) {
+    return (
+      <AcesLoader
+        variant="fullscreen"
+        title={status}
+        subtitle="Redirecting you securely into ACES Leads…"
+        progress={progress}
+      />
+    );
+  }
+
   return (
-    <main
-      style={{
-        minHeight: '100dvh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
-        background: 'var(--paper)',
-      }}
-    >
-      <div className="card card-pad" style={{ maxWidth: 440, width: '100%', textAlign: 'center' }}>
-        <img
-          src="/logo.svg"
-          alt="ACES Intelligence"
-          style={{ width: 52, height: 40, margin: '0 auto 14px', objectFit: 'contain' }}
-        />
-        <h1 style={{ margin: '0 0 8px', fontSize: 20, color: 'var(--ink)' }}>
-          {error ? 'Sign-in blocked' : status}
+    <main className="aces-loader-fullscreen">
+      <div className="aces-loader-panel">
+        <InteractiveAcesLogo size={88} animate={false} />
+        <h1 style={{ margin: '0 0 6px', fontSize: 20, color: 'var(--ink)' }}>
+          Sign-in blocked
         </h1>
-        {error ? (
-          <>
-            <p style={{ color: 'var(--danger)', fontSize: 13.5, marginBottom: 18 }}>{error}</p>
-            <button className="btn btn-primary" onClick={() => router.replace('/login')}>
-              Back to Login
-            </button>
-          </>
-        ) : (
-          <p style={{ color: 'var(--muted)', fontSize: 13.5 }}>
-            Redirecting you into ACES Leads…
-          </p>
-        )}
+        <p style={{ color: 'var(--danger)', fontSize: 13.5, margin: '0 0 14px' }}>{error}</p>
+        <button type="button" className="btn btn-primary" onClick={() => router.replace('/login')}>
+          Back to Login
+        </button>
       </div>
     </main>
   );

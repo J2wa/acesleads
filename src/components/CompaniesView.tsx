@@ -17,6 +17,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import AcesLoader from './AcesLoader';
 import {
   addDaysIsoDate,
   CHANNEL_LABEL_MAP,
@@ -1897,6 +1898,22 @@ export default function CompaniesView({
                 </div>
               </form>
 
+              {scraping && (
+                <div style={{ marginTop: 6 }}>
+                  <AcesLoader
+                    variant="card"
+                    title={`Scraping ${scrapePlatform === 'instagram' ? 'Instagram' : scrapePlatform === 'facebook' ? 'Facebook' : 'Website'} & auto-drafting with Gemini…`}
+                    estimatedMs={8500}
+                    steps={[
+                      `Extracting ${scrapePlatform === 'website' ? 'website pages & metadata' : `${scrapePlatform} profile, bio & public links`}…`,
+                      'Discovering verified emails, WhatsApp/phones & LinkedIn profiles…',
+                      'Gemini auto-drafting scraping requirements & research checklist…',
+                      'Drafting tailored pipeline opportunity & outreach pitch…',
+                    ]}
+                  />
+                </div>
+              )}
+
               {scrapeErr && <div className="banner banner-danger">{scrapeErr}</div>}
 
               {scrapedResult && (
@@ -2659,6 +2676,20 @@ export default function CompaniesView({
                       </label>
                     )}
                   </div>
+                  {importing && (
+                    <div style={{ marginTop: 10 }}>
+                      <AcesLoader
+                        variant="compact"
+                        title={`Batch importing ${csvRows.length} companies into ACES Leads…`}
+                        estimatedMs={4500}
+                        steps={[
+                          'Deduplicating domains & contacts…',
+                          'Splitting key contacts & inferring ACES service fit…',
+                          'Creating companies & staggered pipeline opportunities…',
+                        ]}
+                      />
+                    </div>
+                  )}
                 </>
               )}
             </div>

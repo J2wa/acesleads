@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Copy, ExternalLink, Send, Sparkles, X } from 'lucide-react';
+import AcesLoader from './AcesLoader';
 import {
   addDaysIsoDate,
   fillTemplateVars,
@@ -408,6 +409,20 @@ export default function OutreachComposerModal({
                   <Sparkles size={14} /> {generating ? 'Generating…' : 'Generate with Gemini'}
                 </button>
               </div>
+              {generating && (
+                <div style={{ marginTop: 12 }}>
+                  <AcesLoader
+                    variant="compact"
+                    title="Gemini is drafting your tailored pitch…"
+                    estimatedMs={4500}
+                    steps={[
+                      'Reading company buying signal & ACES service fit…',
+                      'Matching tone & pilot offer angle…',
+                      'Writing ready-to-send subject & body…',
+                    ]}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="field">

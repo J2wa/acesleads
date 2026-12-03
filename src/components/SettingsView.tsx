@@ -17,6 +17,7 @@ import type {
   SafeWorkspaceSettings,
   TeamMember,
 } from '@/lib/types';
+import AcesLoader from './AcesLoader';
 
 interface GeminiModelItem {
   id: string;
@@ -483,6 +484,19 @@ export default function SettingsView({
                   </option>
                 ))}
               </select>
+              {loadingModels && (
+                <div style={{ marginTop: 8 }}>
+                  <AcesLoader
+                    variant="compact"
+                    title="Syncing Gemini models for this API key…"
+                    estimatedMs={2500}
+                    steps={[
+                      'Connecting to Google Generative Language API…',
+                      'Fetching all available generateContent models…',
+                    ]}
+                  />
+                </div>
+              )}
               <span className="hint">
                 {modelsSyncedLive ? (
                   selectedModelMeta?.inputTokenLimit ? (
