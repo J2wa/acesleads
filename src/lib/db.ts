@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { normalizeDomain, normalizeEmail, todayIsoDate } from './constants';
 import { createSeedData, type LocalDbSchema } from './seed-data';
-import { getSupabaseAdmin, isSupabaseConfigured } from './supabase';
+import { getSupabaseAdmin, hasSupabaseServiceRole, isSupabaseConfigured } from './supabase';
 import type {
   Company,
   Contact,
