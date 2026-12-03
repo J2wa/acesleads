@@ -1,0 +1,960 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { normalizeDomain, normalizeEmail, todayIsoDate } from './constants';
+import { createSeedData, type LocalDbSchema } from './seed-data';
+import { getSupabaseAdmin, isSupabaseConfigured } from './supabase';
+import type {
+  Company,
+  Contact,
+  CsvImportRecord,
+  DiscoveryAlert,
+  DiscoveryMatch,
+  Opportunity,
+  OutreachLog,
+  OutreachTemplate,
+  Role,
+  SafeWorkspaceSettings,
+  TeamMember,
+  WorkspaceSettings,
+} from './types';
+
+const DATA_DIR = path.join(process.cwd(), '.data');
+const DATA_FILE = path.join(DATA_DIR, 'acesleads-db.json');
+
+function genId(): string {
+  return crypto.randomUUID();
+}
+
+function readLocalDb(): LocalDbSchema {
+  try {
+    if (!fs.existsSync(DATA_FILE)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+      const seed = createSeedData();
+      fs.writeFileSync(DATA_FILE, JSON.stringify(seed, null, 2), 'utf8');
+      return seed;
+    }
+    const raw = fs.readFileSync(DATA_FILE, 'utf8');
+    return JSON.parse(raw) as LocalDbSchema;
+  } catch {
+    return createSeedData();
+  }
+}
+
+function writeLocalDb(data: LocalDbSchema): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch {
+    // Serverless read-only fallback if deployed without Supabase
+  }
+}
+
+function maskApiKey(key?: string | null): string {
+  if (!key || key.length < 8) return '';
+  return `${key.slice(0, 6)}••••${key.slice(-4)}`;
+}
+
+export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettings {
+  const wsKey = (settings.gemini_api_key || '').trim();
+  const envKey = (process.env.GEMINI_API_KEY || '').trim();
+  const effectiveKey = wsKey || envKey;
+  const source: SafeWorkspaceSettings['gemini_key_source'] = wsKey
+    ? 'workspace'
+    : envKey
+      ? 'env'
+      : 'none';
+
+  return {
+    id: settings.id,
+    gemini_model: settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    stale_stage_days: settings.stale_stage_days || 10,
+    allowed_domain: settings.allowed_domain || process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
+    updated_by: settings.updated_by,
+    updated_at: settings.updated_at,
+    has_gemini_key: Boolean(effectiveKey),
+    gemini_key_source: source,
+    gemini_key_preview: maskApiKey(effectiveKey),
+  };
+}
+
+export const db = {
+  getStorageMode(): 'supabase' | 'local' {
+    return isSupabaseConfigured() ? 'supabase' : 'local';
+  },
+
+  // ---------------- TEAM MEMBERS ----------------
+  async listTeamMembers(): Promise<TeamMember[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('team_members')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (error) throw new Error(error.message);
+      return (data || []) as TeamMember[];
+    }
+    return readLocalDb().team_members;
+  },
+
+  async findTeamMemberByEmail(email: string): Promise<TeamMember | null> {
+    const target = normalizeEmail(email);
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('team_members')
+        .select('*')
+        .ilike('email', target)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as TeamMember | null) || null;
+    }
+    return readLocalDb().team_members.find((m) => normalizeEmail(m.email) === target) || null;
+  },
+
+  async findTeamMemberById(id: string): Promise<TeamMember | null> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('team_members')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as TeamMember | null) || null;
+    }
+    return readLocalDb().team_members.find((m) => m.id === id) || null;
+  },
+
+  async upsertTeamMember(input: {
+    email: string;
+    full_name: string;
+    role: Role;
+    title?: string;
+    active?: boolean;
+    auth_user_id?: string | null;
+    invited_by?: string | null;
+    touch_login?: boolean;
+  }): Promise<TeamMember> {
+    const email = normalizeEmail(input.email);
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+
+    if (sb) {
+      const existing = await this.findTeamMemberByEmail(email);
+      if (existing) {
+        const patch: Record<string, unknown> = {
+          full_name: input.full_name || existing.full_name,
+          role: input.role || existing.role,
+          title: input.title !== undefined ? input.title : existing.title,
+          active: input.active !== undefined ? input.active : existing.active,
+        };
+        if (input.auth_user_id) patch.auth_user_id = input.auth_user_id;
+        if (input.touch_login) patch.last_login_at = now;
+        const { data, error } = await sb
+          .from('team_members')
+          .update(patch)
+          .eq('id', existing.id)
+          .select('*')
+          .single();
+        if (error) throw new Error(error.message);
+        return data as TeamMember;
+      }
+      const { data, error } = await sb
+        .from('team_members')
+        .insert({
+          email,
+          full_name: input.full_name,
+          role: input.role,
+          title: input.title || '',
+          active: input.active ?? true,
+          auth_user_id: input.auth_user_id || null,
+          invited_by: input.invited_by || null,
+          last_login_at: input.touch_login ? now : null,
+        })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as TeamMember;
+    }
+
+    const store = readLocalDb();
+    const idx = store.team_members.findIndex((m) => normalizeEmail(m.email) === email);
+    if (idx >= 0) {
+      const prev = store.team_members[idx];
+      const updated: TeamMember = {
+        ...prev,
+        full_name: input.full_name || prev.full_name,
+        role: input.role || prev.role,
+        title: input.title !== undefined ? input.title : prev.title,
+        active: input.active !== undefined ? input.active : prev.active,
+        auth_user_id: input.auth_user_id ?? prev.auth_user_id,
+        last_login_at: input.touch_login ? now : prev.last_login_at,
+      };
+      store.team_members[idx] = updated;
+      writeLocalDb(store);
+      return updated;
+    }
+    const created: TeamMember = {
+      id: genId(),
+      email,
+      full_name: input.full_name,
+      role: input.role,
+      title: input.title || '',
+      active: input.active ?? true,
+      auth_user_id: input.auth_user_id || null,
+      invited_by: input.invited_by || null,
+      last_login_at: input.touch_login ? now : null,
+      created_at: now,
+    };
+    store.team_members.push(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateTeamMember(
+    id: string,
+    patch: Partial<Pick<TeamMember, 'full_name' | 'role' | 'title' | 'active' | 'last_login_at'>>
+  ): Promise<TeamMember> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('team_members')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as TeamMember;
+    }
+    const store = readLocalDb();
+    const idx = store.team_members.findIndex((m) => m.id === id);
+    if (idx < 0) throw new Error('Team member not found');
+    store.team_members[idx] = { ...store.team_members[idx], ...patch };
+    writeLocalDb(store);
+    return store.team_members[idx];
+  },
+
+  // ---------------- COMPANIES ----------------
+  async listCompanies(): Promise<Company[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('companies')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as Company[];
+    }
+    return readLocalDb().companies.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async findCompanyByDomain(domain: string): Promise<Company | null> {
+    const clean = normalizeDomain(domain);
+    if (!clean) return null;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('companies')
+        .select('*')
+        .ilike('domain', clean)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as Company | null) || null;
+    }
+    return readLocalDb().companies.find((c) => normalizeDomain(c.domain) === clean) || null;
+  },
+
+  async createCompany(
+    input: Omit<Company, 'id' | 'created_at' | 'updated_at'>
+  ): Promise<Company> {
+    const domain = normalizeDomain(input.domain || input.website);
+    const now = new Date().toISOString();
+    const payload = {
+      ...input,
+      domain: domain || null,
+      website: input.website || (domain ? `https://${domain}` : ''),
+      date_found: input.date_found || todayIsoDate(),
+      service_fit: Array.isArray(input.service_fit) ? input.service_fit : [],
+      fit_tier: input.fit_tier || 'medium',
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('companies')
+        .insert(payload)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Company;
+    }
+
+    const store = readLocalDb();
+    if (domain && store.companies.some((c) => normalizeDomain(c.domain) === domain)) {
+      throw new Error(`Duplicate domain: ${domain} already exists.`);
+    }
+    const created: Company = {
+      ...input,
+      id: genId(),
+      domain,
+      website: payload.website,
+      date_found: payload.date_found,
+      service_fit: payload.service_fit,
+      fit_tier: payload.fit_tier,
+      created_at: now,
+      updated_at: now,
+    };
+    store.companies.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateCompany(id: string, patch: Partial<Company>): Promise<Company> {
+    const now = new Date().toISOString();
+    const cleanPatch: Record<string, unknown> = { ...patch, updated_at: now };
+    if (patch.website !== undefined || patch.domain !== undefined) {
+      const d = normalizeDomain(patch.domain || patch.website);
+      cleanPatch.domain = d || null;
+    }
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('companies')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Company;
+    }
+
+    const store = readLocalDb();
+    const idx = store.companies.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error('Company not found');
+    const updated: Company = {
+      ...store.companies[idx],
+      ...patch,
+      domain:
+        patch.domain !== undefined || patch.website !== undefined
+          ? normalizeDomain(patch.domain || patch.website)
+          : store.companies[idx].domain,
+      updated_at: now,
+    };
+    store.companies[idx] = updated;
+    writeLocalDb(store);
+    return updated;
+  },
+
+  async deleteCompany(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('companies').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.companies = store.companies.filter((c) => c.id !== id);
+    store.contacts = store.contacts.filter((ct) => ct.company_id !== id);
+    store.opportunities = store.opportunities.filter((o) => o.company_id !== id);
+    store.outreach_logs = store.outreach_logs.filter((l) => l.company_id !== id);
+    writeLocalDb(store);
+  },
+
+  // ---------------- CONTACTS ----------------
+  async listContacts(): Promise<Contact[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('contacts')
+        .select('*')
+        .order('is_primary', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as Contact[];
+    }
+    return readLocalDb().contacts;
+  },
+
+  async findContactByEmail(email: string): Promise<Contact | null> {
+    const clean = normalizeEmail(email);
+    if (!clean) return null;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('contacts')
+        .select('*')
+        .ilike('email', clean)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return (data as Contact | null) || null;
+    }
+    return readLocalDb().contacts.find((c) => normalizeEmail(c.email) === clean) || null;
+  },
+
+  async createContact(input: Omit<Contact, 'id' | 'created_at'>): Promise<Contact> {
+    const now = new Date().toISOString();
+    const cleanEmail = normalizeEmail(input.email);
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('contacts')
+        .insert({ ...input, email: cleanEmail })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Contact;
+    }
+    const store = readLocalDb();
+    const created: Contact = {
+      ...input,
+      id: genId(),
+      email: cleanEmail,
+      created_at: now,
+    };
+    store.contacts.push(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateContact(id: string, patch: Partial<Contact>): Promise<Contact> {
+    const cleanPatch = { ...patch };
+    if (cleanPatch.email !== undefined) cleanPatch.email = normalizeEmail(cleanPatch.email);
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('contacts')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as Contact;
+    }
+    const store = readLocalDb();
+    const idx = store.contacts.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error('Contact not found');
+    store.contacts[idx] = { ...store.contacts[idx], ...cleanPatch };
+    writeLocalDb(store);
+    return store.contacts[idx];
+  },
+
+  async deleteContact(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('contacts').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.contacts = store.contacts.filter((c) => c.id !== id);
+    writeLocalDb(store);
+  },
+
+  // ---------------- OPPORTUNITIES ----------------
+  async listOpportunities(): Promise<Opportunity[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('opportunities')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []).map((row) => ({
+        ...(row as Opportunity),
+        estimated_value: Number((row as Opportunity).estimated_value || 0),
+      }));
+    }
+    return readLocalDb().opportunities.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async findOpportunityById(id: string): Promise<Opportunity | null> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('opportunities')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return data
+        ? { ...(data as Opportunity), estimated_value: Number((data as Opportunity).estimated_value || 0) }
+        : null;
+    }
+    return readLocalDb().opportunities.find((o) => o.id === id) || null;
+  },
+
+  async createOpportunity(
+    input: Omit<Opportunity, 'id' | 'created_at' | 'updated_at' | 'stage_entered_at'>
+  ): Promise<Opportunity> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('opportunities')
+        .insert({
+          ...input,
+          estimated_value: Number(input.estimated_value || 0),
+          stage_entered_at: now,
+        })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return {
+        ...(data as Opportunity),
+        estimated_value: Number((data as Opportunity).estimated_value || 0),
+      };
+    }
+    const store = readLocalDb();
+    const created: Opportunity = {
+      ...input,
+      id: genId(),
+      estimated_value: Number(input.estimated_value || 0),
+      stage_entered_at: now,
+      created_at: now,
+      updated_at: now,
+    };
+    store.opportunities.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateOpportunity(id: string, patch: Partial<Opportunity>): Promise<Opportunity> {
+    const now = new Date().toISOString();
+    const existing = await this.findOpportunityById(id);
+    if (!existing) throw new Error('Opportunity not found');
+
+    const nextPatch: Record<string, unknown> = { ...patch, updated_at: now };
+    if (patch.stage && patch.stage !== existing.stage) {
+      nextPatch.stage_entered_at = now;
+    }
+    if (patch.estimated_value !== undefined) {
+      nextPatch.estimated_value = Number(patch.estimated_value || 0);
+    }
+    delete nextPatch.id;
+    delete nextPatch.created_at;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('opportunities')
+        .update(nextPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return {
+        ...(data as Opportunity),
+        estimated_value: Number((data as Opportunity).estimated_value || 0),
+      };
+    }
+
+    const store = readLocalDb();
+    const idx = store.opportunities.findIndex((o) => o.id === id);
+    if (idx < 0) throw new Error('Opportunity not found');
+    const updated: Opportunity = {
+      ...store.opportunities[idx],
+      ...patch,
+      estimated_value:
+        patch.estimated_value !== undefined
+          ? Number(patch.estimated_value || 0)
+          : store.opportunities[idx].estimated_value,
+      stage_entered_at:
+        patch.stage && patch.stage !== existing.stage ? now : store.opportunities[idx].stage_entered_at,
+      updated_at: now,
+    };
+    store.opportunities[idx] = updated;
+    writeLocalDb(store);
+    return updated;
+  },
+
+  async deleteOpportunity(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('opportunities').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.opportunities = store.opportunities.filter((o) => o.id !== id);
+    writeLocalDb(store);
+  },
+
+  // ---------------- OUTREACH LOGS ----------------
+  async listOutreachLogs(): Promise<OutreachLog[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('outreach_logs')
+        .select('*')
+        .order('sent_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as OutreachLog[];
+    }
+    return readLocalDb().outreach_logs.sort((a, b) => b.sent_at.localeCompare(a.sent_at));
+  },
+
+  async createOutreachLog(input: Omit<OutreachLog, 'id' | 'created_at'>): Promise<OutreachLog> {
+    const now = new Date().toISOString();
+    const sentAt = input.sent_at || now;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('outreach_logs')
+        .insert({ ...input, sent_at: sentAt })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as OutreachLog;
+    }
+    const store = readLocalDb();
+    const created: OutreachLog = {
+      ...input,
+      id: genId(),
+      sent_at: sentAt,
+      created_at: now,
+    };
+    store.outreach_logs.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateOutreachLog(id: string, patch: Partial<OutreachLog>): Promise<OutreachLog> {
+    const cleanPatch = { ...patch };
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('outreach_logs')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as OutreachLog;
+    }
+    const store = readLocalDb();
+    const idx = store.outreach_logs.findIndex((l) => l.id === id);
+    if (idx < 0) throw new Error('Outreach log not found');
+    store.outreach_logs[idx] = { ...store.outreach_logs[idx], ...cleanPatch };
+    writeLocalDb(store);
+    return store.outreach_logs[idx];
+  },
+
+  // ---------------- TEMPLATES ----------------
+  async listTemplates(): Promise<OutreachTemplate[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('outreach_templates')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as OutreachTemplate[];
+    }
+    return readLocalDb().outreach_templates;
+  },
+
+  async createTemplate(
+    input: Omit<OutreachTemplate, 'id' | 'created_at' | 'updated_at'>
+  ): Promise<OutreachTemplate> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('outreach_templates')
+        .insert(input)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as OutreachTemplate;
+    }
+    const store = readLocalDb();
+    const created: OutreachTemplate = {
+      ...input,
+      id: genId(),
+      created_at: now,
+      updated_at: now,
+    };
+    store.outreach_templates.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateTemplate(id: string, patch: Partial<OutreachTemplate>): Promise<OutreachTemplate> {
+    const now = new Date().toISOString();
+    const cleanPatch = { ...patch, updated_at: now };
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('outreach_templates')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as OutreachTemplate;
+    }
+    const store = readLocalDb();
+    const idx = store.outreach_templates.findIndex((t) => t.id === id);
+    if (idx < 0) throw new Error('Template not found');
+    store.outreach_templates[idx] = { ...store.outreach_templates[idx], ...cleanPatch };
+    writeLocalDb(store);
+    return store.outreach_templates[idx];
+  },
+
+  async deleteTemplate(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('outreach_templates').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.outreach_templates = store.outreach_templates.filter((t) => t.id !== id);
+    writeLocalDb(store);
+  },
+
+  // ---------------- DISCOVERY ALERTS & MATCHES ----------------
+  async listDiscoveryAlerts(): Promise<DiscoveryAlert[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('discovery_alerts')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as DiscoveryAlert[];
+    }
+    return readLocalDb().discovery_alerts;
+  },
+
+  async createDiscoveryAlert(
+    input: Omit<DiscoveryAlert, 'id' | 'created_at' | 'last_run_at'>
+  ): Promise<DiscoveryAlert> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('discovery_alerts')
+        .insert(input)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as DiscoveryAlert;
+    }
+    const store = readLocalDb();
+    const created: DiscoveryAlert = {
+      ...input,
+      id: genId(),
+      last_run_at: null,
+      created_at: now,
+    };
+    store.discovery_alerts.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async touchDiscoveryAlertRun(id: string): Promise<void> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      await sb.from('discovery_alerts').update({ last_run_at: now }).eq('id', id);
+      return;
+    }
+    const store = readLocalDb();
+    const idx = store.discovery_alerts.findIndex((a) => a.id === id);
+    if (idx >= 0) {
+      store.discovery_alerts[idx].last_run_at = now;
+      writeLocalDb(store);
+    }
+  },
+
+  async deleteDiscoveryAlert(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      await sb.from('discovery_alerts').delete().eq('id', id);
+      return;
+    }
+    const store = readLocalDb();
+    store.discovery_alerts = store.discovery_alerts.filter((a) => a.id !== id);
+    writeLocalDb(store);
+  },
+
+  async listDiscoveryMatches(): Promise<DiscoveryMatch[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('discovery_matches')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw new Error(error.message);
+      return (data || []) as DiscoveryMatch[];
+    }
+    return readLocalDb().discovery_matches;
+  },
+
+  async createDiscoveryMatch(
+    input: Omit<DiscoveryMatch, 'id' | 'created_at'>
+  ): Promise<DiscoveryMatch> {
+    const now = new Date().toISOString();
+    const domain = normalizeDomain(input.domain || input.website);
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('discovery_matches')
+        .insert({ ...input, domain })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as DiscoveryMatch;
+    }
+    const store = readLocalDb();
+    const created: DiscoveryMatch = {
+      ...input,
+      id: genId(),
+      domain,
+      created_at: now,
+    };
+    store.discovery_matches.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateDiscoveryMatch(
+    id: string,
+    patch: Partial<Pick<DiscoveryMatch, 'status' | 'reviewed_by'>>
+  ): Promise<DiscoveryMatch> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('discovery_matches')
+        .update(patch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as DiscoveryMatch;
+    }
+    const store = readLocalDb();
+    const idx = store.discovery_matches.findIndex((m) => m.id === id);
+    if (idx < 0) throw new Error('Discovery match not found');
+    store.discovery_matches[idx] = { ...store.discovery_matches[idx], ...patch };
+    writeLocalDb(store);
+    return store.discovery_matches[idx];
+  },
+
+  // ---------------- CSV IMPORTS ----------------
+  async listCsvImports(): Promise<CsvImportRecord[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('csv_imports')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(25);
+      if (error) throw new Error(error.message);
+      return (data || []) as CsvImportRecord[];
+    }
+    return readLocalDb().csv_imports;
+  },
+
+  async createCsvImportRecord(
+    input: Omit<CsvImportRecord, 'id' | 'created_at'>
+  ): Promise<CsvImportRecord> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data, error } = await sb
+        .from('csv_imports')
+        .insert(input)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as CsvImportRecord;
+    }
+    const store = readLocalDb();
+    const created: CsvImportRecord = {
+      ...input,
+      id: genId(),
+      created_at: now,
+    };
+    store.csv_imports.unshift(created);
+    writeLocalDb(store);
+    return created;
+  },
+
+  // ---------------- WORKSPACE SETTINGS ----------------
+  async getSettings(): Promise<WorkspaceSettings> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data } = await sb
+        .from('workspace_settings')
+        .select('*')
+        .eq('id', 1)
+        .maybeSingle();
+      if (data) return data as WorkspaceSettings;
+      return {
+        id: 1,
+        gemini_api_key: '',
+        gemini_model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        stale_stage_days: 10,
+        allowed_domain: process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
+        updated_by: null,
+        updated_at: new Date().toISOString(),
+      };
+    }
+    return readLocalDb().workspace_settings;
+  },
+
+  async updateSettings(
+    patch: Partial<Pick<WorkspaceSettings, 'gemini_api_key' | 'gemini_model' | 'stale_stage_days' | 'allowed_domain' | 'updated_by'>>
+  ): Promise<WorkspaceSettings> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const current = await this.getSettings();
+      const merged = {
+        id: 1,
+        gemini_api_key:
+          patch.gemini_api_key !== undefined ? patch.gemini_api_key : current.gemini_api_key,
+        gemini_model: patch.gemini_model || current.gemini_model || 'gemini-2.5-flash',
+        stale_stage_days: patch.stale_stage_days ?? current.stale_stage_days ?? 10,
+        allowed_domain: (patch.allowed_domain || current.allowed_domain || 'acesintelligence.xyz').toLowerCase(),
+        updated_by: patch.updated_by ?? current.updated_by,
+        updated_at: now,
+      };
+      const { data, error } = await sb
+        .from('workspace_settings')
+        .upsert(merged, { onConflict: 'id' })
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      return data as WorkspaceSettings;
+    }
+
+    const store = readLocalDb();
+    store.workspace_settings = {
+      ...store.workspace_settings,
+      ...patch,
+      updated_at: now,
+    };
+    writeLocalDb(store);
+    return store.workspace_settings;
+  },
+
+  async getEffectiveGeminiConfig(): Promise<{ apiKey: string; model: string }> {
+    const settings = await this.getSettings();
+    const apiKey = (settings.gemini_api_key || '').trim() || (process.env.GEMINI_API_KEY || '').trim();
+    const model = settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    return { apiKey, model };
+  },
+};

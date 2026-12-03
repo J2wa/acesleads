@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="241 155 800 800" role="img" aria-label="ACES Intelligence">
+  <circle cx="641" cy="555" r="400" fill="#FFFFFF"/>
+  <g fill="#0A3594">
+    <path d="M342 783L797 327V706H863V452H940V783H720V517L528 706H672V783Z"/>
+    <rect x="863" y="327" width="77" height="78"/>
+  </g>
+</svg>

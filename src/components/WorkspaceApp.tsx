@@ -1,0 +1,574 @@
+'use client';
+
+import React, { useCallback, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  BarChart3,
+  Building2,
+  CheckSquare,
+  FileText,
+  Kanban,
+  LogOut,
+  Mail,
+  Menu,
+  Radar,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { ACTIVE_STAGES, isDueToday, isOverdue, ROLE_LABELS } from '@/lib/constants';
+import type {
+  Company,
+  Contact,
+  Opportunity,
+  Role,
+  WorkspacePayload,
+} from '@/lib/types';
+import CompaniesView from './CompaniesView';
+import CompanyDrawer from './CompanyDrawer';
+import DashboardView from './DashboardView';
+import DiscoveryView from './DiscoveryView';
+import MyWorkView from './MyWorkView';
+import OutreachComposerModal from './OutreachComposerModal';
+import OutreachView from './OutreachView';
+import PipelineView from './PipelineView';
+import SettingsView from './SettingsView';
+import TemplatesView from './TemplatesView';
+
+type NavTab =
+  | 'my-work'
+  | 'dashboard'
+  | 'pipeline'
+  | 'companies'
+  | 'outreach'
+  | 'discovery'
+  | 'templates'
+  | 'settings';
+
+const TAB_TITLES: Record<NavTab, string> = {
+  'my-work': 'My Work',
+  dashboard: 'Management Dashboard',
+  pipeline: 'Opportunity Pipeline',
+  companies: 'Companies & Intake',
+  outreach: 'Outreach History',
+  discovery: 'Discovery Alerts',
+  templates: 'Templates & Insights',
+  settings: 'Team & Settings',
+};
+
+export default function WorkspaceApp({ initialData }: { initialData: WorkspacePayload }) {
+  const router = useRouter();
+  const [data, setData] = useState<WorkspacePayload>(initialData);
+  const [activeTab, setActiveTab] = useState<NavTab>('my-work');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [drawerCompanyId, setDrawerCompanyId] = useState<string | null>(null);
+  const [composerState, setComposerState] = useState<{
+    open: boolean;
+    companyId?: string;
+    opportunityId?: string;
+  }>({ open: false });
+  const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+
+  const showToast = useCallback((msg: string, isError = false) => {
+    setToast({ msg, isError });
+    window.setTimeout(() => {
+      setToast((cur) => (cur?.msg === msg ? null : cur));
+    }, 4200);
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const res = await fetch('/api/workspace', { cache: 'no-store' });
+      if (res.status === 401) {
+        router.replace('/login');
+        return;
+      }
+      if (!res.ok) throw new Error('Failed to refresh workspace');
+      const next = (await res.json()) as WorkspacePayload;
+      setData(next);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Refresh failed', true);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [router, showToast]);
+
+  async function apiMutate<T = Record<string, unknown>>(
+    url: string,
+    method: 'POST' | 'PATCH' | 'DELETE',
+    body?: unknown
+  ): Promise<T> {
+    const res = await fetch(url, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const json = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (!res.ok) {
+      throw new Error(json.error || `Request failed (${res.status})`);
+    }
+    await refreshWorkspace();
+    return json;
+  }
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    router.replace('/login');
+    router.refresh();
+  }
+
+  // Live badge counts
+  const myUrgentCount = useMemo(() => {
+    return data.opportunities.filter(
+      (o) =>
+        o.owner_id === data.currentUser.id &&
+        ACTIVE_STAGES.includes(o.stage) &&
+        (isOverdue(o.next_action_date, o.paused_until) ||
+          isDueToday(o.next_action_date, o.paused_until))
+    ).length;
+  }, [data.opportunities, data.currentUser.id]);
+
+  const activeOppCount = useMemo(
+    () => data.opportunities.filter((o) => ACTIVE_STAGES.includes(o.stage)).length,
+    [data.opportunities]
+  );
+
+  const pendingDiscoveryCount = useMemo(
+    () => data.discoveryMatches.filter((m) => m.status === 'pending').length,
+    [data.discoveryMatches]
+  );
+
+  const drawerCompany = useMemo(
+    () => data.companies.find((c) => c.id === drawerCompanyId) || null,
+    [data.companies, drawerCompanyId]
+  );
+
+  const openComposer = (companyId?: string, opportunityId?: string) => {
+    setComposerState({ open: true, companyId, opportunityId });
+  };
+
+  function navTo(tab: NavTab) {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+  }
+
+  return (
+    <div className="app-shell">
+      {mobileMenuOpen && (
+        <div
+          className="overlay"
+          style={{ zIndex: 45 }}
+          onClick={() => setMobileMenuOpen(false)}
+        />
+      )}
+
+      {/* Left Persistent ACES Sidebar */}
+      <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`}>
+        <div className="sidebar-brand" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="aces-brand">
+            <img src="/logo.svg" alt="ACES Intelligence" className="aces-brand-mark" />
+            <span>
+              ACES<br />INTELLIGENCE
+              <span className="aces-brand-sub">LEADS CRM</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm mobile-menu-btn"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="nav-group-label">Daily Execution</div>
+        <nav className="nav-list" aria-label="Primary navigation">
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'my-work' ? 'active' : ''}`}
+            onClick={() => navTo('my-work')}
+          >
+            <span className="nav-item-left">
+              <CheckSquare size={16} /> My Work
+            </span>
+            {myUrgentCount > 0 && <span className="nav-count alert">{myUrgentCount}</span>}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'dashboard' ? 'active' : ''}`}
+            onClick={() => navTo('dashboard')}
+          >
+            <span className="nav-item-left">
+              <BarChart3 size={16} /> Dashboard
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'pipeline' ? 'active' : ''}`}
+            onClick={() => navTo('pipeline')}
+          >
+            <span className="nav-item-left">
+              <Kanban size={16} /> Pipeline
+            </span>
+            <span className="nav-count">{activeOppCount}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'companies' ? 'active' : ''}`}
+            onClick={() => navTo('companies')}
+          >
+            <span className="nav-item-left">
+              <Building2 size={16} /> Companies
+            </span>
+            <span className="nav-count">{data.companies.length}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'outreach' ? 'active' : ''}`}
+            onClick={() => navTo('outreach')}
+          >
+            <span className="nav-item-left">
+              <Mail size={16} /> Outreach
+            </span>
+            <span className="nav-count">{data.outreachLogs.length}</span>
+          </button>
+        </nav>
+
+        <div className="nav-group-label">Intelligence &amp; Ops</div>
+        <nav className="nav-list" aria-label="Intelligence navigation">
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'discovery' ? 'active' : ''}`}
+            onClick={() => navTo('discovery')}
+          >
+            <span className="nav-item-left">
+              <Radar size={16} /> Discovery Alerts
+            </span>
+            {pendingDiscoveryCount > 0 && (
+              <span className="nav-count">{pendingDiscoveryCount}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'templates' ? 'active' : ''}`}
+            onClick={() => navTo('templates')}
+          >
+            <span className="nav-item-left">
+              <FileText size={16} /> Templates &amp; ROI
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`}
+            onClick={() => navTo('settings')}
+          >
+            <span className="nav-item-left">
+              <Settings size={16} /> Team &amp; Settings
+            </span>
+          </button>
+        </nav>
+
+        <div className="sidebar-footer">
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '0 4px' }}>
+            <span
+              className={`pill ${data.storageMode === 'supabase' ? 'pill-ok' : 'pill-warn'}`}
+              style={{ fontSize: 10.5 }}
+            >
+              {data.storageMode === 'supabase' ? 'Supabase Live' : 'Local Preview'}
+            </span>
+            <span
+              className={`pill ${data.settings.has_gemini_key ? 'pill-blue' : ''}`}
+              style={{ fontSize: 10.5 }}
+            >
+              {data.settings.has_gemini_key ? 'Gemini Ready' : 'No Gemini Key'}
+            </span>
+          </div>
+
+          <div className="user-chip">
+            <span className="avatar">
+              {data.currentUser.full_name.slice(0, 2).toUpperCase()}
+            </span>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div
+                style={{
+                  fontWeight: 700,
+                  fontSize: 13,
+                  color: 'var(--ink)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {data.currentUser.full_name}
+              </div>
+              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                {ROLE_LABELS[data.currentUser.role]}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ padding: 6 }}
+              title="Sign out"
+              onClick={handleLogout}
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Column */}
+      <div className="main-column">
+        <header className="topbar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm mobile-menu-btn"
+              onClick={() => setMobileMenuOpen(true)}
+            >
+              <Menu size={16} />
+            </button>
+            <div className="topbar-title-wrap">
+              <h1 className="topbar-title">{TAB_TITLES[activeTab]}</h1>
+            </div>
+          </div>
+
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => openComposer(data.companies[0]?.id)}
+            >
+              <Sparkles size={13} /> Gemini Pitch
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={refreshing}
+              onClick={refreshWorkspace}
+              title="Sync latest workspace data"
+            >
+              <RefreshCw size={14} className={refreshing ? 'spin' : ''} />
+            </button>
+          </div>
+        </header>
+
+        <main className="workspace-content">
+          {activeTab === 'my-work' && (
+            <MyWorkView
+              currentUser={data.currentUser}
+              team={data.team}
+              companies={data.companies}
+              opportunities={data.opportunities}
+              staleStageDays={data.settings.stale_stage_days}
+              onOpenCompany={setDrawerCompanyId}
+              onOpenComposer={openComposer}
+              onUpdateOpportunity={async (id, patch) => {
+                await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
+                showToast('Updated opportunity.');
+              }}
+            />
+          )}
+
+          {activeTab === 'dashboard' && (
+            <DashboardView
+              team={data.team}
+              companies={data.companies}
+              opportunities={data.opportunities}
+              outreachLogs={data.outreachLogs}
+              staleStageDays={data.settings.stale_stage_days}
+              onOpenCompany={setDrawerCompanyId}
+            />
+          )}
+
+          {activeTab === 'pipeline' && (
+            <PipelineView
+              currentUser={data.currentUser}
+              team={data.team}
+              companies={data.companies}
+              opportunities={data.opportunities}
+              staleStageDays={data.settings.stale_stage_days}
+              onOpenCompany={setDrawerCompanyId}
+              onOpenComposer={openComposer}
+              onCreateOpportunity={async (payload) => {
+                await apiMutate('/api/opportunities', 'POST', payload);
+                showToast('Opportunity created.');
+              }}
+              onUpdateOpportunity={async (id, patch) => {
+                await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
+                showToast('Pipeline updated.');
+              }}
+            />
+          )}
+
+          {activeTab === 'companies' && (
+            <CompaniesView
+              currentUser={data.currentUser}
+              team={data.team}
+              companies={data.companies}
+              contacts={data.contacts}
+              opportunities={data.opportunities}
+              outreachLogs={data.outreachLogs}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onOpenCompany={setDrawerCompanyId}
+              onCreateCompany={async (payload) => {
+                await apiMutate('/api/companies', 'POST', payload);
+                showToast('Prospect saved to ACES Leads.');
+              }}
+              onImportCsv={async (payload) => {
+                return apiMutate<{
+                  createdCount: number;
+                  mergedCount: number;
+                  duplicateCount: number;
+                  errorCount: number;
+                }>('/api/companies/import', 'POST', payload);
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'outreach' && (
+            <OutreachView
+              team={data.team}
+              companies={data.companies}
+              contacts={data.contacts}
+              outreachLogs={data.outreachLogs}
+              onOpenCompany={setDrawerCompanyId}
+              onOpenComposer={openComposer}
+              onUpdateOutreach={async (id, patch) => {
+                await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
+                showToast('Outreach status updated.');
+              }}
+            />
+          )}
+
+          {activeTab === 'discovery' && (
+            <DiscoveryView
+              currentUser={data.currentUser}
+              team={data.team}
+              alerts={data.discoveryAlerts}
+              matches={data.discoveryMatches}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onDiscoveryAction={async (payload) => apiMutate('/api/discovery', 'POST', payload)}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'templates' && (
+            <TemplatesView
+              templates={data.templates}
+              outreachLogs={data.outreachLogs}
+              opportunities={data.opportunities}
+              companies={data.companies}
+              onCreateTemplate={async (payload) => {
+                await apiMutate('/api/templates', 'POST', payload);
+              }}
+              onUpdateTemplate={async (id, patch) => {
+                await apiMutate(`/api/templates/${id}`, 'PATCH', patch);
+              }}
+              onDeleteTemplate={async (id) => {
+                await apiMutate(`/api/templates/${id}`, 'DELETE');
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'settings' && (
+            <SettingsView
+              currentUser={data.currentUser}
+              storageMode={data.storageMode}
+              googleAuthEnabled={data.googleAuthEnabled}
+              team={data.team}
+              csvImports={data.csvImports}
+              settings={data.settings}
+              onInviteMember={async (payload) => {
+                await apiMutate('/api/team', 'POST', payload);
+              }}
+              onUpdateMember={async (payload: { id: string; role?: Role; active?: boolean }) => {
+                await apiMutate('/api/team', 'PATCH', payload);
+                showToast('Team member updated.');
+              }}
+              onUpdateSettings={async (payload) => {
+                await apiMutate('/api/settings', 'PATCH', payload);
+              }}
+              onToast={showToast}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Company Detail Slide-Over Drawer */}
+      <CompanyDrawer
+        key={drawerCompany?.id || 'closed'}
+        company={drawerCompany}
+        onClose={() => setDrawerCompanyId(null)}
+        currentUser={data.currentUser}
+        team={data.team}
+        contacts={data.contacts}
+        opportunities={data.opportunities}
+        outreachLogs={data.outreachLogs}
+        onUpdateCompany={async (id: string, patch: Partial<Company>) => {
+          await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
+          showToast('Saved company record.');
+        }}
+        onDeleteCompany={async (id: string) => {
+          await apiMutate(`/api/companies/${id}`, 'DELETE');
+          showToast('Deleted company record.');
+        }}
+        onCreateContact={async (payload: Partial<Contact>) => {
+          await apiMutate('/api/contacts', 'POST', payload);
+          showToast('Contact added.');
+        }}
+        onDeleteContact={async (id: string) => {
+          await apiMutate(`/api/contacts/${id}`, 'DELETE');
+          showToast('Contact removed.');
+        }}
+        onCreateOpportunity={async (payload: Partial<Opportunity>) => {
+          await apiMutate('/api/opportunities', 'POST', payload);
+          showToast('Opportunity created.');
+        }}
+        onUpdateOpportunity={async (id: string, patch: Partial<Opportunity>) => {
+          await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
+          showToast('Opportunity updated.');
+        }}
+        onOpenComposer={openComposer}
+      />
+
+      {/* Reusable Gemini AI Outreach Composer Modal */}
+      <OutreachComposerModal
+        key={`${composerState.open ? 'open' : 'closed'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}`}
+        open={composerState.open}
+        onClose={() => setComposerState({ open: false })}
+        currentUser={data.currentUser}
+        companies={data.companies}
+        contacts={data.contacts}
+        opportunities={data.opportunities}
+        templates={data.templates}
+        hasGeminiKey={data.settings.has_gemini_key}
+        initialCompanyId={composerState.companyId}
+        initialOpportunityId={composerState.opportunityId}
+        onSaveOutreach={async (payload) => {
+          await apiMutate('/api/outreach', 'POST', payload);
+          showToast('Outreach logged to shared timeline.');
+        }}
+        onToast={showToast}
+      />
+
+      {toast && (
+        <div className={`toast ${toast.isError ? 'toast-error' : ''}`} role="status">
+          <span>{toast.msg}</span>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,238 @@
+export type Role = 'admin' | 'manager' | 'member';
+
+export type ServiceLine =
+  | 'annotation_data'
+  | 'model_evaluation'
+  | 'business_systems'
+  | 'ai_agents';
+
+export type TemplateServiceLine = ServiceLine | 'general';
+
+export type FitTier = 'high' | 'medium' | 'exploratory';
+
+export type OpportunityStage =
+  | 'new'
+  | 'qualified'
+  | 'contacted'
+  | 'in_discussion'
+  | 'proposal_pilot'
+  | 'won'
+  | 'lost';
+
+export type OutreachChannel =
+  | 'email'
+  | 'linkedin'
+  | 'whatsapp'
+  | 'call'
+  | 'vendor_application'
+  | 'meeting';
+
+export type ReplyStatus =
+  | 'awaiting'
+  | 'positive'
+  | 'neutral'
+  | 'objection'
+  | 'meeting_booked'
+  | 'no_response';
+
+export interface TeamMember {
+  id: string;
+  auth_user_id?: string | null;
+  email: string;
+  full_name: string;
+  role: Role;
+  title: string;
+  active: boolean;
+  invited_by?: string | null;
+  last_login_at?: string | null;
+  created_at: string;
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  website: string;
+  domain: string;
+  industry: string;
+  region: string;
+  company_size: string;
+  source: string;
+  source_url: string;
+  date_found: string; // YYYY-MM-DD
+  buying_signal: string;
+  proposed_pitch: string;
+  service_fit: ServiceLine[];
+  fit_tier: FitTier;
+  owner_id: string | null;
+  notes: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Contact {
+  id: string;
+  company_id: string;
+  full_name: string;
+  role: string;
+  email: string;
+  linkedin_url: string;
+  whatsapp: string;
+  phone: string;
+  preferred_channel: Exclude<OutreachChannel, 'meeting'>;
+  is_primary: boolean;
+  notes: string;
+  created_at: string;
+}
+
+export interface Opportunity {
+  id: string;
+  company_id: string;
+  title: string;
+  owner_id: string | null;
+  stage: OpportunityStage;
+  service_line: ServiceLine;
+  estimated_value: number;
+  next_action: string;
+  next_action_date: string | null; // YYYY-MM-DD
+  paused_until: string | null; // YYYY-MM-DD
+  stage_entered_at: string;
+  source: string;
+  template_id: string | null;
+  lost_reason: string;
+  notes: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OutreachLog {
+  id: string;
+  company_id: string;
+  opportunity_id: string | null;
+  contact_id: string | null;
+  logged_by: string | null;
+  channel: OutreachChannel;
+  subject: string;
+  body: string;
+  pitch_summary: string;
+  template_id: string | null;
+  replied: boolean;
+  reply_status: ReplyStatus;
+  outcome: string;
+  sent_at: string;
+  created_at: string;
+}
+
+export interface OutreachTemplate {
+  id: string;
+  name: string;
+  service_line: TemplateServiceLine;
+  channel: Exclude<OutreachChannel, 'meeting'>;
+  subject_template: string;
+  body_template: string;
+  created_by: string | null;
+  updated_at: string;
+  created_at: string;
+}
+
+export interface DiscoveryAlert {
+  id: string;
+  name: string;
+  query_keywords: string;
+  service_line: ServiceLine;
+  active: boolean;
+  created_by: string | null;
+  last_run_at: string | null;
+  created_at: string;
+}
+
+export interface DiscoveryMatch {
+  id: string;
+  alert_id: string | null;
+  company_name: string;
+  website: string;
+  domain: string;
+  source_url: string;
+  snippet: string;
+  buying_signal: string;
+  service_line: ServiceLine;
+  status: 'pending' | 'qualified' | 'dismissed';
+  reviewed_by: string | null;
+  created_at: string;
+}
+
+export interface CsvImportRecord {
+  id: string;
+  filename: string;
+  imported_by: string | null;
+  total_rows: number;
+  created_count: number;
+  duplicate_count: number;
+  error_count: number;
+  summary: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface WorkspaceSettings {
+  id: number;
+  gemini_api_key: string;
+  gemini_model: string;
+  stale_stage_days: number;
+  allowed_domain: string;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface SafeWorkspaceSettings extends Omit<WorkspaceSettings, 'gemini_api_key'> {
+  has_gemini_key: boolean;
+  gemini_key_source: 'workspace' | 'env' | 'none';
+  gemini_key_preview: string;
+}
+
+export interface WorkspacePayload {
+  currentUser: TeamMember;
+  storageMode: 'supabase' | 'local';
+  googleAuthEnabled: boolean;
+  team: TeamMember[];
+  companies: Company[];
+  contacts: Contact[];
+  opportunities: Opportunity[];
+  outreachLogs: OutreachLog[];
+  templates: OutreachTemplate[];
+  discoveryAlerts: DiscoveryAlert[];
+  discoveryMatches: DiscoveryMatch[];
+  csvImports: CsvImportRecord[];
+  settings: SafeWorkspaceSettings;
+}
+
+export interface ScrapedWebsiteResult {
+  url: string;
+  domain: string;
+  company_name: string;
+  industry: string;
+  region: string;
+  company_size: string;
+  buying_signal: string;
+  proposed_pitch: string;
+  service_fit: ServiceLine[];
+  fit_tier: FitTier;
+  emails: string[];
+  linkedin_urls: string[];
+  phones: string[];
+  contacts: Array<{
+    full_name: string;
+    role: string;
+    email: string;
+    linkedin_url?: string;
+  }>;
+  raw_excerpt: string;
+  pages_fetched: string[];
+  used_gemini: boolean;
+  duplicate_company?: {
+    id: string;
+    name: string;
+    domain: string;
+  } | null;
+  duplicate_contact_emails: string[];
+}

@@ -1,0 +1,750 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  ExternalLink,
+  Mail,
+  MessageSquare,
+  Plus,
+  Send,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import {
+  addDaysIsoDate,
+  CHANNEL_LABEL_MAP,
+  FIT_TIERS,
+  formatCurrency,
+  formatRelativeDate,
+  formatShortDate,
+  PIPELINE_STAGES,
+  SERVICE_LINE_MAP,
+  SERVICE_LINES,
+  STAGE_LABEL_MAP,
+} from '@/lib/constants';
+import type {
+  Company,
+  Contact,
+  FitTier,
+  Opportunity,
+  OpportunityStage,
+  OutreachLog,
+  ServiceLine,
+  TeamMember,
+} from '@/lib/types';
+
+interface CompanyDrawerProps {
+  company: Company | null;
+  onClose: () => void;
+  currentUser: TeamMember;
+  team: TeamMember[];
+  contacts: Contact[];
+  opportunities: Opportunity[];
+  outreachLogs: OutreachLog[];
+  onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
+  onDeleteCompany: (id: string) => Promise<void>;
+  onCreateContact: (payload: Partial<Contact>) => Promise<void>;
+  onDeleteContact: (id: string) => Promise<void>;
+  onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
+  onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
+  onOpenComposer: (companyId: string, opportunityId?: string) => void;
+}
+
+export default function CompanyDrawer({
+  company,
+  onClose,
+  currentUser,
+  team,
+  contacts,
+  opportunities,
+  outreachLogs,
+  onUpdateCompany,
+  onDeleteCompany,
+  onCreateContact,
+  onDeleteContact,
+  onCreateOpportunity,
+  onUpdateOpportunity,
+  onOpenComposer,
+}: CompanyDrawerProps) {
+  const [buyingSignal, setBuyingSignal] = useState(company?.buying_signal || '');
+  const [proposedPitch, setProposedPitch] = useState(company?.proposed_pitch || '');
+  const [serviceFit, setServiceFit] = useState<ServiceLine[]>(company?.service_fit || []);
+  const [fitTier, setFitTier] = useState<FitTier>(company?.fit_tier || 'medium');
+  const [ownerId, setOwnerId] = useState(company?.owner_id || '');
+  const [notes, setNotes] = useState(company?.notes || '');
+  const [savingCompany, setSavingCompany] = useState(false);
+
+  // Add Contact form
+  const [showAddContact, setShowAddContact] = useState(false);
+  const [ctName, setCtName] = useState('');
+  const [ctRole, setCtRole] = useState('');
+  const [ctEmail, setCtEmail] = useState('');
+  const [ctLinkedin, setCtLinkedin] = useState('');
+  const [ctWhatsapp, setCtWhatsapp] = useState('');
+  const [ctChannel, setCtChannel] = useState<Contact['preferred_channel']>('email');
+  const [ctErr, setCtErr] = useState('');
+
+  // Add Opportunity form
+  const [showAddOpp, setShowAddOpp] = useState(false);
+  const [oppTitle, setOppTitle] = useState('');
+  const [oppService, setOppService] = useState<ServiceLine>('annotation_data');
+  const [oppValue, setOppValue] = useState('25000');
+  const [oppNext, setOppNext] = useState('Send initial pitch & pilot proposal');
+  const [oppNextDate, setOppNextDate] = useState(addDaysIsoDate(2));
+  const [oppErr, setOppErr] = useState('');
+
+  const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
+
+  if (!company) return null;
+
+  const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const canEditCompany = canAssign || !company.owner_id || company.owner_id === currentUser.id;
+  const companyContacts = contacts.filter((c) => c.company_id === company.id);
+  const companyOpps = opportunities.filter((o) => o.company_id === company.id);
+  const companyLogs = outreachLogs
+    .filter((l) => l.company_id === company.id)
+    .sort((a, b) => b.sent_at.localeCompare(a.sent_at));
+  const latestLog = companyLogs[0];
+  const owner = company.owner_id ? teamMap.get(company.owner_id) : null;
+
+  async function saveCompanyEdits() {
+    if (!company) return;
+    setSavingCompany(true);
+    try {
+      await onUpdateCompany(company.id, {
+        buying_signal: buyingSignal,
+        proposed_pitch: proposedPitch,
+        service_fit: serviceFit,
+        fit_tier: fitTier,
+        ...(canAssign ? { owner_id: ownerId || null } : {}),
+        notes,
+      });
+    } finally {
+      setSavingCompany(false);
+    }
+  }
+
+  async function handleAddContact(e: React.FormEvent) {
+    e.preventDefault();
+    if (!company || !ctName.trim()) return;
+    setCtErr('');
+    try {
+      await onCreateContact({
+        company_id: company.id,
+        full_name: ctName.trim(),
+        role: ctRole.trim(),
+        email: ctEmail.trim(),
+        linkedin_url: ctLinkedin.trim(),
+        whatsapp: ctWhatsapp.trim(),
+        preferred_channel: ctChannel,
+        is_primary: companyContacts.length === 0,
+      });
+      setCtName('');
+      setCtRole('');
+      setCtEmail('');
+      setCtLinkedin('');
+      setCtWhatsapp('');
+      setShowAddContact(false);
+    } catch (err) {
+      setCtErr(err instanceof Error ? err.message : 'Failed to add contact.');
+    }
+  }
+
+  async function handleAddOpp(e: React.FormEvent) {
+    e.preventDefault();
+    if (!company || !oppTitle.trim()) return;
+    setOppErr('');
+    try {
+      await onCreateOpportunity({
+        company_id: company.id,
+        title: oppTitle.trim(),
+        owner_id: company.owner_id || currentUser.id,
+        stage: 'new',
+        service_line: oppService,
+        estimated_value: Number(oppValue || 0),
+        next_action: oppNext.trim(),
+        next_action_date: oppNextDate,
+        source: company.source,
+      });
+      setOppTitle('');
+      setShowAddOpp(false);
+    } catch (err) {
+      setOppErr(err instanceof Error ? err.message : 'Failed to add opportunity.');
+    }
+  }
+
+  return (
+    <div className="overlay overlay-drawer" onClick={onClose}>
+      <aside className="drawer" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-head">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className="kicker">COMPANY RECORD</span>
+              <span className="pill pill-blue">{company.source}</span>
+              <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                Found {company.date_found}
+              </span>
+            </div>
+            <h2 style={{ margin: '6px 0 4px', fontSize: 22, color: 'var(--ink)' }}>{company.name}</h2>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 13, color: 'var(--muted)' }}>
+              {company.website && (
+                <a
+                  href={company.website}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  {company.domain || company.website} <ExternalLink size={12} />
+                </a>
+              )}
+              {company.industry && <span>{company.industry}</span>}
+              {company.region && <span>{company.region}</span>}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onOpenComposer(company.id, companyOpps[0]?.id)}
+            >
+              <Send size={13} /> Draft with Gemini
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className="drawer-body">
+          {/* Coordination Banner — Prevents double outreach */}
+          <div className={`banner ${latestLog ? 'banner-ok' : ''}`}>
+            <MessageSquare size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+            <div style={{ fontSize: 13 }}>
+              <div>
+                <strong>Account Owner:</strong> {owner?.full_name || 'Unassigned'}
+              </div>
+              <div>
+                <strong>Latest Interaction:</strong>{' '}
+                {latestLog ? (
+                  <>
+                    {CHANNEL_LABEL_MAP[latestLog.channel]} ({formatRelativeDate(latestLog.sent_at)}) by{' '}
+                    <strong>{teamMap.get(latestLog.logged_by || '')?.full_name || 'Team'}</strong> —{' '}
+                    {latestLog.pitch_summary}
+                    {latestLog.outcome ? ` · Agreed: ${latestLog.outcome}` : ''}
+                  </>
+                ) : (
+                  'No outreach logged yet. Coordinate with owner before reaching out.'
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Qualification & Service Fit */}
+          <section className="card card-pad">
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: 12,
+              }}
+            >
+              <h3 className="card-title">Qualification &amp; ACES Service Fit</h3>
+              {canEditCompany && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={savingCompany}
+                  onClick={saveCompanyEdits}
+                >
+                  {savingCompany ? 'Saving…' : 'Save Changes'}
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="chip-group">
+                {SERVICE_LINES.map((sl) => (
+                  <button
+                    key={sl.id}
+                    type="button"
+                    disabled={!canEditCompany}
+                    className={`chip-toggle ${serviceFit.includes(sl.id) ? 'selected' : ''}`}
+                    onClick={() =>
+                      setServiceFit((prev) =>
+                        prev.includes(sl.id) ? prev.filter((x) => x !== sl.id) : [...prev, sl.id]
+                      )
+                    }
+                  >
+                    <span className="mono">{sl.code}</span> {sl.shortLabel}
+                  </button>
+                ))}
+              </div>
+
+              <div className="form-grid">
+                <div className="field">
+                  <label>Fit Tier</label>
+                  <select
+                    className="select"
+                    disabled={!canEditCompany}
+                    value={fitTier}
+                    onChange={(e) => setFitTier(e.target.value as FitTier)}
+                  >
+                    {FIT_TIERS.map((ft) => (
+                      <option key={ft.id} value={ft.id}>
+                        {ft.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Owner</label>
+                  <select
+                    className="select"
+                    disabled={!canAssign}
+                    value={ownerId}
+                    onChange={(e) => setOwnerId(e.target.value)}
+                  >
+                    <option value="">Unassigned</option>
+                    {team
+                      .filter((m) => m.active)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Buying Signal</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 64 }}
+                  disabled={!canEditCompany}
+                  value={buyingSignal}
+                  onChange={(e) => setBuyingSignal(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label>Proposed ACES Pitch</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 64 }}
+                  disabled={!canEditCompany}
+                  value={proposedPitch}
+                  onChange={(e) => setProposedPitch(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label>Internal Notes</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 56 }}
+                  disabled={!canEditCompany}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Decision-Makers & Contacts */}
+          <section className="card">
+            <div className="card-head">
+              <h3 className="card-title">Decision-Makers &amp; Contacts ({companyContacts.length})</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowAddContact((v) => !v)}
+              >
+                <UserPlus size={13} /> Add Contact
+              </button>
+            </div>
+
+            {showAddContact && (
+              <form
+                onSubmit={handleAddContact}
+                style={{
+                  padding: 14,
+                  background: 'var(--blue-tint)',
+                  borderBottom: '1px solid var(--line)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                {ctErr && <div className="banner banner-danger">{ctErr}</div>}
+                <div className="form-grid">
+                  <input
+                    className="input"
+                    required
+                    placeholder="Full name *"
+                    value={ctName}
+                    onChange={(e) => setCtName(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="Role / Title"
+                    value={ctRole}
+                    onChange={(e) => setCtRole(e.target.value)}
+                  />
+                  <input
+                    type="email"
+                    className="input"
+                    placeholder="Work email"
+                    value={ctEmail}
+                    onChange={(e) => setCtEmail(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="LinkedIn URL"
+                    value={ctLinkedin}
+                    onChange={(e) => setCtLinkedin(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="WhatsApp / Phone"
+                    value={ctWhatsapp}
+                    onChange={(e) => setCtWhatsapp(e.target.value)}
+                  />
+                  <select
+                    className="select"
+                    value={ctChannel}
+                    onChange={(e) =>
+                      setCtChannel(e.target.value as Contact['preferred_channel'])
+                    }
+                  >
+                    <option value="email">Prefers: Email</option>
+                    <option value="linkedin">Prefers: LinkedIn</option>
+                    <option value="whatsapp">Prefers: WhatsApp</option>
+                    <option value="call">Prefers: Call</option>
+                    <option value="vendor_application">Vendor Portal</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowAddContact(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    Save Contact
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {companyContacts.length === 0 ? (
+              <div style={{ padding: 16, color: 'var(--muted)', fontSize: 13 }}>
+                No decision-makers added yet.
+              </div>
+            ) : (
+              <div>
+                {companyContacts.map((ct) => (
+                  <div
+                    key={ct.id}
+                    style={{
+                      padding: '12px 16px',
+                      borderBottom: '1px solid var(--line)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      alignItems: 'flex-start',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                        {ct.full_name}{' '}
+                        {ct.role && (
+                          <span style={{ fontWeight: 500, color: 'var(--muted)' }}>· {ct.role}</span>
+                        )}
+                      </div>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 10,
+                          fontSize: 12.5,
+                          marginTop: 4,
+                        }}
+                      >
+                        {ct.email && (
+                          <a
+                            href={`mailto:${ct.email}`}
+                            className="mono"
+                            style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                          >
+                            <Mail size={12} /> {ct.email}
+                          </a>
+                        )}
+                        {ct.linkedin_url && (
+                          <a
+                            href={ct.linkedin_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: 'var(--blue)' }}
+                          >
+                            LinkedIn ↗
+                          </a>
+                        )}
+                        {ct.whatsapp && <span className="mono">WhatsApp: {ct.whatsapp}</span>}
+                        <span className="pill" style={{ fontSize: 10.5 }}>
+                          Prefers {CHANNEL_LABEL_MAP[ct.preferred_channel]}
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      title="Remove contact"
+                      onClick={() => onDeleteContact(ct.id)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Opportunities (Multiple per Company) */}
+          <section className="card">
+            <div className="card-head">
+              <h3 className="card-title">Opportunities ({companyOpps.length})</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowAddOpp((v) => !v)}
+              >
+                <Plus size={13} /> Add Opportunity
+              </button>
+            </div>
+
+            {showAddOpp && (
+              <form
+                onSubmit={handleAddOpp}
+                style={{
+                  padding: 14,
+                  background: 'var(--blue-tint)',
+                  borderBottom: '1px solid var(--line)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                {oppErr && <div className="banner banner-danger">{oppErr}</div>}
+                <div className="form-grid">
+                  <input
+                    className="input col-span-2"
+                    required
+                    placeholder="Opportunity title (e.g. Q2 VLM Eval Pilot)"
+                    value={oppTitle}
+                    onChange={(e) => setOppTitle(e.target.value)}
+                  />
+                  <select
+                    className="select"
+                    value={oppService}
+                    onChange={(e) => setOppService(e.target.value as ServiceLine)}
+                  >
+                    {SERVICE_LINES.map((sl) => (
+                      <option key={sl.id} value={sl.id}>
+                        {sl.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    className="input"
+                    placeholder="Est. Value (USD)"
+                    value={oppValue}
+                    onChange={(e) => setOppValue(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    required
+                    placeholder="Next action *"
+                    value={oppNext}
+                    onChange={(e) => setOppNext(e.target.value)}
+                  />
+                  <input
+                    type="date"
+                    className="input"
+                    required
+                    value={oppNextDate}
+                    onChange={(e) => setOppNextDate(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setShowAddOpp(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary btn-sm">
+                    Create Opportunity
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {companyOpps.length === 0 ? (
+              <div style={{ padding: 16, color: 'var(--muted)', fontSize: 13 }}>
+                No opportunities tracked yet for this company.
+              </div>
+            ) : (
+              <div>
+                {companyOpps.map((o) => {
+                  const canEditOpp = canAssign || o.owner_id === currentUser.id;
+                  return (
+                    <div
+                      key={o.id}
+                      style={{
+                        padding: '12px 16px',
+                        borderBottom: '1px solid var(--line)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{o.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                          {SERVICE_LINE_MAP[o.service_line]?.shortLabel} ·{' '}
+                          <span className="mono">{formatCurrency(o.estimated_value)}</span> · Owner:{' '}
+                          {teamMap.get(o.owner_id || '')?.full_name || 'Unassigned'}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 3 }}>
+                          Next: {o.next_action || 'Missing next action'} (
+                          {formatShortDate(o.next_action_date)})
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        {canEditOpp ? (
+                          <select
+                            className="select"
+                            style={{ padding: '5px 8px', fontSize: 12, width: 145 }}
+                            value={o.stage}
+                            onChange={(e) =>
+                              onUpdateOpportunity(o.id, {
+                                stage: e.target.value as OpportunityStage,
+                              })
+                            }
+                          >
+                            {PIPELINE_STAGES.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="pill">{STAGE_LABEL_MAP[o.stage]}</span>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onOpenComposer(company.id, o.id)}
+                        >
+                          <Send size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Company Outreach History */}
+          <section className="card">
+            <div className="card-head">
+              <h3 className="card-title">Outreach Timeline ({companyLogs.length})</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onOpenComposer(company.id, companyOpps[0]?.id)}
+              >
+                <Plus size={13} /> Log Outreach
+              </button>
+            </div>
+            <div className="card-pad">
+              {companyLogs.length === 0 ? (
+                <div style={{ color: 'var(--muted)', fontSize: 13 }}>
+                  No outreach interactions logged for this company yet.
+                </div>
+              ) : (
+                <div className="timeline">
+                  {companyLogs.map((log) => (
+                    <div key={log.id} className="timeline-item">
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <span className="pill pill-blue">{CHANNEL_LABEL_MAP[log.channel]}</span>
+                          <strong style={{ fontSize: 13 }}>
+                            {teamMap.get(log.logged_by || '')?.full_name || 'ACES Team'}
+                          </strong>
+                          {log.replied && <span className="pill pill-ok">Replied</span>}
+                        </div>
+                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                          {formatShortDate(log.sent_at)}
+                        </span>
+                      </div>
+                      {log.subject && (
+                        <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>
+                          {log.subject}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{log.pitch_summary}</div>
+                      {log.outcome && (
+                        <div style={{ fontSize: 12.5, color: 'var(--ok)', fontWeight: 600 }}>
+                          Outcome / Agreed: {log.outcome}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {canAssign && (
+          <div className="drawer-foot" style={{ justifyContent: 'space-between' }}>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => {
+                if (window.confirm(`Delete ${company.name} and all linked records?`)) {
+                  onDeleteCompany(company.id);
+                  onClose();
+                }
+              }}
+            >
+              <Trash2 size={13} /> Delete Company
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        )}
+      </aside>
+    </div>
+  );
+}

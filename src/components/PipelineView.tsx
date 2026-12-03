@@ -1,0 +1,663 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  LayoutGrid,
+  List,
+  Plus,
+  Search,
+  Send,
+  X,
+} from 'lucide-react';
+import {
+  ACTIVE_STAGES,
+  addDaysIsoDate,
+  daysBetween,
+  formatCurrency,
+  formatShortDate,
+  isOverdue,
+  isPaused,
+  LEAD_SOURCES,
+  PIPELINE_STAGES,
+  SERVICE_LINE_MAP,
+  SERVICE_LINES,
+  STAGE_LABEL_MAP,
+} from '@/lib/constants';
+import type {
+  Company,
+  Opportunity,
+  OpportunityStage,
+  ServiceLine,
+  TeamMember,
+} from '@/lib/types';
+
+interface PipelineViewProps {
+  currentUser: TeamMember;
+  team: TeamMember[];
+  companies: Company[];
+  opportunities: Opportunity[];
+  staleStageDays: number;
+  onOpenCompany: (companyId: string) => void;
+  onOpenComposer: (companyId: string, opportunityId?: string) => void;
+  onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
+  onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
+}
+
+export default function PipelineView({
+  currentUser,
+  team,
+  companies,
+  opportunities,
+  staleStageDays,
+  onOpenCompany,
+  onOpenComposer,
+  onCreateOpportunity,
+  onUpdateOpportunity,
+}: PipelineViewProps) {
+  const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
+  const [search, setSearch] = useState('');
+  const [ownerFilter, setOwnerFilter] = useState('all');
+  const [serviceFilter, setServiceFilter] = useState('all');
+  const [showNewModal, setShowNewModal] = useState(false);
+
+  // New Opportunity form
+  const [companyId, setCompanyId] = useState(companies[0]?.id || '');
+  const [title, setTitle] = useState('');
+  const [ownerId, setOwnerId] = useState(currentUser.id);
+  const [stage, setStage] = useState<OpportunityStage>('new');
+  const [serviceLine, setServiceLine] = useState<ServiceLine>('annotation_data');
+  const [estimatedValue, setEstimatedValue] = useState('25000');
+  const [source, setSource] = useState<string>('Vendor Call / RFP');
+  const [nextAction, setNextAction] = useState('Qualify buying signal & draft tailored pitch');
+  const [nextActionDate, setNextActionDate] = useState(addDaysIsoDate(2));
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [formErr, setFormErr] = useState('');
+
+  const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const companyMap = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
+  const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return opportunities.filter((o) => {
+      if (ownerFilter !== 'all' && o.owner_id !== ownerFilter) return false;
+      if (serviceFilter !== 'all' && o.service_line !== serviceFilter) return false;
+      if (q) {
+        const companyName = companyMap.get(o.company_id)?.name.toLowerCase() || '';
+        const text = `${o.title} ${companyName} ${o.next_action} ${o.source}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [opportunities, ownerFilter, serviceFilter, search, companyMap]);
+
+  async function handleCreate(e: React.FormEvent) {
+    e.preventDefault();
+    setFormErr('');
+    if (!companyId || !title.trim()) {
+      setFormErr('Please pick a company and enter an opportunity title.');
+      return;
+    }
+    if (ACTIVE_STAGES.includes(stage) && (!nextAction.trim() || !nextActionDate)) {
+      setFormErr('Active opportunities require a next action and a dated follow-up.');
+      return;
+    }
+    setSaving(true);
+    try {
+      await onCreateOpportunity({
+        company_id: companyId,
+        title: title.trim(),
+        owner_id: canAssign ? ownerId : currentUser.id,
+        stage,
+        service_line: serviceLine,
+        estimated_value: Number(estimatedValue || 0),
+        source,
+        next_action: nextAction.trim(),
+        next_action_date: nextActionDate || null,
+        notes: notes.trim(),
+      });
+      setShowNewModal(false);
+      setTitle('');
+      setNotes('');
+    } catch (err) {
+      setFormErr(err instanceof Error ? err.message : 'Could not create opportunity.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          gap: 14,
+          flexWrap: 'wrap',
+          marginBottom: 16,
+        }}
+      >
+        <div>
+          <p className="kicker">
+            <span className="kicker-muted">03 /</span> OPPORTUNITY PIPELINE
+          </p>
+          <h2 style={{ margin: '6px 0 4px', fontSize: 26, letterSpacing: '-0.03em', color: 'var(--ink)' }}>
+            From signal to <span className="serif">signed pilot.</span>
+          </h2>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div className="tabs">
+            <button
+              type="button"
+              className={`tab-btn ${viewMode === 'board' ? 'active' : ''}`}
+              onClick={() => setViewMode('board')}
+            >
+              <LayoutGrid size={13} style={{ display: 'inline', marginRight: 5 }} /> Board
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${viewMode === 'table' ? 'active' : ''}`}
+              onClick={() => setViewMode('table')}
+            >
+              <List size={13} style={{ display: 'inline', marginRight: 5 }} /> Table
+            </button>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              setCompanyId(companies[0]?.id || '');
+              setFormErr('');
+              setShowNewModal(true);
+            }}
+          >
+            <Plus size={15} /> New Opportunity
+          </button>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="filter-bar">
+        <div className="search-input-wrap">
+          <Search size={14} />
+          <input
+            className="input"
+            placeholder="Search opportunities, companies, next steps…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        <select
+          className="select"
+          value={ownerFilter}
+          onChange={(e) => setOwnerFilter(e.target.value)}
+        >
+          <option value="all">All owners</option>
+          {team.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.full_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="select"
+          value={serviceFilter}
+          onChange={(e) => setServiceFilter(e.target.value)}
+        >
+          <option value="all">All service lines</option>
+          {SERVICE_LINES.map((sl) => (
+            <option key={sl.id} value={sl.id}>
+              {sl.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {viewMode === 'board' ? (
+        <div className="kanban-board">
+          {PIPELINE_STAGES.map((col) => {
+            const items = filtered.filter((o) => o.stage === col.id);
+            const totalVal = items.reduce((s, o) => s + o.estimated_value, 0);
+
+            return (
+              <div key={col.id} className="kanban-col">
+                <div className="kanban-col-head">
+                  <div className="kanban-col-title">
+                    <span>{col.label}</span>
+                    <span className="pill" style={{ padding: '1px 7px', fontSize: 11 }}>
+                      {items.length}
+                    </span>
+                  </div>
+                  <span className="kanban-col-val">{formatCurrency(totalVal)}</span>
+                </div>
+
+                {items.length === 0 ? (
+                  <div
+                    style={{
+                      padding: 16,
+                      textAlign: 'center',
+                      fontSize: 12,
+                      color: 'var(--muted-2)',
+                      border: '1px dashed var(--line-2)',
+                      borderRadius: 10,
+                    }}
+                  >
+                    No opportunities
+                  </div>
+                ) : (
+                  items.map((opp) => {
+                    const company = companyMap.get(opp.company_id);
+                    const owner = opp.owner_id ? teamMap.get(opp.owner_id) : null;
+                    const overdueFlag = !col.isClosed && isOverdue(opp.next_action_date, opp.paused_until);
+                    const missingFlag =
+                      !col.isClosed && !isPaused(opp.paused_until) && (!opp.next_action?.trim() || !opp.next_action_date);
+                    const staleDays = daysBetween(opp.stage_entered_at);
+                    const canEdit = canAssign || opp.owner_id === currentUser.id;
+
+                    return (
+                      <article key={opp.id} className="opp-card">
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="opp-card-company"
+                            style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                            onClick={() => onOpenCompany(opp.company_id)}
+                          >
+                            {company?.name || 'Company'}
+                          </button>
+                          <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>
+                            {formatCurrency(opp.estimated_value)}
+                          </span>
+                        </div>
+
+                        <h4
+                          className="opp-card-title"
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => onOpenCompany(opp.company_id)}
+                        >
+                          {opp.title}
+                        </h4>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                          <span className="pill pill-blue" style={{ fontSize: 10.5 }}>
+                            {SERVICE_LINE_MAP[opp.service_line]?.shortLabel}
+                          </span>
+                          {!col.isClosed && isPaused(opp.paused_until) && (
+                            <span className="pill" style={{ fontSize: 10.5 }}>
+                              Paused → {formatShortDate(opp.paused_until)}
+                            </span>
+                          )}
+                          {!col.isClosed && staleDays >= staleStageDays && (
+                            <span className="pill pill-warn" style={{ fontSize: 10.5 }}>
+                              {staleDays}d in stage
+                            </span>
+                          )}
+                        </div>
+
+                        {!col.isClosed && (
+                          <div
+                            className={`opp-next-box ${
+                              overdueFlag ? 'overdue' : missingFlag ? 'missing' : ''
+                            }`}
+                          >
+                            {missingFlag ? (
+                              <strong>Missing next action / date</strong>
+                            ) : (
+                              <>
+                                <div style={{ fontWeight: 600 }}>{opp.next_action}</div>
+                                <div className="mono" style={{ fontSize: 11, opacity: 0.85, marginTop: 2 }}>
+                                  {overdueFlag ? 'Overdue · ' : 'Due '}
+                                  {formatShortDate(opp.next_action_date)}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="opp-card-meta">
+                          <span>{owner?.full_name || 'Unassigned'}</span>
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ padding: '4px 8px', minHeight: 26 }}
+                              title="Draft outreach with Gemini"
+                              onClick={() => onOpenComposer(opp.company_id, opp.id)}
+                            >
+                              <Send size={12} />
+                            </button>
+                            {canEdit && (
+                              <select
+                                aria-label="Move opportunity stage"
+                                className="select"
+                                style={{ padding: '3px 7px', fontSize: 11.5, width: 'auto', minWidth: 96 }}
+                                value={opp.stage}
+                                onChange={(e) =>
+                                  onUpdateOpportunity(opp.id, {
+                                    stage: e.target.value as OpportunityStage,
+                                  })
+                                }
+                              >
+                                {PIPELINE_STAGES.map((st) => (
+                                  <option key={st.id} value={st.id}>
+                                    {st.shortLabel}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <section className="card">
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Company &amp; Opportunity</th>
+                  <th>Service Line</th>
+                  <th>Stage</th>
+                  <th>Owner</th>
+                  <th>Est. Value</th>
+                  <th>Next Action &amp; Due Date</th>
+                  <th>Days in Stage</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((opp) => {
+                  const company = companyMap.get(opp.company_id);
+                  const canEdit = canAssign || opp.owner_id === currentUser.id;
+                  const days = daysBetween(opp.stage_entered_at);
+                  const overdueFlag =
+                    ACTIVE_STAGES.includes(opp.stage) &&
+                    isOverdue(opp.next_action_date, opp.paused_until);
+
+                  return (
+                    <tr key={opp.id}>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => onOpenCompany(opp.company_id)}
+                          style={{
+                            border: 0,
+                            background: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--blue)' }}>
+                            {company?.name}
+                          </div>
+                          <strong style={{ color: 'var(--ink)' }}>{opp.title}</strong>
+                        </button>
+                      </td>
+                      <td>
+                        <span className="pill pill-blue">
+                          {SERVICE_LINE_MAP[opp.service_line]?.shortLabel}
+                        </span>
+                      </td>
+                      <td>
+                        {canEdit ? (
+                          <select
+                            className="select"
+                            style={{ padding: '5px 8px', fontSize: 12.5, width: 150 }}
+                            value={opp.stage}
+                            onChange={(e) =>
+                              onUpdateOpportunity(opp.id, {
+                                stage: e.target.value as OpportunityStage,
+                              })
+                            }
+                          >
+                            {PIPELINE_STAGES.map((st) => (
+                              <option key={st.id} value={st.id}>
+                                {st.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="pill">{STAGE_LABEL_MAP[opp.stage]}</span>
+                        )}
+                      </td>
+                      <td>
+                        {canAssign ? (
+                          <select
+                            className="select"
+                            style={{ padding: '5px 8px', fontSize: 12.5, width: 150 }}
+                            value={opp.owner_id || ''}
+                            onChange={(e) =>
+                              onUpdateOpportunity(opp.id, { owner_id: e.target.value || null })
+                            }
+                          >
+                            <option value="">Unassigned</option>
+                            {team.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.full_name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          teamMap.get(opp.owner_id || '')?.full_name || 'Unassigned'
+                        )}
+                      </td>
+                      <td className="mono" style={{ fontWeight: 700 }}>
+                        {formatCurrency(opp.estimated_value)}
+                      </td>
+                      <td>
+                        {opp.next_action ? (
+                          <div>
+                            <div style={{ fontSize: 13 }}>{opp.next_action}</div>
+                            <span
+                              className={`mono ${overdueFlag ? 'pill pill-danger' : ''}`}
+                              style={{ fontSize: 11.5, color: overdueFlag ? undefined : 'var(--muted)' }}
+                            >
+                              {formatShortDate(opp.next_action_date)}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="pill pill-warn">Missing next step</span>
+                        )}
+                      </td>
+                      <td className="mono">
+                        <span
+                          className={
+                            ACTIVE_STAGES.includes(opp.stage) && days >= staleStageDays
+                              ? 'pill pill-warn'
+                              : ''
+                          }
+                        >
+                          {days}d
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* New Opportunity Modal */}
+      {showNewModal && (
+        <div className="overlay" onClick={() => setShowNewModal(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div>
+                <p className="kicker">NEW OPPORTUNITY</p>
+                <h3 style={{ margin: '4px 0 0', fontSize: 19, color: 'var(--ink)' }}>
+                  Add project to pipeline
+                </h3>
+              </div>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowNewModal(false)}>
+                <X size={17} />
+              </button>
+            </div>
+            <form onSubmit={handleCreate}>
+              <div className="modal-body">
+                {formErr && <div className="banner banner-danger">{formErr}</div>}
+
+                <div className="form-grid">
+                  <div className="field col-span-2">
+                    <label>Company *</label>
+                    <select
+                      className="select"
+                      required
+                      value={companyId}
+                      onChange={(e) => setCompanyId(e.target.value)}
+                    >
+                      <option value="">Select company…</option>
+                      {companies.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({c.domain || 'no domain'})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field col-span-2">
+                    <label>Opportunity title *</label>
+                    <input
+                      className="input"
+                      required
+                      placeholder="e.g. Tagalog Speech 50-Sample Calibration Pilot"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>ACES Service Line</label>
+                    <select
+                      className="select"
+                      value={serviceLine}
+                      onChange={(e) => setServiceLine(e.target.value as ServiceLine)}
+                    >
+                      {SERVICE_LINES.map((sl) => (
+                        <option key={sl.id} value={sl.id}>
+                          {sl.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label>Stage</label>
+                    <select
+                      className="select"
+                      value={stage}
+                      onChange={(e) => setStage(e.target.value as OpportunityStage)}
+                    >
+                      {PIPELINE_STAGES.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label>Owner *</label>
+                    <select
+                      className="select"
+                      disabled={!canAssign}
+                      value={ownerId}
+                      onChange={(e) => setOwnerId(e.target.value)}
+                    >
+                      {team
+                        .filter((m) => m.active)
+                        .map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.full_name} ({m.role})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label>Estimated Value (USD)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={500}
+                      className="input"
+                      value={estimatedValue}
+                      onChange={(e) => setEstimatedValue(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>Next Action *</label>
+                    <input
+                      className="input"
+                      required={ACTIVE_STAGES.includes(stage)}
+                      placeholder="Concrete next step…"
+                      value={nextAction}
+                      onChange={(e) => setNextAction(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>Next Action Date *</label>
+                    <input
+                      type="date"
+                      className="input"
+                      required={ACTIVE_STAGES.includes(stage)}
+                      value={nextActionDate}
+                      onChange={(e) => setNextActionDate(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>Source</label>
+                    <select
+                      className="select"
+                      value={source}
+                      onChange={(e) => setSource(e.target.value)}
+                    >
+                      {LEAD_SOURCES.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field col-span-2">
+                    <label>Notes</label>
+                    <textarea
+                      className="textarea"
+                      placeholder="Scope details, timeline, stakeholders…"
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="modal-foot">
+                <button type="button" className="btn btn-ghost" onClick={() => setShowNewModal(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>
+                  {saving ? 'Creating…' : 'Create Opportunity'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

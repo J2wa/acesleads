@@ -1,0 +1,553 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  PauseCircle,
+  PlayCircle,
+  Send,
+  Sparkles,
+} from 'lucide-react';
+import {
+  ACTIVE_STAGES,
+  addDaysIsoDate,
+  daysBetween,
+  formatCurrency,
+  formatShortDate,
+  isDueToday,
+  isOverdue,
+  isPaused,
+  SERVICE_LINE_MAP,
+  STAGE_LABEL_MAP,
+  todayIsoDate,
+} from '@/lib/constants';
+import type { Company, Opportunity, TeamMember } from '@/lib/types';
+
+interface MyWorkViewProps {
+  currentUser: TeamMember;
+  team: TeamMember[];
+  companies: Company[];
+  opportunities: Opportunity[];
+  staleStageDays: number;
+  onOpenCompany: (companyId: string) => void;
+  onOpenComposer: (companyId: string, opportunityId?: string) => void;
+  onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
+}
+
+export default function MyWorkView({
+  currentUser,
+  team,
+  companies,
+  opportunities,
+  staleStageDays,
+  onOpenCompany,
+  onOpenComposer,
+  onUpdateOpportunity,
+}: MyWorkViewProps) {
+  const canViewOthers = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const [selectedOwnerId, setSelectedOwnerId] = useState<string>(currentUser.id);
+  const [editingNextId, setEditingNextId] = useState<string | null>(null);
+  const [nextActionText, setNextActionText] = useState('');
+  const [nextActionDate, setNextActionDate] = useState(addDaysIsoDate(3));
+  const [snoozingId, setSnoozingId] = useState<string | null>(null);
+  const [snoozeDate, setSnoozeDate] = useState(addDaysIsoDate(5));
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const companyMap = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
+
+  const ownerOpps = useMemo(() => {
+    return opportunities.filter(
+      (o) =>
+        ACTIVE_STAGES.includes(o.stage) &&
+        (selectedOwnerId === 'all' ? true : o.owner_id === selectedOwnerId)
+    );
+  }, [opportunities, selectedOwnerId]);
+
+  const overdue = useMemo(
+    () =>
+      ownerOpps
+        .filter((o) => isOverdue(o.next_action_date, o.paused_until))
+        .sort((a, b) => (a.next_action_date || '').localeCompare(b.next_action_date || '')),
+    [ownerOpps]
+  );
+
+  const dueToday = useMemo(
+    () => ownerOpps.filter((o) => isDueToday(o.next_action_date, o.paused_until)),
+    [ownerOpps]
+  );
+
+  const missingNext = useMemo(
+    () =>
+      ownerOpps.filter(
+        (o) => !isPaused(o.paused_until) && (!o.next_action?.trim() || !o.next_action_date)
+      ),
+    [ownerOpps]
+  );
+
+  const newAssignments = useMemo(
+    () =>
+      ownerOpps.filter(
+        (o) =>
+          o.stage === 'new' &&
+          !isPaused(o.paused_until) &&
+          !isOverdue(o.next_action_date, o.paused_until) &&
+          !isDueToday(o.next_action_date, o.paused_until) &&
+          Boolean(o.next_action?.trim() && o.next_action_date)
+      ),
+    [ownerOpps]
+  );
+
+  const upcoming = useMemo(
+    () =>
+      ownerOpps
+        .filter(
+          (o) =>
+            !isPaused(o.paused_until) &&
+            o.stage !== 'new' &&
+            Boolean(o.next_action_date) &&
+            (o.next_action_date || '') > todayIsoDate()
+        )
+        .sort((a, b) => (a.next_action_date || '').localeCompare(b.next_action_date || '')),
+    [ownerOpps]
+  );
+
+  const paused = useMemo(() => ownerOpps.filter((o) => isPaused(o.paused_until)), [ownerOpps]);
+
+  async function saveNextAction(oppId: string) {
+    if (!nextActionText.trim() || !nextActionDate) return;
+    setBusyId(oppId);
+    try {
+      await onUpdateOpportunity(oppId, {
+        next_action: nextActionText.trim(),
+        next_action_date: nextActionDate,
+        paused_until: null,
+      });
+      setEditingNextId(null);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function saveSnooze(oppId: string) {
+    if (!snoozeDate) return;
+    setBusyId(oppId);
+    try {
+      await onUpdateOpportunity(oppId, {
+        paused_until: snoozeDate,
+        next_action_date: snoozeDate,
+      });
+      setSnoozingId(null);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function resumeLead(oppId: string) {
+    setBusyId(oppId);
+    try {
+      await onUpdateOpportunity(oppId, {
+        paused_until: null,
+        next_action_date: todayIsoDate(),
+      });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function renderOppRow(opp: Opportunity, tone: 'danger' | 'blue' | 'warn' | 'muted' = 'blue') {
+    const company = companyMap.get(opp.company_id);
+    const staleDays = daysBetween(opp.stage_entered_at);
+    const isEditing = editingNextId === opp.id;
+    const isSnoozing = snoozingId === opp.id;
+
+    return (
+      <div
+        key={opp.id}
+        style={{
+          padding: '14px 18px',
+          borderBottom: '1px solid var(--line)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 14,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ minWidth: 240, flex: 1 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+              <button
+                type="button"
+                onClick={() => onOpenCompany(opp.company_id)}
+                style={{
+                  border: 0,
+                  background: 'none',
+                  padding: 0,
+                  cursor: 'pointer',
+                  fontFamily: 'var(--mono)',
+                  fontSize: 11.5,
+                  color: 'var(--blue)',
+                  fontWeight: 600,
+                }}
+              >
+                {company?.name || 'Unknown Company'}
+              </button>
+              <span className="pill">{STAGE_LABEL_MAP[opp.stage]}</span>
+              <span className="pill pill-blue">
+                {SERVICE_LINE_MAP[opp.service_line]?.shortLabel}
+              </span>
+              {staleDays >= staleStageDays && (
+                <span className="pill pill-warn">{staleDays}d in stage</span>
+              )}
+              <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
+                {formatCurrency(opp.estimated_value)}
+              </span>
+            </div>
+
+            <div
+              onClick={() => onOpenCompany(opp.company_id)}
+              style={{
+                fontWeight: 700,
+                fontSize: 14.5,
+                color: 'var(--ink)',
+                cursor: 'pointer',
+                marginBottom: 4,
+              }}
+            >
+              {opp.title}
+            </div>
+
+            <div style={{ fontSize: 13, color: tone === 'danger' ? 'var(--danger)' : 'var(--ink-2)' }}>
+              <strong>Next step:</strong>{' '}
+              {opp.next_action ? (
+                <>
+                  {opp.next_action}{' '}
+                  <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    ({opp.paused_until && isPaused(opp.paused_until)
+                      ? `Paused until ${formatShortDate(opp.paused_until)}`
+                      : `Due ${formatShortDate(opp.next_action_date)}`})
+                  </span>
+                </>
+              ) : (
+                <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
+                  Missing next action — schedule a dated next step now
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onOpenComposer(opp.company_id, opp.id)}
+            >
+              <Send size={13} /> Outreach / AI Draft
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setSnoozingId(null);
+                setEditingNextId(isEditing ? null : opp.id);
+                setNextActionText(opp.next_action || 'Follow up on proposal');
+                setNextActionDate(addDaysIsoDate(3));
+              }}
+            >
+              <CheckCircle2 size={13} /> {opp.next_action ? 'Update Next' : 'Set Next Step'}
+            </button>
+            {isPaused(opp.paused_until) ? (
+              <button
+                type="button"
+                className="btn btn-ok btn-sm"
+                disabled={busyId === opp.id}
+                onClick={() => resumeLead(opp.id)}
+              >
+                <PlayCircle size={13} /> Resume
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setEditingNextId(null);
+                  setSnoozingId(isSnoozing ? null : opp.id);
+                  setSnoozeDate(addDaysIsoDate(7));
+                }}
+              >
+                <PauseCircle size={13} /> Pause
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isEditing && (
+          <div
+            style={{
+              display: 'flex',
+              gap: 10,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              padding: 12,
+              borderRadius: 10,
+              background: 'var(--blue-tint)',
+              border: '1px solid var(--line-2)',
+            }}
+          >
+            <input
+              className="input"
+              style={{ flex: 1, minWidth: 220 }}
+              placeholder="Next concrete action (e.g. Send 50-sample pilot SOW)"
+              value={nextActionText}
+              onChange={(e) => setNextActionText(e.target.value)}
+            />
+            <input
+              type="date"
+              className="input"
+              style={{ width: 165 }}
+              value={nextActionDate}
+              onChange={(e) => setNextActionDate(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={busyId === opp.id}
+              onClick={() => saveNextAction(opp.id)}
+            >
+              Save Next Action
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setEditingNextId(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {isSnoozing && (
+          <div
+            style={{
+              display: 'flex',
+              gap: 10,
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              padding: 12,
+              borderRadius: 10,
+              background: 'var(--paper)',
+              border: '1px solid var(--line-2)',
+            }}
+          >
+            <span style={{ fontSize: 13, fontWeight: 600 }}>Pause lead until:</span>
+            <input
+              type="date"
+              className="input"
+              style={{ width: 165 }}
+              min={addDaysIsoDate(1)}
+              value={snoozeDate}
+              onChange={(e) => setSnoozeDate(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busyId === opp.id}
+              onClick={() => saveSnooze(opp.id)}
+            >
+              Confirm Pause
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSnoozingId(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          gap: 16,
+          flexWrap: 'wrap',
+          marginBottom: 18,
+        }}
+      >
+        <div>
+          <p className="kicker">
+            <span className="kicker-muted">01 /</span> DAILY FOLLOW-UP QUEUE
+          </p>
+          <h2 style={{ margin: '6px 0 4px', fontSize: 26, letterSpacing: '-0.03em', color: 'var(--ink)' }}>
+            What needs to happen <span className="serif">today.</span>
+          </h2>
+          <p style={{ margin: 0, color: 'var(--muted)', fontSize: 14 }}>
+            Every active opportunity requires an owner and a dated next action. Clear overdue items
+            first, then work today&apos;s follow-ups.
+          </p>
+        </div>
+
+        {canViewOthers && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label htmlFor="mywork-owner-select" style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--muted)' }}>
+              Viewing queue for:
+            </label>
+            <select
+              id="mywork-owner-select"
+              className="select"
+              style={{ width: 220 }}
+              value={selectedOwnerId}
+              onChange={(e) => setSelectedOwnerId(e.target.value)}
+            >
+              <option value={currentUser.id}>My Work ({currentUser.full_name})</option>
+              <option value="all">All Team Active Queue</option>
+              {team
+                .filter((m) => m.id !== currentUser.id && m.active)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.full_name} ({m.role})
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {/* Summary Strip */}
+      <div className="kpi-grid-4">
+        <div className="kpi-card">
+          <div className="kpi-label">Overdue Actions</div>
+          <div className="kpi-value" style={{ color: overdue.length > 0 ? 'var(--danger)' : 'var(--ok)' }}>
+            {overdue.length}
+          </div>
+          <div className="kpi-sub">Needs immediate follow-up</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Due Today</div>
+          <div className="kpi-value" style={{ color: 'var(--blue)' }}>
+            {dueToday.length}
+          </div>
+          <div className="kpi-sub">Scheduled for {formatShortDate(todayIsoDate())}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Missing Next Action</div>
+          <div className="kpi-value" style={{ color: missingNext.length > 0 ? 'var(--warn)' : 'var(--ok)' }}>
+            {missingNext.length}
+          </div>
+          <div className="kpi-sub">Active opps requiring a date</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Paused / Snoozed</div>
+          <div className="kpi-value">{paused.length}</div>
+          <div className="kpi-sub">Deferred to a future date</div>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* Overdue */}
+        {overdue.length > 0 && (
+          <section className="card">
+            <div className="card-head" style={{ background: 'var(--danger-bg)' }}>
+              <h3 className="card-title" style={{ color: 'var(--danger)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AlertTriangle size={16} /> Overdue Follow-Ups ({overdue.length})
+              </h3>
+              <span className="pill pill-danger">Priority 1</span>
+            </div>
+            <div>{overdue.map((o) => renderOppRow(o, 'danger'))}</div>
+          </section>
+        )}
+
+        {/* Due Today */}
+        <section className="card">
+          <div className="card-head">
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <CalendarClock size={16} style={{ color: 'var(--blue)' }} /> Due Today ({dueToday.length})
+            </h3>
+            <span className="pill pill-blue">{formatShortDate(todayIsoDate())}</span>
+          </div>
+          {dueToday.length === 0 ? (
+            <div style={{ padding: '20px 22px', color: 'var(--muted)', fontSize: 13.5 }}>
+              No follow-ups due today. Great pace — review new assignments or upcoming outreach below.
+            </div>
+          ) : (
+            <div>{dueToday.map((o) => renderOppRow(o, 'blue'))}</div>
+          )}
+        </section>
+
+        {/* Missing Next Step */}
+        {missingNext.length > 0 && (
+          <section className="card">
+            <div className="card-head" style={{ background: 'var(--warn-bg)' }}>
+              <h3 className="card-title" style={{ color: 'var(--warn)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Clock size={16} /> Missing Dated Next Action ({missingNext.length})
+              </h3>
+              <span className="pill pill-warn">Action required</span>
+            </div>
+            <div>{missingNext.map((o) => renderOppRow(o, 'warn'))}</div>
+          </section>
+        )}
+
+        {/* New Assignments */}
+        <section className="card">
+          <div className="card-head">
+            <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Sparkles size={16} style={{ color: 'var(--blue)' }} /> New Assignments ({newAssignments.length})
+            </h3>
+          </div>
+          {newAssignments.length === 0 ? (
+            <div style={{ padding: '18px 22px', color: 'var(--muted)', fontSize: 13.5 }}>
+              All newly assigned leads are already in motion.
+            </div>
+          ) : (
+            <div>{newAssignments.map((o) => renderOppRow(o, 'blue'))}</div>
+          )}
+        </section>
+
+        {/* Upcoming & Paused */}
+        <div className="split-2">
+          <section className="card">
+            <div className="card-head">
+              <h3 className="card-title">Upcoming Follow-Ups ({upcoming.length})</h3>
+            </div>
+            {upcoming.length === 0 ? (
+              <div style={{ padding: '18px 20px', color: 'var(--muted)', fontSize: 13.5 }}>
+                No future follow-ups scheduled yet.
+              </div>
+            ) : (
+              <div>{upcoming.map((o) => renderOppRow(o, 'muted'))}</div>
+            )}
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <h3 className="card-title">Paused Leads ({paused.length})</h3>
+            </div>
+            {paused.length === 0 ? (
+              <div style={{ padding: '18px 20px', color: 'var(--muted)', fontSize: 13.5 }}>
+                No paused leads right now.
+              </div>
+            ) : (
+              <div>{paused.map((o) => renderOppRow(o, 'muted'))}</div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
