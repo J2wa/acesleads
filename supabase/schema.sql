@@ -37,6 +37,10 @@ create table if not exists public.companies (
   proposed_pitch text,
   service_fit text[] not null default '{}',
   fit_tier text not null default 'medium' check (fit_tier in ('high', 'medium', 'exploratory')),
+  priority text not null default '' check (priority in ('', 'P0', 'P1', 'P2')),
+  recent_funding text not null default '',
+  funding_date text not null default '',
+  outreach_wave text not null default '',
   owner_id uuid references public.team_members(id) on delete set null,
   notes text,
   created_by uuid references public.team_members(id) on delete set null,
@@ -47,6 +51,8 @@ create table if not exists public.companies (
 create index if not exists idx_companies_domain on public.companies (lower(domain));
 create index if not exists idx_companies_owner on public.companies (owner_id);
 create index if not exists idx_companies_date_found on public.companies (date_found desc);
+create index if not exists idx_companies_priority on public.companies (priority);
+create index if not exists idx_companies_wave on public.companies (outreach_wave);
 
 -- 3. Contacts (Decision-Makers per Company)
 create table if not exists public.contacts (

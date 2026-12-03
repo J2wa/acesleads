@@ -71,6 +71,10 @@ export default function CompanyDrawer({
   const [proposedPitch, setProposedPitch] = useState(company?.proposed_pitch || '');
   const [serviceFit, setServiceFit] = useState<ServiceLine[]>(company?.service_fit || []);
   const [fitTier, setFitTier] = useState<FitTier>(company?.fit_tier || 'medium');
+  const [priority, setPriority] = useState<'' | 'P0' | 'P1' | 'P2'>(company?.priority || '');
+  const [recentFunding, setRecentFunding] = useState(company?.recent_funding || '');
+  const [fundingDate, setFundingDate] = useState(company?.funding_date || '');
+  const [outreachWave, setOutreachWave] = useState(company?.outreach_wave || '');
   const [ownerId, setOwnerId] = useState(company?.owner_id || '');
   const [notes, setNotes] = useState(company?.notes || '');
   const [savingCompany, setSavingCompany] = useState(false);
@@ -117,6 +121,10 @@ export default function CompanyDrawer({
         proposed_pitch: proposedPitch,
         service_fit: serviceFit,
         fit_tier: fitTier,
+        priority,
+        recent_funding: recentFunding.trim(),
+        funding_date: fundingDate.trim(),
+        outreach_wave: outreachWave.trim(),
         ...(canAssign ? { owner_id: ownerId || null } : {}),
         notes,
       });
@@ -187,7 +195,15 @@ export default function CompanyDrawer({
               </span>
             </div>
             <h2 style={{ margin: '6px 0 4px', fontSize: 22, color: 'var(--ink)' }}>{company.name}</h2>
-            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 13, color: 'var(--muted)' }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: 13, color: 'var(--muted)' }}>
+              {company.priority && (
+                <span className={`pill mono ${company.priority === 'P0' ? 'pill-danger' : company.priority === 'P1' ? 'pill-blue' : ''}`}>
+                  {company.priority}
+                </span>
+              )}
+              {company.outreach_wave && (
+                <span className="pill">{company.outreach_wave}</span>
+              )}
               {company.website && (
                 <a
                   href={company.website}
@@ -200,6 +216,12 @@ export default function CompanyDrawer({
               )}
               {company.industry && <span>{company.industry}</span>}
               {company.region && <span>{company.region}</span>}
+              {company.recent_funding && (
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
+                  {company.recent_funding}
+                  {company.funding_date ? ` · ${company.funding_date}` : ''}
+                </span>
+              )}
             </div>
           </div>
 
@@ -283,7 +305,21 @@ export default function CompanyDrawer({
                 ))}
               </div>
 
-              <div className="form-grid">
+              <div className="form-grid-3">
+                <div className="field">
+                  <label>Priority</label>
+                  <select
+                    className="select"
+                    disabled={!canEditCompany}
+                    value={priority}
+                    onChange={(e) => setPriority(e.target.value as '' | 'P0' | 'P1' | 'P2')}
+                  >
+                    <option value="">None</option>
+                    <option value="P0">P0 (Top Priority)</option>
+                    <option value="P1">P1 (Standard)</option>
+                    <option value="P2">P2 (Exploratory)</option>
+                  </select>
+                </div>
                 <div className="field">
                   <label>Fit Tier</label>
                   <select
@@ -319,8 +355,41 @@ export default function CompanyDrawer({
                 </div>
               </div>
 
+              <div className="form-grid-3">
+                <div className="field">
+                  <label>Recent Funding</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="e.g. $20M Seed"
+                    value={recentFunding}
+                    onChange={(e) => setRecentFunding(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Funding Date</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="e.g. Nov 25 2026"
+                    value={fundingDate}
+                    onChange={(e) => setFundingDate(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Outreach Wave</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="e.g. Week 1 (Dec 2-6)"
+                    value={outreachWave}
+                    onChange={(e) => setOutreachWave(e.target.value)}
+                  />
+                </div>
+              </div>
+
               <div className="field">
-                <label>Buying Signal</label>
+                <label>Buying Signal / Annotation Need</label>
                 <textarea
                   className="textarea"
                   style={{ minHeight: 64 }}

@@ -38,6 +38,8 @@ export async function POST(req: NextRequest) {
     let companyName = body.company_name || '';
     let website = body.website || '';
     let industry = body.industry || '';
+    let recentFunding = '';
+    let fundingDate = '';
     let buyingSignal = body.buying_signal || '';
     let proposedPitch = body.proposed_pitch || '';
 
@@ -48,6 +50,8 @@ export async function POST(req: NextRequest) {
         companyName = companyName || found.name;
         website = website || found.website;
         industry = industry || found.industry;
+        recentFunding = found.recent_funding || '';
+        fundingDate = found.funding_date || '';
         buyingSignal = buyingSignal || found.buying_signal;
         proposedPitch = proposedPitch || found.proposed_pitch;
       }
@@ -82,6 +86,8 @@ export async function POST(req: NextRequest) {
       companyName,
       website,
       industry,
+      recentFunding,
+      fundingDate,
       buyingSignal,
       proposedPitch,
       contactName,

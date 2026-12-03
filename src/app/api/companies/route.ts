@@ -31,6 +31,10 @@ export async function POST(req: NextRequest) {
       proposed_pitch?: string;
       service_fit?: ServiceLine[];
       fit_tier?: FitTier;
+      priority?: '' | 'P0' | 'P1' | 'P2';
+      recent_funding?: string;
+      funding_date?: string;
+      outreach_wave?: string;
       owner_id?: string | null;
       notes?: string;
       initial_contact?: {
@@ -94,6 +98,10 @@ export async function POST(req: NextRequest) {
       proposed_pitch: (body.proposed_pitch || '').trim(),
       service_fit: Array.isArray(body.service_fit) ? body.service_fit : [],
       fit_tier: body.fit_tier || 'medium',
+      priority: body.priority || '',
+      recent_funding: (body.recent_funding || '').trim(),
+      funding_date: (body.funding_date || '').trim(),
+      outreach_wave: (body.outreach_wave || '').trim(),
       owner_id: ownerId,
       notes: (body.notes || '').trim(),
       created_by: user.id,

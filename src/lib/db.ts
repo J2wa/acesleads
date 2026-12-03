@@ -270,6 +270,7 @@ export const db = {
   ): Promise<Company> {
     const domain = normalizeDomain(input.domain || input.website);
     const now = new Date().toISOString();
+    const priority: Company['priority'] = input.priority || '';
     const payload = {
       ...input,
       domain: domain || null,
@@ -277,6 +278,10 @@ export const db = {
       date_found: input.date_found || todayIsoDate(),
       service_fit: Array.isArray(input.service_fit) ? input.service_fit : [],
       fit_tier: input.fit_tier || 'medium',
+      priority,
+      recent_funding: input.recent_funding || '',
+      funding_date: input.funding_date || '',
+      outreach_wave: input.outreach_wave || '',
     };
 
     const sb = getSupabaseAdmin();
@@ -302,6 +307,10 @@ export const db = {
       date_found: payload.date_found,
       service_fit: payload.service_fit,
       fit_tier: payload.fit_tier,
+      priority,
+      recent_funding: payload.recent_funding,
+      funding_date: payload.funding_date,
+      outreach_wave: payload.outreach_wave,
       created_at: now,
       updated_at: now,
     };

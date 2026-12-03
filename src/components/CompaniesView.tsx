@@ -3,7 +3,9 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
   Download,
+  FileSpreadsheet,
   Globe,
   Plus,
   Search,
@@ -25,6 +27,15 @@ import {
   toCsv,
   todayIsoDate,
 } from '@/lib/constants';
+import {
+  ACES_MASTER_TEMPLATE_CSV,
+  type BatchColumnMap,
+  buildBatchRowsFromParsedCsv,
+  detectBatchCsvColumns,
+  inferServiceFitFromBatchRow,
+  normalizePriority,
+  parseKeyContactsOrTitles,
+} from '@/lib/csv-batch';
 import type {
   Company,
   Contact,
@@ -50,14 +61,34 @@ interface CompaniesViewProps {
     createdCount: number;
     mergedCount: number;
     duplicateCount: number;
+    contactsCreatedCount?: number;
+    opportunitiesCreatedCount?: number;
     errorCount: number;
   }>;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
-const SAMPLE_CSV = `company_name,website,industry,region,source,buying_signal,service_fit,contact_name,contact_role,contact_email,contact_linkedin
-Auralis Voice AI,https://auralisvoice.ai,Speech AI,Singapore,Vendor Call / RFP,Hiring Tagalog & Malay transcription QA vendor for 400hr dataset,annotation_data,Nina Tan,Head of Data,nina@auralisvoice.ai,https://linkedin.com/in/ninatan
-OrthoVision Labs,https://orthovision.med,Medical Imaging AI,Boston US,Hiring Post,Needs licensed physical therapists for VLM rubric evaluation,model_evaluation,Dr. Marco Reyes,Clinical AI Lead,mreyes@orthovision.med,https://linkedin.com/in/marcoreyes`;
+const EMPTY_COL_MAP: BatchColumnMap = {
+  external_id: -1,
+  name: -1,
+  industry: -1,
+  priority: -1,
+  region: -1,
+  recent_funding: -1,
+  funding_date: -1,
+  key_contacts_or_titles: -1,
+  website: -1,
+  buying_signal: -1,
+  proposed_pitch: -1,
+  outreach_wave: -1,
+  source: -1,
+  service_fit: -1,
+  contact_name: -1,
+  contact_role: -1,
+  contact_email: -1,
+  contact_linkedin: -1,
+  notes: -1,
+};
 
 export default function CompaniesView({
   currentUser,
@@ -74,6 +105,8 @@ export default function CompaniesView({
 }: CompaniesViewProps) {
   const [search, setSearch] = useState('');
   const [serviceFilter, setServiceFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [waveFilter, setWaveFilter] = useState('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
 
@@ -86,6 +119,10 @@ export default function CompaniesView({
   const [website, setWebsite] = useState('');
   const [industry, setIndustry] = useState('');
   const [region, setRegion] = useState('');
+  const [priority, setPriority] = useState<'' | 'P0' | 'P1' | 'P2'>('');
+  const [recentFunding, setRecentFunding] = useState('');
+  const [fundingDate, setFundingDate] = useState('');
+  const [outreachWave, setOutreachWave] = useState('');
   const [source, setSource] = useState<string>('Vendor Call / RFP');
   const [sourceUrl, setSourceUrl] = useState('');
   const [dateFound, setDateFound] = useState(todayIsoDate());
@@ -110,17 +147,31 @@ export default function CompaniesView({
   const [scrapeErr, setScrapeErr] = useState('');
   const [scrapedResult, setScrapedResult] = useState<ScrapedWebsiteResult | null>(null);
 
-  // CSV Import state
+  // Batch CSV Import state
   const [csvFilename, setCsvFilename] = useState('');
   const [csvHeaders, setCsvHeaders] = useState<string[]>([]);
   const [csvRows, setCsvRows] = useState<string[][]>([]);
-  const [colMap, setColMap] = useState<Record<string, number>>({});
+  const [colMap, setColMap] = useState<BatchColumnMap>(EMPTY_COL_MAP);
+  const [isAcesMaster, setIsAcesMaster] = useState(false);
+  const [showColumnMapper, setShowColumnMapper] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [dupStrategy, setDupStrategy] = useState<'skip' | 'merge'>('skip');
-  const [csvCreateOpps, setCsvCreateOpps] = useState(false);
+  const [assignmentMode, setAssignmentMode] = useState<'single' | 'round_robin'>('single');
+  const [batchOwnerId, setBatchOwnerId] = useState(currentUser.id);
+  const [csvCreateOpps, setCsvCreateOpps] = useState(true);
+  const [csvQualifyP0, setCsvQualifyP0] = useState(true);
   const [importing, setImporting] = useState(false);
 
   const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
   const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
+
+  const distinctWaves = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of companies) {
+      if (c.outreach_wave?.trim()) set.add(c.outreach_wave.trim());
+    }
+    return Array.from(set).sort();
+  }, [companies]);
 
   const existingDomainMap = useMemo(
     () => new Map(companies.filter((c) => c.domain).map((c) => [normalizeDomain(c.domain), c])),
@@ -147,16 +198,18 @@ export default function CompaniesView({
     return companies.filter((c) => {
       if (ownerFilter !== 'all' && c.owner_id !== ownerFilter) return false;
       if (sourceFilter !== 'all' && c.source !== sourceFilter) return false;
+      if (priorityFilter !== 'all' && (c.priority || '') !== priorityFilter) return false;
+      if (waveFilter !== 'all' && (c.outreach_wave || '') !== waveFilter) return false;
       if (serviceFilter !== 'all' && !c.service_fit.includes(serviceFilter as ServiceLine)) {
         return false;
       }
       if (q) {
-        const hay = `${c.name} ${c.domain} ${c.industry} ${c.buying_signal} ${c.region}`.toLowerCase();
+        const hay = `${c.name} ${c.domain} ${c.industry} ${c.buying_signal} ${c.proposed_pitch} ${c.region} ${c.recent_funding || ''} ${c.outreach_wave || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [companies, ownerFilter, sourceFilter, serviceFilter, search]);
+  }, [companies, ownerFilter, sourceFilter, priorityFilter, waveFilter, serviceFilter, search]);
 
   // Live duplicate checks on Add Company form
   const liveDupCompany = useMemo(() => {
@@ -178,6 +231,10 @@ export default function CompaniesView({
     setWebsite('');
     setIndustry('');
     setRegion('');
+    setPriority('');
+    setRecentFunding('');
+    setFundingDate('');
+    setOutreachWave('');
     setSource('Vendor Call / RFP');
     setSourceUrl('');
     setDateFound(todayIsoDate());
@@ -210,6 +267,10 @@ export default function CompaniesView({
         website: website.trim(),
         industry: industry.trim(),
         region: region.trim(),
+        priority,
+        recent_funding: recentFunding.trim(),
+        funding_date: fundingDate.trim(),
+        outreach_wave: outreachWave.trim(),
         source,
         source_url: sourceUrl.trim(),
         date_found: dateFound,
@@ -232,7 +293,9 @@ export default function CompaniesView({
               title: oppTitle.trim() || `${name.trim()} — ACES Pilot`,
               service_line: serviceFit[0] || 'annotation_data',
               estimated_value: Number(oppValue || 0),
-              next_action: 'Qualify buying signal & send tailored outreach',
+              next_action: proposedPitch.trim()
+                ? `Pitch: ${proposedPitch.trim()}`
+                : 'Qualify buying signal & send tailored outreach',
               next_action_date: addDaysIsoDate(1),
             }
           : undefined,
@@ -296,9 +359,7 @@ export default function CompaniesView({
     setShowAddModal(true);
   }
 
-  function handleCsvFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function loadCsvFile(file: File) {
     setCsvFilename(file.name);
     const reader = new FileReader();
     reader.onload = () => {
@@ -307,81 +368,141 @@ export default function CompaniesView({
       setCsvHeaders(parsed.headers);
       setCsvRows(parsed.rows);
 
-      // Smart header auto-mapping
-      const lowerHeaders = parsed.headers.map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
-      const findCol = (candidates: string[]) =>
-        lowerHeaders.findIndex((h) => candidates.some((c) => h.includes(c)));
-
-      setColMap({
-        name: findCol(['companyname', 'company', 'organization', 'name']),
-        website: findCol(['website', 'domain', 'url']),
-        industry: findCol(['industry', 'sector', 'vertical']),
-        region: findCol(['region', 'location', 'country', 'city']),
-        source: findCol(['source', 'channel']),
-        buying_signal: findCol(['signal', 'reason', 'buying', 'notes']),
-        service_fit: findCol(['service', 'fit', 'tags']),
-        contact_name: findCol(['contactname', 'person', 'decisionmaker', 'fullname']),
-        contact_role: findCol(['contactrole', 'role', 'title']),
-        contact_email: findCol(['contactemail', 'email', 'workemail']),
-        contact_linkedin: findCol(['linkedin']),
-      });
+      const detected = detectBatchCsvColumns(parsed.headers);
+      setColMap(detected.colMap);
+      setIsAcesMaster(detected.isAcesMasterFormat);
+      setShowColumnMapper(!detected.isAcesMasterFormat);
+      setCsvCreateOpps(true);
     };
     reader.readAsText(file);
   }
 
+  function handleCsvFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (file) loadCsvFile(file);
+  }
+
+  function handleCsvDrop(e: React.DragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) loadCsvFile(file);
+  }
+
+  const parsedBatchRows = useMemo(() => {
+    if (csvRows.length === 0) return [];
+    return buildBatchRowsFromParsedCsv(csvRows, colMap);
+  }, [csvRows, colMap]);
+
   const csvPreviewStats = useMemo(() => {
-    if (csvRows.length === 0) return { dupDomains: 0, dupEmails: 0, validRows: 0 };
+    if (parsedBatchRows.length === 0) {
+      return {
+        dupDomains: 0,
+        dupEmails: 0,
+        validRows: 0,
+        p0: 0,
+        p1: 0,
+        p2: 0,
+        totalContacts: 0,
+        previewRows: [] as Array<{
+          row: (typeof parsedBatchRows)[number];
+          domain: string;
+          isDup: boolean;
+          priority: '' | 'P0' | 'P1' | 'P2';
+          services: ServiceLine[];
+          contactsCount: number;
+        }>,
+      };
+    }
+
     let dupDomains = 0;
     let dupEmails = 0;
     let validRows = 0;
+    let p0 = 0;
+    let p1 = 0;
+    let p2 = 0;
+    let totalContacts = 0;
     const seenDomains = new Set<string>();
-    for (const r of csvRows) {
-      const n = colMap.name >= 0 ? (r[colMap.name] || '').trim() : '';
-      if (n) validRows++;
-      const d = colMap.website >= 0 ? normalizeDomain(r[colMap.website]) : '';
-      if (d && (existingDomainMap.has(d) || seenDomains.has(d))) dupDomains++;
+    const previewRows: Array<{
+      row: (typeof parsedBatchRows)[number];
+      domain: string;
+      isDup: boolean;
+      priority: '' | 'P0' | 'P1' | 'P2';
+      services: ServiceLine[];
+      contactsCount: number;
+    }> = [];
+
+    for (let i = 0; i < parsedBatchRows.length; i++) {
+      const r = parsedBatchRows[i];
+      if (r.name) validRows++;
+      const d = normalizeDomain(r.website);
+      const isDup = Boolean(d && (existingDomainMap.has(d) || seenDomains.has(d)));
+      if (isDup) dupDomains++;
       if (d) seenDomains.add(d);
-      const em = colMap.contact_email >= 0 ? normalizeEmail(r[colMap.contact_email]) : '';
+
+      const em = normalizeEmail(r.contact_email);
       if (em && existingEmailSet.has(em)) dupEmails++;
+
+      const prio = normalizePriority(r.priority);
+      if (prio === 'P0') p0++;
+      if (prio === 'P1') p1++;
+      if (prio === 'P2') p2++;
+
+      const splitContacts = parseKeyContactsOrTitles(
+        r.key_contacts_or_titles,
+        r.contact_name,
+        r.contact_role,
+        r.contact_email,
+        r.contact_linkedin
+      );
+      totalContacts += splitContacts.length;
+
+      if (previewRows.length < 8) {
+        previewRows.push({
+          row: r,
+          domain: d,
+          isDup,
+          priority: prio,
+          services: inferServiceFitFromBatchRow(r),
+          contactsCount: splitContacts.length,
+        });
+      }
     }
-    return { dupDomains, dupEmails, validRows };
-  }, [csvRows, colMap, existingDomainMap, existingEmailSet]);
+
+    return { dupDomains, dupEmails, validRows, p0, p1, p2, totalContacts, previewRows };
+  }, [parsedBatchRows, existingDomainMap, existingEmailSet]);
 
   async function handleConfirmCsvImport() {
-    if (csvRows.length === 0) return;
+    if (parsedBatchRows.length === 0) return;
     setImporting(true);
     try {
-      const mappedRows = csvRows.map((r) => ({
-        name: colMap.name >= 0 ? r[colMap.name] || '' : '',
-        website: colMap.website >= 0 ? r[colMap.website] || '' : '',
-        industry: colMap.industry >= 0 ? r[colMap.industry] || '' : '',
-        region: colMap.region >= 0 ? r[colMap.region] || '' : '',
-        source: colMap.source >= 0 ? r[colMap.source] || 'CSV Import' : 'CSV Import',
-        buying_signal: colMap.buying_signal >= 0 ? r[colMap.buying_signal] || '' : '',
-        service_fit: colMap.service_fit >= 0 ? r[colMap.service_fit] || '' : '',
-        contact_name: colMap.contact_name >= 0 ? r[colMap.contact_name] || '' : '',
-        contact_role: colMap.contact_role >= 0 ? r[colMap.contact_role] || '' : '',
-        contact_email: colMap.contact_email >= 0 ? r[colMap.contact_email] || '' : '',
-        contact_linkedin: colMap.contact_linkedin >= 0 ? r[colMap.contact_linkedin] || '' : '',
-      }));
-
       const res = await onImportCsv({
-        filename: csvFilename || 'companies.csv',
-        rows: mappedRows,
+        filename: csvFilename || 'aces-pipeline-batch.csv',
+        rows: parsedBatchRows,
         duplicateStrategy: dupStrategy,
-        defaultOwnerId: currentUser.id,
+        assignmentMode: canAssign ? assignmentMode : 'single',
+        defaultOwnerId: canAssign ? batchOwnerId : currentUser.id,
         createOpportunities: csvCreateOpps,
+        qualifyP0: csvQualifyP0,
       });
 
-      onToast(
-        `CSV imported: ${res.createdCount} added, ${res.mergedCount} merged, ${res.duplicateCount} duplicates flagged.`
-      );
+      const extras = [
+        res.contactsCreatedCount ? `${res.contactsCreatedCount} contacts` : '',
+        res.opportunitiesCreatedCount ? `${res.opportunitiesCreatedCount} opportunities` : '',
+        res.mergedCount ? `${res.mergedCount} merged` : '',
+        res.duplicateCount ? `${res.duplicateCount} duplicates` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      onToast(`Batch imported ${res.createdCount} companies${extras ? ` (${extras})` : ''}.`);
       setShowCsvModal(false);
       setCsvHeaders([]);
       setCsvRows([]);
       setCsvFilename('');
+      setIsAcesMaster(false);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'CSV import failed.', true);
+      onToast(err instanceof Error ? err.message : 'Batch CSV import failed.', true);
     } finally {
       setImporting(false);
     }
@@ -389,39 +510,45 @@ export default function CompaniesView({
 
   function handleExportCsv() {
     const headers = [
-      'company_name',
-      'website',
-      'domain',
-      'industry',
-      'region',
-      'source',
-      'date_found',
-      'fit_tier',
-      'service_fit',
-      'owner',
-      'buying_signal',
-      'proposed_pitch',
-      'primary_contact',
-      'primary_email',
+      'ID',
+      'Company',
+      'Vertical',
+      'Priority',
+      'HQ',
+      'Recent_Funding',
+      'Funding_Date',
+      'Key_Contacts_Or_Titles',
+      'Website',
+      'Annotation_Need',
+      'Recommended_Pilot_Offer',
+      'Wave',
+      'Service_Fit',
+      'Owner',
     ];
-    const rows = filtered.map((c) => {
+    const rows = filtered.map((c, idx) => {
       const cContacts = contacts.filter((ct) => ct.company_id === c.id);
-      const primary = cContacts.find((ct) => ct.is_primary) || cContacts[0];
+      const contactsStr = cContacts
+        .map((ct) =>
+          ct.role && ct.role.toLowerCase() !== ct.full_name.toLowerCase()
+            ? `${ct.full_name} (${ct.role})`
+            : ct.full_name
+        )
+        .join('; ');
       return [
+        idx + 1,
         c.name,
-        c.website,
-        c.domain,
         c.industry,
+        c.priority || '',
         c.region,
-        c.source,
-        c.date_found,
-        c.fit_tier,
-        c.service_fit.join(';'),
-        teamMap.get(c.owner_id || '')?.email || '',
+        c.recent_funding || '',
+        c.funding_date || '',
+        contactsStr,
+        c.website || (c.domain ? `https://${c.domain}` : ''),
         c.buying_signal,
         c.proposed_pitch,
-        primary?.full_name || '',
-        primary?.email || '',
+        c.outreach_wave || '',
+        c.service_fit.join(';'),
+        teamMap.get(c.owner_id || '')?.email || '',
       ];
     });
     const csv = toCsv(headers, rows);
@@ -429,17 +556,17 @@ export default function CompaniesView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `aces-leads-companies-${todayIsoDate()}.csv`;
+    a.download = `aces-leads-master-pipeline-${todayIsoDate()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
   function downloadSampleCsv() {
-    const blob = new Blob([SAMPLE_CSV], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([ACES_MASTER_TEMPLATE_CSV], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'aces-leads-sample-template.csv';
+    a.download = 'aces_intelligence_master_pipeline_template.csv';
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -479,11 +606,12 @@ export default function CompaniesView({
             <Globe size={15} /> Paste Link / AI Scrape
           </button>
           <button
+            id="batch-import-csv-btn"
             type="button"
             className="btn btn-secondary"
             onClick={() => setShowCsvModal(true)}
           >
-            <Upload size={15} /> Import CSV
+            <Upload size={15} /> Batch Import CSV
           </button>
           <button type="button" className="btn btn-ghost" onClick={handleExportCsv}>
             <Download size={15} /> Export CSV
@@ -507,11 +635,37 @@ export default function CompaniesView({
           <Search size={14} />
           <input
             className="input"
-            placeholder="Search company, domain, buying signal, industry…"
+            placeholder="Search company, domain, vertical, funding, pilot offer…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
+
+        <select
+          className="select"
+          value={priorityFilter}
+          onChange={(e) => setPriorityFilter(e.target.value)}
+        >
+          <option value="all">All priorities</option>
+          <option value="P0">P0 (Top priority)</option>
+          <option value="P1">P1 (Standard)</option>
+          <option value="P2">P2 (Exploratory)</option>
+        </select>
+
+        {distinctWaves.length > 0 && (
+          <select
+            className="select"
+            value={waveFilter}
+            onChange={(e) => setWaveFilter(e.target.value)}
+          >
+            <option value="all">All waves</option>
+            {distinctWaves.map((w) => (
+              <option key={w} value={w}>
+                {w}
+              </option>
+            ))}
+          </select>
+        )}
 
         <select
           className="select"
@@ -559,19 +713,19 @@ export default function CompaniesView({
           <table className="data-table">
             <thead>
               <tr>
-                <th>Company &amp; Domain</th>
-                <th>ACES Service Fit &amp; Signal</th>
+                <th>Company, Priority &amp; Funding</th>
+                <th>ACES Fit, Signal &amp; Pilot Offer</th>
                 <th>Owner</th>
                 <th>Latest Interaction (Coordination)</th>
                 <th>Contacts / Opps</th>
-                <th>Source</th>
+                <th>Wave / Source</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
-                    No companies match your filters. Add manually, import a CSV, or scrape a URL.
+                    No companies match your filters. Add manually, batch import a CSV, or scrape a URL.
                   </td>
                 </tr>
               ) : (
@@ -588,16 +742,40 @@ export default function CompaniesView({
                       className="clickable"
                       onClick={() => onOpenCompany(c.id)}
                     >
-                      <td style={{ minWidth: 190 }}>
-                        <div style={{ fontWeight: 700, color: 'var(--ink)', fontSize: 14 }}>{c.name}</div>
+                      <td style={{ minWidth: 210 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          {c.priority && (
+                            <span
+                              className={`pill mono ${
+                                c.priority === 'P0'
+                                  ? 'pill-danger'
+                                  : c.priority === 'P1'
+                                    ? 'pill-blue'
+                                    : ''
+                              }`}
+                              style={{ fontSize: 10, padding: '1px 6px' }}
+                            >
+                              {c.priority}
+                            </span>
+                          )}
+                          <span style={{ fontWeight: 700, color: 'var(--ink)', fontSize: 14 }}>
+                            {c.name}
+                          </span>
+                        </div>
                         <div className="mono" style={{ fontSize: 11.5, color: 'var(--blue)' }}>
                           {c.domain || '—'}
                         </div>
                         <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
                           {[c.industry, c.region].filter(Boolean).join(' · ') || 'Unspecified'}
                         </div>
+                        {c.recent_funding && (
+                          <div className="mono" style={{ fontSize: 11, color: 'var(--ok)', fontWeight: 600, marginTop: 3 }}>
+                            {c.recent_funding}
+                            {c.funding_date ? ` (${c.funding_date})` : ''}
+                          </div>
+                        )}
                       </td>
-                      <td style={{ maxWidth: 340 }}>
+                      <td style={{ maxWidth: 360 }}>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 5 }}>
                           <span
                             className={`pill ${
@@ -618,8 +796,15 @@ export default function CompaniesView({
                           ))}
                         </div>
                         <div style={{ fontSize: 12.5, color: 'var(--ink-2)', lineHeight: 1.45 }}>
-                          {c.buying_signal || <span style={{ color: 'var(--muted)' }}>No buying signal logged</span>}
+                          {c.buying_signal || (
+                            <span style={{ color: 'var(--muted)' }}>No buying signal logged</span>
+                          )}
                         </div>
+                        {c.proposed_pitch && (
+                          <div style={{ fontSize: 11.5, color: 'var(--blue)', marginTop: 4 }}>
+                            <strong>Pilot:</strong> {c.proposed_pitch}
+                          </div>
+                        )}
                       </td>
                       <td>
                         {owner ? (
@@ -633,11 +818,14 @@ export default function CompaniesView({
                           <span className="pill pill-warn">Unassigned</span>
                         )}
                       </td>
-                      <td style={{ minWidth: 210 }}>
+                      <td style={{ minWidth: 200 }}>
                         {latest ? (
                           <div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <span className={`pill ${latest.replied ? 'pill-ok' : 'pill-blue'}`} style={{ fontSize: 10.5 }}>
+                              <span
+                                className={`pill ${latest.replied ? 'pill-ok' : 'pill-blue'}`}
+                                style={{ fontSize: 10.5 }}
+                              >
                                 {CHANNEL_LABEL_MAP[latest.channel]} · {formatRelativeDate(latest.sent_at)}
                               </span>
                               {latest.replied && (
@@ -647,12 +835,12 @@ export default function CompaniesView({
                               )}
                             </div>
                             <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 3 }}>
-                              By {latestBy?.full_name || 'ACES Team'}: {latest.pitch_summary.slice(0, 72)}
+                              By {latestBy?.full_name || 'ACES Team'}: {latest.pitch_summary.slice(0, 68)}
                             </div>
                           </div>
                         ) : (
                           <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                            Not contacted yet — clear to claim
+                            Not contacted yet
                           </span>
                         )}
                       </td>
@@ -661,7 +849,12 @@ export default function CompaniesView({
                         <div style={{ color: 'var(--blue)' }}>{cOpps.length} opps</div>
                       </td>
                       <td>
-                        <div style={{ fontSize: 12.5, fontWeight: 600 }}>{c.source}</div>
+                        {c.outreach_wave && (
+                          <span className="pill" style={{ fontSize: 10.5, marginBottom: 4 }}>
+                            {c.outreach_wave}
+                          </span>
+                        )}
+                        <div style={{ fontSize: 12, fontWeight: 600 }}>{c.source}</div>
                         <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
                           {c.date_found}
                         </div>
@@ -747,23 +940,68 @@ export default function CompaniesView({
                     />
                   </div>
                   <div className="field">
-                    <label>Industry</label>
+                    <label>Vertical / Industry</label>
                     <input
                       className="input"
-                      placeholder="e.g. Speech AI, Healthcare AI, Robotics"
+                      placeholder="e.g. Robotics / Physical AI, Voice AI"
                       value={industry}
                       onChange={(e) => setIndustry(e.target.value)}
                     />
                   </div>
                   <div className="field">
-                    <label>Region / HQ</label>
+                    <label>HQ / Region</label>
                     <input
                       className="input"
-                      placeholder="e.g. Singapore, San Francisco, Manila"
+                      placeholder="e.g. San Francisco CA, Singapore"
                       value={region}
                       onChange={(e) => setRegion(e.target.value)}
                     />
                   </div>
+
+                  <div className="field">
+                    <label>Priority</label>
+                    <select
+                      className="select"
+                      value={priority}
+                      onChange={(e) => setPriority(e.target.value as '' | 'P0' | 'P1' | 'P2')}
+                    >
+                      <option value="">None</option>
+                      <option value="P0">P0 (Top Priority)</option>
+                      <option value="P1">P1 (Standard)</option>
+                      <option value="P2">P2 (Exploratory)</option>
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label>Outreach Wave</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. Week 1 (Dec 2-6)"
+                      value={outreachWave}
+                      onChange={(e) => setOutreachWave(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>Recent Funding</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. $20M Seed"
+                      value={recentFunding}
+                      onChange={(e) => setRecentFunding(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>Funding Date</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. Nov 25 2026"
+                      value={fundingDate}
+                      onChange={(e) => setFundingDate(e.target.value)}
+                    />
+                  </div>
+
                   <div className="field">
                     <label>Source</label>
                     <select className="select" value={source} onChange={(e) => setSource(e.target.value)}>
@@ -844,21 +1082,21 @@ export default function CompaniesView({
                   </div>
 
                   <div className="field col-span-2">
-                    <label>Buying Signal / Why this company looks promising</label>
+                    <label>Buying Signal / Annotation Need</label>
                     <textarea
                       className="textarea"
-                      placeholder="e.g. Open call for Tagalog speech vendors (600 hours needed Q1)"
+                      placeholder="e.g. Multimodal vision + tactile sequence labeling & robot data QA"
                       value={buyingSignal}
                       onChange={(e) => setBuyingSignal(e.target.value)}
                     />
                   </div>
 
                   <div className="field col-span-2">
-                    <label>Proposed ACES Pitch</label>
+                    <label>Recommended Pilot Offer / Proposed Pitch</label>
                     <textarea
                       className="textarea"
                       style={{ minHeight: 68 }}
-                      placeholder="e.g. Offer 50-clip calibration pilot with senior Manila bilingual QA leads"
+                      placeholder="e.g. 48-hr pilot: 500 vision/tactile clips labeled + IAA report"
                       value={proposedPitch}
                       onChange={(e) => setProposedPitch(e.target.value)}
                     />
@@ -1101,7 +1339,11 @@ export default function CompaniesView({
                           </div>
                         ) : (
                           scrapedResult.linkedin_urls.slice(0, 4).map((li) => (
-                            <div key={li} className="mono" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <div
+                              key={li}
+                              className="mono"
+                              style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                            >
                               {li}
                             </div>
                           ))
@@ -1130,15 +1372,17 @@ export default function CompaniesView({
         </div>
       )}
 
-      {/* ==================== CSV IMPORT MODAL ==================== */}
+      {/* ==================== BATCH CSV IMPORT MODAL ==================== */}
       {showCsvModal && (
         <div className="overlay" onClick={() => setShowCsvModal(false)}>
           <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
-                <p className="kicker">BULK CSV IMPORT → SUPABASE</p>
+                <p className="kicker">
+                  <FileSpreadsheet size={13} /> BATCH CSV IMPORT → SUPABASE
+                </p>
                 <h3 style={{ margin: '4px 0 0', fontSize: 19, color: 'var(--ink)' }}>
-                  Import companies &amp; contacts from CSV
+                  Import ACES Master Pipeline CSV (up to 1,000 rows)
                 </h3>
               </div>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowCsvModal(false)}>
@@ -1147,102 +1391,270 @@ export default function CompaniesView({
             </div>
             <div className="modal-body">
               <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleCsvDrop}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 12,
+                  gap: 14,
                   flexWrap: 'wrap',
-                  padding: 16,
+                  padding: 18,
                   borderRadius: 12,
-                  border: '1px dashed var(--line-2)',
-                  background: 'var(--paper)',
+                  border: `1.5px dashed ${dragActive ? 'var(--blue)' : 'var(--line-2)'}`,
+                  background: dragActive ? 'var(--blue-tint)' : 'var(--paper)',
+                  transition: 'all 0.16s',
                 }}
               >
                 <div>
-                  <strong style={{ display: 'block', marginBottom: 4 }}>Upload .csv file</strong>
+                  <strong style={{ display: 'block', marginBottom: 4, color: 'var(--ink)' }}>
+                    Drop your ACES Master Pipeline CSV here or choose file
+                  </strong>
+                  <div className="mono" style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 8 }}>
+                    Columns: ID, Company, Vertical, Priority, HQ, Recent_Funding, Funding_Date,
+                    Key_Contacts_Or_Titles, Website, Annotation_Need, Recommended_Pilot_Offer, Wave
+                  </div>
                   <input type="file" accept=".csv,text/csv" onChange={handleCsvFileChange} />
                 </div>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={downloadSampleCsv}>
-                  <Download size={13} /> Download Sample CSV
+                  <Download size={13} /> Download ACES CSV Template
                 </button>
               </div>
 
               {csvHeaders.length > 0 && (
                 <>
-                  <div className="banner">
-                    <span>
-                      Parsed <strong>{csvRows.length} rows</strong> from{' '}
-                      <span className="mono">{csvFilename}</span> ·{' '}
-                      <strong>{csvPreviewStats.validRows}</strong> valid ·{' '}
-                      <strong style={{ color: csvPreviewStats.dupDomains > 0 ? 'var(--warn)' : 'var(--ok)' }}>
-                        {csvPreviewStats.dupDomains} duplicate domains
-                      </strong>{' '}
-                      · <strong>{csvPreviewStats.dupEmails} duplicate contact emails</strong>
-                    </span>
-                  </div>
-
-                  <div>
-                    <p className="kicker" style={{ marginBottom: 10 }}>
-                      COLUMN MAPPING
-                    </p>
-                    <div className="form-grid-3">
-                      {(
-                        [
-                          ['name', 'Company Name *'],
-                          ['website', 'Website / Domain'],
-                          ['industry', 'Industry'],
-                          ['region', 'Region'],
-                          ['source', 'Source'],
-                          ['buying_signal', 'Buying Signal'],
-                          ['service_fit', 'ACES Service Fit'],
-                          ['contact_name', 'Contact Name'],
-                          ['contact_email', 'Contact Email'],
-                        ] as const
-                      ).map(([fieldKey, label]) => (
-                        <div key={fieldKey} className="field">
-                          <label>{label}</label>
-                          <select
-                            className="select"
-                            value={colMap[fieldKey] ?? -1}
-                            onChange={(e) =>
-                              setColMap((prev) => ({ ...prev, [fieldKey]: Number(e.target.value) }))
-                            }
-                          >
-                            <option value={-1}>— Ignore —</option>
-                            {csvHeaders.map((h, idx) => (
-                              <option key={`${h}-${idx}`} value={idx}>
-                                {h}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ))}
+                  <div className={`banner ${isAcesMaster ? 'banner-ok' : ''}`}>
+                    <CheckCircle2 size={16} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <span>
+                          <strong>{csvFilename}</strong> · {csvRows.length} rows parsed
+                          {isAcesMaster && ' · ACES Master Pipeline format auto-detected'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                          onClick={() => setShowColumnMapper((v) => !v)}
+                        >
+                          {showColumnMapper ? 'Hide Column Mapper' : 'Edit Column Mapping'}
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 12.5, marginTop: 4, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                        <span>
+                          <strong>{csvPreviewStats.validRows}</strong> companies
+                        </span>
+                        <span>
+                          <strong>{csvPreviewStats.totalContacts}</strong> split contacts/titles
+                        </span>
+                        <span>
+                          Priorities: <strong className="mono">P0:{csvPreviewStats.p0}</strong> ·{' '}
+                          <strong className="mono">P1:{csvPreviewStats.p1}</strong> ·{' '}
+                          <strong className="mono">P2:{csvPreviewStats.p2}</strong>
+                        </span>
+                        <span style={{ color: csvPreviewStats.dupDomains > 0 ? 'var(--warn)' : 'var(--ok)' }}>
+                          <strong>{csvPreviewStats.dupDomains}</strong> duplicate domains
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="form-grid">
+                  {showColumnMapper && (
+                    <div className="card card-pad" style={{ background: 'var(--paper)' }}>
+                      <p className="kicker" style={{ marginBottom: 10 }}>
+                        COLUMN MAPPING
+                      </p>
+                      <div className="form-grid-3">
+                        {(
+                          [
+                            ['name', 'Company *'],
+                            ['industry', 'Vertical / Industry'],
+                            ['priority', 'Priority (P0/P1/P2)'],
+                            ['region', 'HQ / Region'],
+                            ['recent_funding', 'Recent Funding'],
+                            ['funding_date', 'Funding Date'],
+                            ['key_contacts_or_titles', 'Key Contacts / Titles (;)'],
+                            ['website', 'Website / Domain'],
+                            ['buying_signal', 'Annotation Need / Signal'],
+                            ['proposed_pitch', 'Recommended Pilot Offer'],
+                            ['outreach_wave', 'Wave'],
+                            ['contact_email', 'Contact Email (optional)'],
+                          ] as const
+                        ).map(([fieldKey, label]) => (
+                          <div key={fieldKey} className="field">
+                            <label>{label}</label>
+                            <select
+                              className="select"
+                              value={colMap[fieldKey] ?? -1}
+                              onChange={(e) =>
+                                setColMap((prev) => ({ ...prev, [fieldKey]: Number(e.target.value) }))
+                              }
+                            >
+                              <option value={-1}>— Ignore —</option>
+                              {csvHeaders.map((h, idx) => (
+                                <option key={`${h}-${idx}`} value={idx}>
+                                  {h}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Live Preview of First 8 Parsed Rows */}
+                  <div className="card">
+                    <div className="card-head" style={{ padding: '10px 14px' }}>
+                      <strong style={{ fontSize: 13 }}>
+                        Batch Preview (first {csvPreviewStats.previewRows.length} of {csvRows.length} rows)
+                      </strong>
+                      <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                        Auto-splits &ldquo;;&rdquo; contacts &amp; infers ACES service fit
+                      </span>
+                    </div>
+                    <div className="table-wrap">
+                      <table className="data-table" style={{ fontSize: 12 }}>
+                        <thead>
+                          <tr>
+                            <th>Company &amp; Domain</th>
+                            <th>Priority / Wave</th>
+                            <th>Funding</th>
+                            <th>Contacts</th>
+                            <th>Auto Service Fit</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {csvPreviewStats.previewRows.map((item, idx) => (
+                            <tr key={`${item.row.name}-${idx}`}>
+                              <td>
+                                <strong>{item.row.name || '—'}</strong>
+                                <div className="mono" style={{ fontSize: 11, color: 'var(--blue)' }}>
+                                  {item.domain || 'no website'}
+                                </div>
+                              </td>
+                              <td>
+                                {item.priority && (
+                                  <span
+                                    className={`pill mono ${item.priority === 'P0' ? 'pill-danger' : 'pill-blue'}`}
+                                    style={{ fontSize: 10, marginRight: 4 }}
+                                  >
+                                    {item.priority}
+                                  </span>
+                                )}
+                                <span style={{ fontSize: 11.5 }}>{item.row.outreach_wave || '—'}</span>
+                              </td>
+                              <td style={{ fontSize: 11.5 }}>{item.row.recent_funding || '—'}</td>
+                              <td className="mono">{item.contactsCount}</td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                                  {item.services.map((s) => (
+                                    <span key={s} className="pill" style={{ fontSize: 10 }}>
+                                      {SERVICE_LINE_MAP[s]?.shortLabel}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                              <td>
+                                {item.isDup ? (
+                                  <span className="pill pill-warn" style={{ fontSize: 10 }}>
+                                    Duplicate
+                                  </span>
+                                ) : (
+                                  <span className="pill pill-ok" style={{ fontSize: 10 }}>
+                                    Ready
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  {/* Batch Import Settings */}
+                  <div className="form-grid-3">
                     <div className="field">
-                      <label>When duplicate domain is found</label>
+                      <label>Duplicate Domain Handling</label>
                       <select
                         className="select"
                         value={dupStrategy}
                         onChange={(e) => setDupStrategy(e.target.value as 'skip' | 'merge')}
                       >
-                        <option value="skip">Skip duplicate domain (recommended)</option>
-                        <option value="merge">Merge signal &amp; new contact into existing company</option>
+                        <option value="skip">Skip duplicates (recommended)</option>
+                        <option value="merge">Merge fields &amp; contacts into existing</option>
                       </select>
                     </div>
-                    <div className="field" style={{ justifyContent: 'center' }}>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 18 }}>
+
+                    <div className="field">
+                      <label>Owner Assignment</label>
+                      <select
+                        className="select"
+                        disabled={!canAssign}
+                        value={assignmentMode}
+                        onChange={(e) =>
+                          setAssignmentMode(e.target.value as 'single' | 'round_robin')
+                        }
+                      >
+                        <option value="single">Assign all to single owner</option>
+                        <option value="round_robin">Round-robin across active team</option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label>Default Owner</label>
+                      <select
+                        className="select"
+                        disabled={!canAssign || assignmentMode === 'round_robin'}
+                        value={batchOwnerId}
+                        onChange={(e) => setBatchOwnerId(e.target.value)}
+                      >
+                        {team
+                          .filter((m) => m.active)
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.full_name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: 12,
+                      borderRadius: 10,
+                      background: 'var(--paper)',
+                      border: '1px solid var(--line)',
+                    }}
+                  >
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+                      <input
+                        type="checkbox"
+                        checked={csvCreateOpps}
+                        onChange={(e) => setCsvCreateOpps(e.target.checked)}
+                      />
+                      Auto-create pipeline opportunities with Wave-staggered due dates &amp; Pilot Offer as next action
+                    </label>
+                    {csvCreateOpps && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--muted)' }}>
                         <input
                           type="checkbox"
-                          checked={csvCreateOpps}
-                          onChange={(e) => setCsvCreateOpps(e.target.checked)}
+                          checked={csvQualifyP0}
+                          onChange={(e) => setCsvQualifyP0(e.target.checked)}
                         />
-                        Auto-create a &ldquo;New&rdquo; opportunity for each imported company
+                        Place P0 opportunities directly into &ldquo;Qualified&rdquo; stage (P1/P2 start in &ldquo;New&rdquo;)
                       </label>
-                    </div>
+                    )}
                   </div>
                 </>
               )}
@@ -1257,7 +1669,8 @@ export default function CompaniesView({
                 disabled={importing || csvRows.length === 0}
                 onClick={handleConfirmCsvImport}
               >
-                <Upload size={14} /> {importing ? 'Importing…' : `Import ${csvRows.length} Rows`}
+                <Upload size={14} />{' '}
+                {importing ? 'Importing Batch…' : `Batch Import ${csvRows.length} Companies`}
               </button>
             </div>
           </div>

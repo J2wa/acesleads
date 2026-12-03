@@ -10,6 +10,8 @@ export type TemplateServiceLine = ServiceLine | 'general';
 
 export type FitTier = 'high' | 'medium' | 'exploratory';
 
+export type LeadPriority = '' | 'P0' | 'P1' | 'P2';
+
 export type OpportunityStage =
   | 'new'
   | 'qualified'
@@ -63,6 +65,10 @@ export interface Company {
   proposed_pitch: string;
   service_fit: ServiceLine[];
   fit_tier: FitTier;
+  priority?: LeadPriority;
+  recent_funding?: string;
+  funding_date?: string;
+  outreach_wave?: string;
   owner_id: string | null;
   notes: string;
   created_by: string | null;

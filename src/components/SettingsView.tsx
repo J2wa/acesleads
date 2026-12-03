@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Database,
   KeyRound,
+  RefreshCw,
   Shield,
   Sparkles,
   UserPlus,
@@ -16,6 +17,20 @@ import type {
   SafeWorkspaceSettings,
   TeamMember,
 } from '@/lib/types';
+
+interface GeminiModelItem {
+  id: string;
+  displayName: string;
+  description: string;
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+}
+
+const FALLBACK_MODELS: GeminiModelItem[] = [
+  { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', description: 'Fast & sharp default' },
+  { id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', description: 'Deep reasoning' },
+  { id: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash', description: 'Previous generation fast' },
+];
 
 interface SettingsViewProps {
   currentUser: TeamMember;
@@ -63,11 +78,111 @@ export default function SettingsView({
   // Settings form
   const [geminiKey, setGeminiKey] = useState('');
   const [geminiModel, setGeminiModel] = useState(settings.gemini_model || 'gemini-2.5-flash');
+  const [availableModels, setAvailableModels] = useState<GeminiModelItem[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [modelsError, setModelsError] = useState('');
+  const [modelsSyncedLive, setModelsSyncedLive] = useState(false);
   const [staleDays, setStaleDays] = useState(String(settings.stale_stage_days || 10));
   const [allowedDomain, setAllowedDomain] = useState(settings.allowed_domain || 'acesintelligence.xyz');
   const [savingSettings, setSavingSettings] = useState(false);
   const [testingGemini, setTestingGemini] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const fetchModelsForKey = useCallback(
+    async (explicitKey?: string, silent = false) => {
+      const keyToUse = (explicitKey ?? '').trim();
+      if (!keyToUse && !settings.has_gemini_key) {
+        setAvailableModels([]);
+        setModelsSyncedLive(false);
+        setModelsError('');
+        return;
+      }
+
+      setLoadingModels(true);
+      setModelsError('');
+      try {
+        const res = await fetch('/api/ai/models', {
+          method: keyToUse ? 'POST' : 'GET',
+          headers: keyToUse ? { 'Content-Type': 'application/json' } : undefined,
+          body: keyToUse ? JSON.stringify({ gemini_api_key: keyToUse }) : undefined,
+        });
+        const json = (await res.json()) as {
+          models?: GeminiModelItem[];
+          error?: string;
+        };
+        if (!res.ok) {
+          setModelsSyncedLive(false);
+          setModelsError(json.error || 'Could not fetch models for this API key.');
+          return;
+        }
+        const list = json.models || [];
+        setAvailableModels(list);
+        setModelsSyncedLive(list.length > 0);
+        if (list.length > 0) {
+          setGeminiModel((prev) =>
+            list.some((m) => m.id === prev) ? prev : list[0].id
+          );
+          if (!silent) {
+            onToast(`Loaded ${list.length} available Gemini models for this API key.`);
+          }
+        }
+      } catch {
+        setModelsSyncedLive(false);
+        setModelsError('Network error while fetching available Gemini models.');
+      } finally {
+        setLoadingModels(false);
+      }
+    },
+    [settings.has_gemini_key, onToast]
+  );
+
+  // Auto-load available models when a saved/env key already exists
+  useEffect(() => {
+    if (!settings.has_gemini_key) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch('/api/ai/models', { method: 'GET' });
+        const json = (await res.json()) as { models?: GeminiModelItem[]; error?: string };
+        if (!active) return;
+        if (!res.ok) {
+          setModelsSyncedLive(false);
+          setModelsError(json.error || 'Could not fetch models for saved API key.');
+          return;
+        }
+        const list = json.models || [];
+        setAvailableModels(list);
+        setModelsSyncedLive(list.length > 0);
+        if (list.length > 0) {
+          setGeminiModel((prev) => (list.some((m) => m.id === prev) ? prev : list[0].id));
+        }
+      } catch {
+        if (!active) return;
+        setModelsSyncedLive(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [settings.has_gemini_key]);
+
+  // Auto-refresh models when user pastes or edits a new API key (debounced)
+  function handleGeminiKeyChange(value: string) {
+    setGeminiKey(value);
+    setTestResult(null);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    const trimmed = value.trim();
+    if (trimmed.length >= 20) {
+      debounceRef.current = setTimeout(() => {
+        fetchModelsForKey(trimmed, true);
+      }, 550);
+    } else if (trimmed.length === 0 && settings.has_gemini_key) {
+      debounceRef.current = setTimeout(() => {
+        fetchModelsForKey('', true);
+      }, 300);
+    }
+  }
 
   async function handleInvite(e: React.FormEvent) {
     e.preventDefault();
@@ -95,14 +210,18 @@ export default function SettingsView({
     e.preventDefault();
     setSavingSettings(true);
     try {
+      const submittedKey = geminiKey.trim();
       await onUpdateSettings({
-        ...(geminiKey.trim() ? { gemini_api_key: geminiKey.trim() } : {}),
+        ...(submittedKey ? { gemini_api_key: submittedKey } : {}),
         gemini_model: geminiModel,
         stale_stage_days: Number(staleDays || 10),
         allowed_domain: allowedDomain.trim(),
       });
       setGeminiKey('');
       onToast('Saved workspace & Gemini AI settings.');
+      if (submittedKey) {
+        fetchModelsForKey(submittedKey, true);
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save settings.', true);
     } finally {
@@ -114,6 +233,9 @@ export default function SettingsView({
     setTestingGemini(true);
     setTestResult(null);
     try {
+      // Also refresh available models for the tested key
+      await fetchModelsForKey(geminiKey.trim(), true);
+
       const res = await fetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -137,6 +259,9 @@ export default function SettingsView({
       setTestingGemini(false);
     }
   }
+
+  const displayedModels = availableModels.length > 0 ? availableModels : FALLBACK_MODELS;
+  const selectedModelMeta = displayedModels.find((m) => m.id === geminiModel);
 
   return (
     <div>
@@ -162,7 +287,7 @@ export default function SettingsView({
           </div>
           <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
             {storageMode === 'supabase' ? (
-              'All companies, CSV imports, contacts, opportunities, outreach logs, and settings are persisted directly in Supabase PostgreSQL.'
+              'All companies, CSV batch imports, contacts, opportunities, outreach logs, and settings are persisted directly in Supabase PostgreSQL.'
             ) : (
               <>
                 Set <code className="mono">NEXT_PUBLIC_SUPABASE_URL</code>,{' '}
@@ -198,7 +323,7 @@ export default function SettingsView({
           </p>
           {settings.gemini_key_preview && (
             <div className="mono" style={{ marginTop: 10, fontSize: 12, color: 'var(--ink)' }}>
-              Key: {settings.gemini_key_preview} · Model: {settings.gemini_model}
+              Key: {settings.gemini_key_preview} · Active model: {settings.gemini_model}
             </div>
           )}
         </div>
@@ -206,11 +331,18 @@ export default function SettingsView({
 
       {/* Gemini API & Workspace Settings Form */}
       <section className="card card-pad" style={{ marginBottom: 18 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
           <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <KeyRound size={16} style={{ color: 'var(--blue)' }} /> Gemini API Key &amp; Pipeline Rules
+            <KeyRound size={16} style={{ color: 'var(--blue)' }} /> Gemini API Key &amp; Auto-Synced Models
           </h3>
-          {!isAdmin && <span className="pill">Admin only</span>}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {modelsSyncedLive && (
+              <span className="pill pill-ok mono" style={{ fontSize: 11 }}>
+                {availableModels.length} live models detected
+              </span>
+            )}
+            {!isAdmin && <span className="pill">Admin only</span>}
+          </div>
         </div>
 
         <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -223,30 +355,68 @@ export default function SettingsView({
                 disabled={!isAdmin}
                 placeholder={
                   settings.has_gemini_key
-                    ? `Current key ${settings.gemini_key_preview} (paste new key to replace)`
-                    : 'Paste your Google AI Studio Gemini API key'
+                    ? `Current key ${settings.gemini_key_preview} (paste new key to auto-load its models)`
+                    : 'Paste your Google AI Studio Gemini API key to auto-load models'
                 }
                 value={geminiKey}
-                onChange={(e) => setGeminiKey(e.target.value)}
+                onChange={(e) => handleGeminiKeyChange(e.target.value)}
               />
               <span className="hint">
-                Stored securely on the server. Can also be provided via <code>GEMINI_API_KEY</code>{' '}
-                in Vercel environment variables.
+                Pasting an API key automatically fetches every available Gemini model for that key.
               </span>
             </div>
 
             <div className="field">
-              <label>Gemini Model</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <label htmlFor="gemini-model-select">
+                  Available Gemini Model ({displayedModels.length})
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                  disabled={loadingModels || (!geminiKey.trim() && !settings.has_gemini_key)}
+                  onClick={() => fetchModelsForKey(geminiKey.trim(), false)}
+                >
+                  <RefreshCw size={12} className={loadingModels ? 'spin' : ''} />{' '}
+                  {loadingModels ? 'Syncing…' : 'Sync Models'}
+                </button>
+              </div>
               <select
+                id="gemini-model-select"
                 className="select"
-                disabled={!isAdmin}
+                disabled={!isAdmin || loadingModels}
                 value={geminiModel}
                 onChange={(e) => setGeminiModel(e.target.value)}
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended — fast &amp; sharp)</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro (Deepest reasoning)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                {!displayedModels.some((m) => m.id === geminiModel) && geminiModel && (
+                  <option value={geminiModel}>{geminiModel} (saved)</option>
+                )}
+                {displayedModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName} — {m.id}
+                  </option>
+                ))}
               </select>
+              <span className="hint">
+                {modelsSyncedLive ? (
+                  selectedModelMeta?.inputTokenLimit ? (
+                    <>
+                      Live from Google API · Context:{' '}
+                      <span className="mono">
+                        {selectedModelMeta.inputTokenLimit.toLocaleString()} in
+                        {selectedModelMeta.outputTokenLimit
+                          ? ` / ${selectedModelMeta.outputTokenLimit.toLocaleString()} out`
+                          : ''}
+                      </span>
+                    </>
+                  ) : (
+                    'Live model list synced from your Gemini API key.'
+                  )
+                ) : (
+                  'Showing defaults until a valid Gemini API key is connected.'
+                )}
+              </span>
             </div>
 
             <div className="field">
@@ -272,6 +442,12 @@ export default function SettingsView({
               />
             </div>
           </div>
+
+          {modelsError && (
+            <div className="banner banner-warn">
+              <span>Model auto-sync notice: {modelsError}</span>
+            </div>
+          )}
 
           {testResult && (
             <div className={`banner ${testResult.ok ? 'banner-ok' : 'banner-danger'}`}>

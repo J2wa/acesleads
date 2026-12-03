@@ -41,6 +41,94 @@ function getClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({ apiKey: apiKey.trim() });
 }
 
+export interface GeminiModelOption {
+  id: string;
+  displayName: string;
+  description: string;
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+}
+
+interface RawGeminiModel {
+  name?: string;
+  displayName?: string;
+  description?: string;
+  inputTokenLimit?: number;
+  outputTokenLimit?: number;
+  supportedGenerationMethods?: string[];
+}
+
+export async function listAvailableGeminiModels(apiKey: string): Promise<GeminiModelOption[]> {
+  const cleanKey = apiKey.trim();
+  if (!cleanKey) {
+    throw new Error('Gemini API key is required to fetch available models.');
+  }
+
+  const collected: GeminiModelOption[] = [];
+  let pageToken = '';
+
+  for (let page = 0; page < 5; page++) {
+    const url = new URL('https://generativelanguage.googleapis.com/v1beta/models');
+    url.searchParams.set('key', cleanKey);
+    url.searchParams.set('pageSize', '200');
+    if (pageToken) url.searchParams.set('pageToken', pageToken);
+
+    const res = await fetch(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      models?: RawGeminiModel[];
+      nextPageToken?: string;
+      error?: { message?: string };
+    };
+
+    if (!res.ok) {
+      throw new Error(data.error?.message || `Failed to list Gemini models (HTTP ${res.status}).`);
+    }
+
+    for (const m of data.models || []) {
+      const methods = m.supportedGenerationMethods || [];
+      if (!methods.includes('generateContent')) continue;
+      const rawName = (m.name || '').trim();
+      const id = rawName.replace(/^models\//, '');
+      if (!id) continue;
+      // Exclude embedding-only or image/audio-only non-text models if needed, keep all generateContent models
+      collected.push({
+        id,
+        displayName: (m.displayName || id).trim(),
+        description: (m.description || '').trim(),
+        inputTokenLimit: m.inputTokenLimit,
+        outputTokenLimit: m.outputTokenLimit,
+      });
+    }
+
+    if (!data.nextPageToken) break;
+    pageToken = data.nextPageToken;
+  }
+
+  // Sort newest Gemini versions first, then flash/pro cleanly, then alphabetical
+  const rank = (id: string): number => {
+    const l = id.toLowerCase();
+    if (l.startsWith('gemini-3')) return 10;
+    if (l.startsWith('gemini-2.5-flash') && !l.includes('lite')) return 20;
+    if (l.startsWith('gemini-2.5-pro')) return 21;
+    if (l.startsWith('gemini-2.5')) return 22;
+    if (l.startsWith('gemini-2.0')) return 30;
+    if (l.startsWith('gemini-1.5')) return 40;
+    if (l.startsWith('gemini-')) return 50;
+    return 80;
+  };
+
+  return collected.sort((a, b) => {
+    const diff = rank(a.id) - rank(b.id);
+    if (diff !== 0) return diff;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export async function testGeminiConnection(
   apiKey: string,
   model = 'gemini-2.5-flash'
@@ -163,6 +251,8 @@ export async function generateOutreachWithGemini(
     companyName: string;
     website?: string;
     industry?: string;
+    recentFunding?: string;
+    fundingDate?: string;
     buyingSignal?: string;
     proposedPitch?: string;
     contactName?: string;
@@ -196,11 +286,12 @@ Channel requirement (${params.channel}): ${channelGuidance[params.channel]}
 
 Prospect context:
 - Company: ${params.companyName} (${params.website || 'no website'})
-- Industry: ${params.industry || 'AI / Tech'}
+- Industry / Vertical: ${params.industry || 'AI / Tech'}
+${params.recentFunding ? `- Recent Funding: ${params.recentFunding}${params.fundingDate ? ` (${params.fundingDate})` : ''}` : ''}
 - Contact: ${params.contactName || 'Team'} (${params.contactRole || 'Decision-maker'})
 - Service line to pitch: ${params.serviceLine}
-- Buying signal: ${params.buyingSignal || 'Relevant AI data / evaluation / automation need'}
-- Proposed pitch angle: ${params.proposedPitch || 'Start with a focused 50-sample calibration pilot'}
+- Buying signal / Annotation need: ${params.buyingSignal || 'Relevant AI data / evaluation / automation need'}
+- Recommended pilot offer / pitch angle: ${params.proposedPitch || 'Start with a focused 50-sample calibration pilot'}
 - Sender: ${params.senderName}, ACES Intelligence
 ${params.templateBody ? `- Reference template to adapt:\n${params.templateBody}` : ''}
 ${params.extraInstructions ? `- Extra user instructions: ${params.extraInstructions}` : ''}

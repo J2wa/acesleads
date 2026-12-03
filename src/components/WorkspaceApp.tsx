@@ -430,6 +430,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                   createdCount: number;
                   mergedCount: number;
                   duplicateCount: number;
+                  contactsCreatedCount?: number;
+                  opportunitiesCreatedCount?: number;
                   errorCount: number;
                 }>('/api/companies/import', 'POST', payload);
               }}
