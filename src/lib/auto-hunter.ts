@@ -115,26 +115,146 @@ function isAbortOrDeadlineError(err: unknown): boolean {
   return false;
 }
 
-function extractJson<T>(raw: string): T {
-  const cleaned = raw
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```\s*$/i, '')
-    .trim();
+function tryParseJson<T>(str: string): T | null {
   try {
-    return JSON.parse(cleaned) as T;
+    return JSON.parse(str) as T;
   } catch {
-    const firstObj = cleaned.indexOf('{');
-    const lastObj = cleaned.lastIndexOf('}');
-    const firstArr = cleaned.indexOf('[');
-    const lastArr = cleaned.lastIndexOf(']');
+    return null;
+  }
+}
 
-    if (firstArr >= 0 && lastArr > firstArr && (firstObj < 0 || firstArr < firstObj)) {
-      return JSON.parse(cleaned.slice(firstArr, lastArr + 1)) as T;
+/**
+ * Extracts balanced JSON objects/arrays from prose that may contain citation brackets like [1], [2],
+ * markdown fences, or truncated trailing objects.
+ */
+function findBalancedJsonSegments(text: string, openChar: '[' | '{'): string[] {
+  const closeChar = openChar === '[' ? ']' : '}';
+  const segments: string[] = [];
+
+  for (let start = 0; start < text.length; start++) {
+    if (text[start] !== openChar) continue;
+    // Skip obvious citation brackets like [1] or [source] when searching for JSON arrays
+    if (openChar === '[') {
+      const nextNonWs = text.slice(start + 1).match(/^\s*(.)/)?.[1];
+      if (nextNonWs !== '{' && nextNonWs !== ']') continue;
     }
-    if (firstObj >= 0 && lastObj > firstObj) {
-      return JSON.parse(cleaned.slice(firstObj, lastObj + 1)) as T;
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+      } else if (ch === openChar) {
+        depth++;
+      } else if (ch === closeChar) {
+        depth--;
+        if (depth === 0) {
+          segments.push(text.slice(start, i + 1));
+          start = i;
+          break;
+        }
+      }
     }
-    throw new Error('Gemini returned non-JSON output.');
+  }
+  return segments;
+}
+
+export function extractJson<T>(raw: string): T {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) throw new Error('Gemini returned empty output.');
+
+  // 1. Direct parse
+  const direct = tryParseJson<T>(trimmed);
+  if (direct !== null) return direct;
+
+  // 2. Try every fenced ```json ... ``` block
+  const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  while ((match = fenceRegex.exec(trimmed)) !== null) {
+    const inside = (match[1] || '').trim();
+    const parsed = tryParseJson<T>(inside);
+    if (parsed !== null) return parsed;
+  }
+
+  // 3. Scan for balanced JSON arrays ([{...}]) ignoring citation brackets like [1]
+  for (const seg of findBalancedJsonSegments(trimmed, '[')) {
+    const parsed = tryParseJson<T>(seg);
+    if (parsed !== null) return parsed;
+  }
+
+  // 4. Scan for balanced JSON objects ({...})
+  const objSegments = findBalancedJsonSegments(trimmed, '{');
+
+  // If multiple company objects exist (e.g. truncated JSON array), salvage all complete ones as an array
+  if (objSegments.length > 1) {
+    const salvaged: unknown[] = [];
+    for (const seg of objSegments) {
+      const parsed = tryParseJson<Record<string, unknown>>(seg);
+      if (parsed && typeof parsed === 'object' && 'company_name' in parsed) {
+        salvaged.push(parsed);
+      }
+    }
+    if (salvaged.length > 0) {
+      return salvaged as unknown as T;
+    }
+  }
+
+  for (const seg of objSegments) {
+    const parsed = tryParseJson<T>(seg);
+    if (parsed !== null) return parsed;
+  }
+
+  throw new Error('Gemini returned non-JSON output.');
+}
+
+function parseCandidateArraySafe(raw: string): RawCandidateFromGemini[] {
+  try {
+    const parsed = extractJson<
+      RawCandidateFromGemini[] | { leads?: RawCandidateFromGemini[]; companies?: RawCandidateFromGemini[] }
+    >(raw);
+    if (Array.isArray(parsed)) return parsed.filter((x) => x && typeof x === 'object');
+    if (parsed && Array.isArray(parsed.leads)) return parsed.leads.filter((x) => x && typeof x === 'object');
+    if (parsed && Array.isArray(parsed.companies)) {
+      return parsed.companies.filter((x) => x && typeof x === 'object');
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+function extractGroundingChunkLines(response: unknown): string[] {
+  try {
+    const resp = response as {
+      candidates?: Array<{
+        groundingMetadata?: {
+          groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+        };
+      }>;
+    };
+    const chunks = resp?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const lines: string[] = [];
+    for (const c of chunks) {
+      if (c?.web?.uri) {
+        lines.push(`${c.web.title || 'Source'}: ${c.web.uri}`);
+      }
+    }
+    return lines.slice(0, 15);
+  } catch {
+    return [];
   }
 }
 
@@ -175,18 +295,20 @@ async function generateContentSafeThinking(
   }
 }
 
-async function generateWithGroundingFallback(
+async function generateCandidatesWithGrounding(
   ai: GoogleGenAI,
   model: string,
   prompt: string,
+  schemaExample: string,
+  count: number,
   abortSignal: AbortSignal,
   channelDeadlineMs: number
-): Promise<{ text: string; grounded: boolean }> {
+): Promise<{ candidates: RawCandidateFromGemini[]; grounded: boolean }> {
   if (abortSignal.aborted) {
     throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
   }
 
-  // Reserve ~28% of the channel deadline for a fast non-grounded JSON rescue if Google Search grounding stalls
+  // Reserve ~28% of the channel deadline for guaranteed structured JSON conversion / rescue
   const groundedBudgetMs = Math.max(15_000, Math.floor(channelDeadlineMs * 0.72));
   const groundedController = new AbortController();
   const onParentAbort = () => groundedController.abort(abortSignal.reason);
@@ -196,6 +318,9 @@ async function generateWithGroundingFallback(
     groundedBudgetMs
   );
 
+  let groundedText = '';
+  let groundingSources: string[] = [];
+
   try {
     const groundedRes = await generateContentSafeThinking(
       ai,
@@ -204,18 +329,26 @@ async function generateWithGroundingFallback(
       {
         tools: [{ googleSearch: {} }],
         temperature: 0.2,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 4096,
       },
       groundedController.signal
     );
-    const text = (groundedRes.text || '').trim();
-    if (text) return { text, grounded: true };
+    groundedText = (groundedRes.text || '').trim();
+    groundingSources = extractGroundingChunkLines(groundedRes);
+
+    // Best case: grounded search already returned parseable JSON candidates
+    if (groundedText) {
+      const directList = parseCandidateArraySafe(groundedText);
+      if (directList.length > 0) {
+        return { candidates: directList, grounded: true };
+      }
+    }
   } catch (err) {
     // Only abort the whole channel if the PARENT channel deadline expired
     if (abortSignal.aborted) {
       throw err;
     }
-    // Otherwise fall through to fast non-grounded JSON rescue within remaining channel budget
+    // Otherwise fall through to guaranteed JSON formatting / rescue within remaining channel budget
   } finally {
     clearTimeout(groundedTimer);
     abortSignal.removeEventListener('abort', onParentAbort);
@@ -225,18 +358,45 @@ async function generateWithGroundingFallback(
     throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
   }
 
+  // Stage 2: Grammar-enforced JSON pass — either structures the grounded prose/URLs into JSON,
+  // or rescues cleanly with real companies if grounding returned prose/apology/timeout.
+  const hasGroundedContext = groundedText.length > 0 || groundingSources.length > 0;
+  const formatPrompt = hasGroundedContext
+    ? `Convert the live research notes and discovered URLs below into a strict JSON array of ${count} REAL companies matching the requirement.
+If the notes contain fewer than ${count} real companies (or said search results were limited), supplement with other real, verifiable companies matching the requirement so the array has ${count} valid items.
+
+ORIGINAL REQUIREMENT:
+${prompt}
+
+LIVE RESEARCH NOTES:
+${groundedText.slice(0, 4500)}
+
+DISCOVERED SOURCE URLS:
+${groundingSources.join('\n') || 'none'}
+
+Return ONLY a valid JSON array matching:
+${schemaExample}`
+    : prompt;
+
   const stdRes = await generateContentSafeThinking(
     ai,
     model,
-    prompt,
+    formatPrompt,
     {
       responseMimeType: 'application/json',
       temperature: 0.2,
-      maxOutputTokens: 2048,
+      maxOutputTokens: 4096,
     },
     abortSignal
   );
-  return { text: (stdRes.text || '').trim(), grounded: false };
+
+  const stdText = (stdRes.text || '').trim();
+  const rescuedList = parseCandidateArraySafe(stdText);
+  if (rescuedList.length > 0) {
+    return { candidates: rescuedList, grounded: hasGroundedContext };
+  }
+
+  throw new Error('Gemini returned no valid company records for this channel.');
 }
 
 function cleanUrl(raw?: string): string {
@@ -420,15 +580,18 @@ async function huntSingleChannel(
     google:
       'Find real companies, AI labs, or startups via Google Search with official websites matching the requirement.',
     facebook:
-      'Find real businesses/organizations with public Facebook pages (site:facebook.com) matching the requirement. Include facebook_url and official website if known.',
+      'Find real companies, AI labs, or businesses that maintain an active Facebook presence or public Facebook page matching the requirement. Include facebook_url (if found) and their official website.',
     instagram:
-      'Find real businesses/organizations with public Instagram accounts (site:instagram.com) matching the requirement. Include instagram_url and official website if known.',
+      'Find real companies, AI labs, or businesses that maintain an active Instagram presence or public Instagram account matching the requirement. Include instagram_url (if found) and their official website.',
   };
 
   const serviceNote =
     options.serviceLine === 'auto'
       ? 'Pick fitting service_fit from ["annotation_data","model_evaluation","business_systems","ai_agents"].'
       : `Prioritize "${options.serviceLine}".`;
+
+  const schemaExample =
+    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","source_url":"","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
 
   const prompt = `B2B lead researcher for ACES Intelligence (data annotation, model evaluation/RLHF, business systems, AI agents).
 Requirement: "${requirementPrompt}" | Region: ${options.region || 'Global'} | Channel: ${channel.toUpperCase()}
@@ -437,23 +600,19 @@ Queries: ${queries.join(' ; ')}
 ${serviceNote}
 Exclude domains: ${options.excludeDomains.slice(0, 25).join(', ') || 'none'}
 
-Return ONLY a compact JSON array of ${count} REAL companies (never invent placeholder domains/emails):
-[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","source_url":"","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]`;
+Important: NEVER reply with an apology or explanation. ALWAYS return ONLY a valid JSON array of ${count} REAL companies (leave instagram_url/facebook_url/emails empty if unverified):
+${schemaExample}`;
 
-  const { text, grounded } = await generateWithGroundingFallback(
+  const { candidates, grounded } = await generateCandidatesWithGrounding(
     ai,
     model,
     prompt,
+    schemaExample,
+    count,
     options.abortSignal,
     options.channelDeadlineMs
   );
-  const parsed = extractJson<RawCandidateFromGemini[] | { leads?: RawCandidateFromGemini[] }>(text);
-  const list = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed?.leads)
-      ? parsed.leads
-      : [];
-  return { candidates: list.slice(0, count + 2), grounded };
+  return { candidates: candidates.slice(0, count + 2), grounded };
 }
 
 function normalizeLeadFromCandidate(
