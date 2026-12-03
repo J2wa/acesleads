@@ -141,6 +141,7 @@ export const LEAD_SOURCES = [
   'Instagram',
   'Facebook',
   'Web Scraper',
+  'AI Auto-Hunt',
   'CSV Import',
   'Discovery Alert',
   'Outbound Research',

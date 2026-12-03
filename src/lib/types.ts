@@ -310,3 +310,75 @@ export interface ScrapedWebsiteResult {
   } | null;
   duplicate_contact_emails: string[];
 }
+
+export type AutoHuntChannel = 'google' | 'facebook' | 'instagram';
+
+export interface AutoHuntPlan {
+  summary: string;
+  ideal_customer_profile: string;
+  google_queries: string[];
+  facebook_queries: string[];
+  instagram_queries: string[];
+}
+
+export interface AutoHuntedLead {
+  id: string;
+  company_name: string;
+  website: string;
+  domain: string;
+  instagram_url: string;
+  facebook_url: string;
+  source_url: string;
+  discovered_via: AutoHuntChannel[];
+  industry: string;
+  region: string;
+  company_size: string;
+  priority: '' | 'P0' | 'P1' | 'P2';
+  recent_funding: string;
+  funding_date: string;
+  buying_signal: string;
+  proposed_pitch: string;
+  service_fit: ServiceLine[];
+  fit_tier: FitTier;
+  recommended_opp_title: string;
+  recommended_opp_value: number;
+  recommended_next_action: string;
+  emails: string[];
+  phones: string[];
+  linkedin_urls: string[];
+  contacts: Array<{
+    full_name: string;
+    role: string;
+    email: string;
+    linkedin_url?: string;
+    whatsapp?: string;
+  }>;
+  draft_outreach: ScrapedOutreachDraft;
+  live_crawled: boolean;
+  is_duplicate: boolean;
+  duplicate_company?: {
+    id: string;
+    name: string;
+    domain: string;
+  } | null;
+}
+
+export interface AutoHuntResponse {
+  plan: AutoHuntPlan;
+  channel_stats: {
+    google: number;
+    facebook: number;
+    instagram: number;
+    websites_crawled: number;
+    live_emails_found: number;
+  };
+  leads: AutoHuntedLead[];
+  model: string;
+  grounded: boolean;
+  auto_saved?: {
+    companiesCreated: number;
+    contactsCreated: number;
+    opportunitiesCreated: number;
+    skippedDuplicates: number;
+  };
+}

@@ -4,22 +4,31 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
+  Globe,
   Plus,
   Radar,
+  Send,
   Sparkles,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import {
+  formatCurrency,
   formatRelativeDate,
+  ROLE_LABELS,
   SERVICE_LINE_MAP,
   SERVICE_LINES,
 } from '@/lib/constants';
 import type {
+  AutoHuntChannel,
+  AutoHuntedLead,
+  AutoHuntResponse,
   DiscoveryAlert,
   DiscoveryMatch,
+  OutreachChannel,
   ServiceLine,
   TeamMember,
+  TemplateServiceLine,
 } from '@/lib/types';
 
 interface DiscoveryViewProps {
@@ -29,8 +38,34 @@ interface DiscoveryViewProps {
   matches: DiscoveryMatch[];
   hasGeminiKey: boolean;
   onDiscoveryAction: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  onRefreshWorkspace: () => Promise<void>;
+  onOpenComposer: (
+    companyId?: string,
+    opportunityId?: string,
+    initialDraft?: {
+      channel?: OutreachChannel;
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: TemplateServiceLine;
+    }
+  ) => void;
   onToast: (msg: string, isError?: boolean) => void;
 }
+
+const EXAMPLE_PROMPTS = [
+  'AI labs partnerships',
+  'Robotics & egocentric video data annotation startups',
+  'Healthcare & clinical AI evaluation teams',
+  'Voice, Tagalog & Southeast Asia multilingual speech AI companies',
+  'B2B SaaS & digital agencies needing custom AI agents',
+];
+
+const CHANNEL_META: Array<{ id: AutoHuntChannel; label: string; sub: string }> = [
+  { id: 'google', label: 'Google Search', sub: 'Websites, RFPs & partnerships' },
+  { id: 'facebook', label: 'Facebook', sub: 'Public business pages' },
+  { id: 'instagram', label: 'Instagram', sub: 'Business & creator accounts' },
+];
 
 export default function DiscoveryView({
   currentUser,
@@ -39,8 +74,35 @@ export default function DiscoveryView({
   matches,
   hasGeminiKey,
   onDiscoveryAction,
+  onRefreshWorkspace,
+  onOpenComposer,
   onToast,
 }: DiscoveryViewProps) {
+  // ---- AI Prompt-to-Pipeline Auto-Scraper state ----
+  const [huntPrompt, setHuntPrompt] = useState('AI labs partnerships');
+  const [huntChannels, setHuntChannels] = useState<AutoHuntChannel[]>([
+    'google',
+    'facebook',
+    'instagram',
+  ]);
+  const [huntServiceLine, setHuntServiceLine] = useState<ServiceLine | 'auto'>('auto');
+  const [huntRegion, setHuntRegion] = useState('Global');
+  const [huntCount, setHuntCount] = useState(6);
+  const [deepScrapeWebsites, setDeepScrapeWebsites] = useState(true);
+  const [autoSaveMode, setAutoSaveMode] = useState<'review_first' | 'auto_add_pipeline'>(
+    'review_first'
+  );
+  const [huntOwnerId, setHuntOwnerId] = useState(currentUser.id);
+  const [hunting, setHunting] = useState(false);
+  const [huntErr, setHuntErr] = useState('');
+  const [huntResult, setHuntResult] = useState<AutoHuntResponse | null>(null);
+  const [selectedLeadIds, setSelectedLeadIds] = useState<string[]>([]);
+  const [savedLeadIds, setSavedLeadIds] = useState<string[]>([]);
+  const [savingBatch, setSavingBatch] = useState(false);
+  const [savingSingleId, setSavingSingleId] = useState<string | null>(null);
+  const [expandedDraftId, setExpandedDraftId] = useState<string | null>(null);
+
+  // ---- Saved Discovery Alerts & Queue state ----
   const [name, setName] = useState('');
   const [keywords, setKeywords] = useState('');
   const [serviceLine, setServiceLine] = useState<ServiceLine>('annotation_data');
@@ -57,11 +119,215 @@ export default function DiscoveryView({
   const [mService, setMService] = useState<ServiceLine>('annotation_data');
 
   const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const activeTeam = useMemo(() => team.filter((m) => m.active), [team]);
 
   const visibleMatches = useMemo(
     () => matches.filter((m) => m.status === tab),
     [matches, tab]
   );
+
+  const savedLeadSet = useMemo(() => new Set(savedLeadIds), [savedLeadIds]);
+  const selectedLeadSet = useMemo(() => new Set(selectedLeadIds), [selectedLeadIds]);
+
+  const addableHuntedLeads = useMemo(
+    () =>
+      (huntResult?.leads || []).filter(
+        (l) => !l.is_duplicate && !savedLeadSet.has(l.id)
+      ),
+    [huntResult, savedLeadSet]
+  );
+
+  function toggleChannel(ch: AutoHuntChannel) {
+    setHuntChannels((prev) => {
+      if (prev.includes(ch)) {
+        if (prev.length === 1) return prev; // Keep at least 1 channel active
+        return prev.filter((x) => x !== ch);
+      }
+      return [...prev, ch];
+    });
+  }
+
+  function toggleLeadSelection(id: string) {
+    setSelectedLeadIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAllLeads() {
+    if (
+      addableHuntedLeads.length > 0 &&
+      addableHuntedLeads.every((l) => selectedLeadSet.has(l.id))
+    ) {
+      setSelectedLeadIds([]);
+    } else {
+      setSelectedLeadIds(addableHuntedLeads.map((l) => l.id));
+    }
+  }
+
+  async function handleRunAutoHunt(e: React.FormEvent) {
+    e.preventDefault();
+    if (!huntPrompt.trim()) return;
+    setHuntErr('');
+    setHunting(true);
+    setHuntResult(null);
+    setSelectedLeadIds([]);
+    setSavedLeadIds([]);
+
+    try {
+      const res = await fetch('/api/ai/auto-hunt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: huntPrompt.trim(),
+          channels: huntChannels,
+          service_line: huntServiceLine,
+          region: huntRegion.trim() || 'Global',
+          target_count: huntCount,
+          deep_scrape_websites: deepScrapeWebsites,
+          auto_save_mode: autoSaveMode,
+          assign_owner_id: canAssign ? huntOwnerId : currentUser.id,
+        }),
+      });
+      const json = (await res.json()) as AutoHuntResponse & { error?: string };
+      if (!res.ok) {
+        setHuntErr(json.error || 'Auto-scrape failed.');
+        return;
+      }
+
+      setHuntResult(json);
+
+      if (json.auto_saved) {
+        setSavedLeadIds(json.leads.filter((l) => !l.is_duplicate).map((l) => l.id));
+        await onRefreshWorkspace();
+        onToast(
+          `Auto-scraped & added ${json.auto_saved.companiesCreated} companies, ${json.auto_saved.contactsCreated} contacts & ${json.auto_saved.opportunitiesCreated} pipeline opportunities.`
+        );
+      } else {
+        const freshIds = json.leads.filter((l) => !l.is_duplicate).map((l) => l.id);
+        setSelectedLeadIds(freshIds);
+        onToast(
+          `Found ${json.leads.length} matching businesses across ${huntChannels.join(', ')}.`
+        );
+      }
+    } catch {
+      setHuntErr('Network error while running multi-channel auto-scrape.');
+    } finally {
+      setHunting(false);
+    }
+  }
+
+  async function handleSaveSelectedHuntedLeads() {
+    if (!huntResult || selectedLeadIds.length === 0) return;
+    const chosen = huntResult.leads.filter(
+      (l) => selectedLeadSet.has(l.id) && !l.is_duplicate && !savedLeadSet.has(l.id)
+    );
+    if (chosen.length === 0) return;
+
+    setSavingBatch(true);
+    try {
+      const res = await fetch('/api/ai/auto-hunt/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leads: chosen,
+          owner_id: canAssign ? huntOwnerId : currentUser.id,
+          prompt_summary: huntPrompt.trim(),
+        }),
+      });
+      const json = (await res.json()) as {
+        companiesCreated?: number;
+        contactsCreated?: number;
+        opportunitiesCreated?: number;
+        skippedDuplicates?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast(json.error || 'Failed to add selected companies.', true);
+        return;
+      }
+      setSavedLeadIds((prev) => Array.from(new Set([...prev, ...chosen.map((c) => c.id)])));
+      setSelectedLeadIds([]);
+      await onRefreshWorkspace();
+      onToast(
+        `Added ${json.companiesCreated || 0} companies, ${json.contactsCreated || 0} contacts & ${json.opportunitiesCreated || 0} pipeline opportunities.`
+      );
+    } catch {
+      onToast('Network error while saving auto-hunted leads.', true);
+    } finally {
+      setSavingBatch(false);
+    }
+  }
+
+  async function handleSaveLeadAndPitch(lead: AutoHuntedLead) {
+    if (lead.is_duplicate && lead.duplicate_company) {
+      onOpenComposer(lead.duplicate_company.id, undefined, {
+        channel: lead.draft_outreach.channel,
+        subject: lead.draft_outreach.subject,
+        body: lead.draft_outreach.body,
+        pitchSummary: lead.draft_outreach.pitch_summary,
+        serviceLine: lead.service_fit[0] || 'annotation_data',
+      });
+      return;
+    }
+
+    setSavingSingleId(lead.id);
+    try {
+      const res = await fetch('/api/ai/auto-hunt/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leads: [lead],
+          owner_id: canAssign ? huntOwnerId : currentUser.id,
+          prompt_summary: huntPrompt.trim(),
+        }),
+      });
+      const json = (await res.json()) as {
+        savedItems?: Array<{
+          leadId: string;
+          company: { id: string };
+          opportunity: { id: string } | null;
+        }>;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast(json.error || 'Failed to save lead.', true);
+        return;
+      }
+      setSavedLeadIds((prev) => Array.from(new Set([...prev, lead.id])));
+      setSelectedLeadIds((prev) => prev.filter((id) => id !== lead.id));
+      await onRefreshWorkspace();
+      const first = json.savedItems?.[0];
+      if (first) {
+        onToast(`Saved "${lead.company_name}" to Companies & Pipeline.`);
+        onOpenComposer(first.company.id, first.opportunity?.id, {
+          channel: lead.draft_outreach.channel,
+          subject: lead.draft_outreach.subject,
+          body: lead.draft_outreach.body,
+          pitchSummary: lead.draft_outreach.pitch_summary,
+          serviceLine: lead.service_fit[0] || 'annotation_data',
+        });
+      }
+    } catch {
+      onToast('Network error while saving lead.', true);
+    } finally {
+      setSavingSingleId(null);
+    }
+  }
+
+  async function handleSavePromptAsAlert() {
+    if (!huntPrompt.trim()) return;
+    const alertName =
+      huntPrompt.trim().length > 48
+        ? `${huntPrompt.trim().slice(0, 48)}…`
+        : huntPrompt.trim();
+    await onDiscoveryAction({
+      action: 'create_alert',
+      name: alertName,
+      query_keywords: `${huntPrompt.trim()} (${huntChannels.join(', ')}, ${huntRegion})`,
+      service_line: huntServiceLine === 'auto' ? 'annotation_data' : huntServiceLine,
+    });
+    onToast(`Saved "${alertName}" to Saved Signal Searches.`);
+  }
 
   async function handleCreateAlert(e: React.FormEvent) {
     e.preventDefault();
@@ -149,10 +415,10 @@ export default function DiscoveryView({
       >
         <div>
           <p className="kicker">
-            <span className="kicker-muted">06 /</span> PROSPECT DISCOVERY ALERTS
+            <span className="kicker-muted">06 /</span> AI LEAD HUNTER &amp; DISCOVERY
           </p>
           <h2 style={{ margin: '6px 0 4px', fontSize: 26, letterSpacing: '-0.03em', color: 'var(--ink)' }}>
-            Buying signals &amp; <span className="serif">review queue.</span>
+            Describe your requirement, <span className="serif">auto-scrape the pipeline.</span>
           </h2>
         </div>
 
@@ -161,19 +427,617 @@ export default function DiscoveryView({
           className="btn btn-secondary"
           onClick={() => setShowManualMatch((v) => !v)}
         >
-          <Plus size={14} /> Add Signal to Queue
+          <Plus size={14} /> Add Manual Signal
         </button>
       </div>
 
       {!hasGeminiKey && (
         <div className="banner banner-warn" style={{ marginBottom: 16 }}>
           <span>
-            Add a <strong>Gemini API key</strong> in <strong>Team &amp; Settings</strong> to run
-            automated Gemini discovery scans on your saved alerts. You can still manage saved
-            alerts and manually add signals to the review queue now.
+            Add a shared <strong>Gemini API key</strong> in <strong>Team &amp; Settings</strong> to
+            run multi-channel AI Auto-Scraping across Google Search, Facebook, and Instagram.
           </span>
         </div>
       )}
+
+      {/* ==================== AI PROMPT-TO-PIPELINE AUTO-SCRAPER STUDIO ==================== */}
+      <section
+        className="card card-pad"
+        style={{
+          marginBottom: 20,
+          background: 'linear-gradient(180deg, #ffffff 0%, #f6f8fc 100%)',
+          borderColor: 'rgba(21, 72, 237, 0.2)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 12,
+            flexWrap: 'wrap',
+            marginBottom: 12,
+          }}
+        >
+          <div>
+            <p className="kicker" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Sparkles size={13} /> PROMPT-TO-PIPELINE AUTO-SCRAPER
+            </p>
+            <h3 style={{ margin: '4px 0 2px', fontSize: 18, color: 'var(--ink)' }}>
+              Automatically hunt companies across Google Search, Facebook &amp; Instagram
+            </h3>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
+              Enter any pipeline requirement — Gemini constructs search queries for each platform,
+              discovers matching companies, live-crawls their websites for emails &amp; LinkedIn,
+              and drafts personalized outreach pitches ready for your pipeline.
+            </p>
+          </div>
+        </div>
+
+        <form onSubmit={handleRunAutoHunt} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="field">
+            <label>Construct Your Prompt or Pipeline Requirement *</label>
+            <textarea
+              className="textarea"
+              required
+              style={{ minHeight: 74, background: '#fff', fontSize: 14 }}
+              placeholder="e.g. AI labs partnerships needing multimodal data annotation, RLHF evaluation, or domain-expert QA in US & Southeast Asia..."
+              value={huntPrompt}
+              onChange={(e) => setHuntPrompt(e.target.value)}
+            />
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              <span style={{ fontSize: 11.5, color: 'var(--muted)', alignSelf: 'center' }}>
+                Examples:
+              </span>
+              {EXAMPLE_PROMPTS.map((ex) => (
+                <button
+                  key={ex}
+                  type="button"
+                  className="chip-toggle"
+                  style={{ fontSize: 11.5, padding: '3px 9px' }}
+                  onClick={() => setHuntPrompt(ex)}
+                >
+                  {ex}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Scraping Channels */}
+          <div className="field">
+            <label>Auto-Scrape Channels</label>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {CHANNEL_META.map((ch) => {
+                const active = huntChannels.includes(ch.id);
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    className={`chip-toggle ${active ? 'selected' : ''}`}
+                    style={{ padding: '7px 12px', gap: 7 }}
+                    onClick={() => toggleChannel(ch.id)}
+                  >
+                    <Globe size={13} />
+                    <strong>{ch.label}</strong>
+                    <span style={{ fontSize: 11, opacity: 0.8 }}>· {ch.sub}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Options Grid */}
+          <div className="form-grid-3">
+            <div className="field">
+              <label>Target ACES Service Line</label>
+              <select
+                className="select"
+                value={huntServiceLine}
+                onChange={(e) => setHuntServiceLine(e.target.value as ServiceLine | 'auto')}
+              >
+                <option value="auto">Auto-match best ACES fit from prompt</option>
+                {SERVICE_LINES.map((sl) => (
+                  <option key={sl.id} value={sl.id}>
+                    {sl.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Target Region / Market</label>
+              <input
+                className="input"
+                placeholder="e.g. Global, US & Europe, Philippines / SEA"
+                value={huntRegion}
+                onChange={(e) => setHuntRegion(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label>Companies to Find</label>
+              <select
+                className="select"
+                value={huntCount}
+                onChange={(e) => setHuntCount(Number(e.target.value))}
+              >
+                <option value={4}>4 companies (fastest)</option>
+                <option value={6}>6 companies (balanced)</option>
+                <option value={9}>9 companies (broad)</option>
+                <option value={12}>12 companies (deep hunt)</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Pipeline Action Mode</label>
+              <select
+                className="select"
+                value={autoSaveMode}
+                onChange={(e) =>
+                  setAutoSaveMode(e.target.value as 'review_first' | 'auto_add_pipeline')
+                }
+              >
+                <option value="review_first">Review &amp; pick leads before adding</option>
+                <option value="auto_add_pipeline">
+                  Auto-add all new leads straight to Companies &amp; Pipeline
+                </option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label>Assign Discovered Leads To</label>
+              <select
+                className="select"
+                disabled={!canAssign}
+                value={huntOwnerId}
+                onChange={(e) => setHuntOwnerId(e.target.value)}
+              >
+                {activeTeam.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.full_name} ({ROLE_LABELS[m.role]})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="field" style={{ justifyContent: 'flex-end' }}>
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 7,
+                  fontSize: 12.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  paddingTop: 18,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={deepScrapeWebsites}
+                  onChange={(e) => setDeepScrapeWebsites(e.target.checked)}
+                />
+                Deep-crawl websites for live emails &amp; LinkedIn
+              </label>
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              paddingTop: 4,
+            }}
+          >
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={!huntPrompt.trim()}
+              onClick={handleSavePromptAsAlert}
+            >
+              <Plus size={13} /> Save Prompt as Recurring Alert
+            </button>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={hunting || !huntPrompt.trim() || !hasGeminiKey}
+            >
+              <Sparkles size={15} />{' '}
+              {hunting
+                ? `Scraping ${huntChannels.join(', ')}…`
+                : 'Run Multi-Channel Auto-Scrape'}
+            </button>
+          </div>
+        </form>
+
+        {huntErr && (
+          <div className="banner banner-danger" style={{ marginTop: 12 }}>
+            {huntErr}
+          </div>
+        )}
+
+        {/* ==================== LIVE AUTO-SCRAPE RESULTS ==================== */}
+        {huntResult && (
+          <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {huntResult.auto_saved && (
+              <div className="banner banner-ok">
+                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Auto-added to CRM:</strong>{' '}
+                  {huntResult.auto_saved.companiesCreated} companies,{' '}
+                  {huntResult.auto_saved.contactsCreated} contacts, and{' '}
+                  {huntResult.auto_saved.opportunitiesCreated} pipeline opportunities created
+                  {huntResult.auto_saved.skippedDuplicates > 0
+                    ? ` (${huntResult.auto_saved.skippedDuplicates} duplicates skipped)`
+                    : ''}
+                  .
+                </span>
+              </div>
+            )}
+
+            {/* Strategy & Channel Breakdown */}
+            <div className="card card-pad" style={{ background: '#fff' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  marginBottom: 8,
+                }}
+              >
+                <strong style={{ fontSize: 14, color: 'var(--ink)' }}>
+                  Gemini Scraping Plan &amp; Channel Results
+                </strong>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <span className="pill pill-blue mono" style={{ fontSize: 11 }}>
+                    Google: {huntResult.channel_stats.google}
+                  </span>
+                  <span className="pill pill-blue mono" style={{ fontSize: 11 }}>
+                    Facebook: {huntResult.channel_stats.facebook}
+                  </span>
+                  <span className="pill pill-blue mono" style={{ fontSize: 11 }}>
+                    Instagram: {huntResult.channel_stats.instagram}
+                  </span>
+                  <span className="pill pill-ok mono" style={{ fontSize: 11 }}>
+                    Websites Crawled: {huntResult.channel_stats.websites_crawled}
+                  </span>
+                  <span className="pill pill-ok mono" style={{ fontSize: 11 }}>
+                    Live Emails: {huntResult.channel_stats.live_emails_found}
+                  </span>
+                  {huntResult.grounded && (
+                    <span className="pill pill-ok" style={{ fontSize: 11 }}>
+                      Google Search Grounded ✓
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ fontSize: 13, color: 'var(--ink-2)', marginBottom: 6 }}>
+                <strong>Strategy:</strong> {huntResult.plan.summary}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 8 }}>
+                <strong>ICP:</strong> {huntResult.plan.ideal_customer_profile}
+              </div>
+
+              <div className="form-grid-3" style={{ gap: 8 }}>
+                {huntResult.plan.google_queries.length > 0 && (
+                  <div style={{ fontSize: 11.5, background: 'var(--paper)', padding: 8, borderRadius: 8 }}>
+                    <strong style={{ display: 'block', marginBottom: 3 }}>Google Queries</strong>
+                    {huntResult.plan.google_queries.map((q, i) => (
+                      <div key={i} className="mono" style={{ color: 'var(--muted)', marginBottom: 2 }}>
+                        • {q}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {huntResult.plan.facebook_queries.length > 0 && (
+                  <div style={{ fontSize: 11.5, background: 'var(--paper)', padding: 8, borderRadius: 8 }}>
+                    <strong style={{ display: 'block', marginBottom: 3 }}>Facebook Queries</strong>
+                    {huntResult.plan.facebook_queries.map((q, i) => (
+                      <div key={i} className="mono" style={{ color: 'var(--muted)', marginBottom: 2 }}>
+                        • {q}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {huntResult.plan.instagram_queries.length > 0 && (
+                  <div style={{ fontSize: 11.5, background: 'var(--paper)', padding: 8, borderRadius: 8 }}>
+                    <strong style={{ display: 'block', marginBottom: 3 }}>Instagram Queries</strong>
+                    {huntResult.plan.instagram_queries.map((q, i) => (
+                      <div key={i} className="mono" style={{ color: 'var(--muted)', marginBottom: 2 }}>
+                        • {q}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Bulk Add Selected Bar */}
+            {huntResult.leads.length > 0 && (
+              <div
+                className="banner"
+                style={{
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  background: 'var(--blue-soft)',
+                  borderColor: 'rgba(21, 72, 237, 0.25)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={addableHuntedLeads.length === 0}
+                    onClick={toggleSelectAllLeads}
+                  >
+                    {addableHuntedLeads.length > 0 &&
+                    addableHuntedLeads.every((l) => selectedLeadSet.has(l.id))
+                      ? 'Unselect All'
+                      : `Select All New (${addableHuntedLeads.length})`}
+                  </button>
+                  <span className="pill pill-ink mono">
+                    {selectedLeadIds.length} selected of {huntResult.leads.length} found
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={savingBatch || selectedLeadIds.length === 0}
+                    onClick={handleSaveSelectedHuntedLeads}
+                  >
+                    <CheckCircle2 size={13} />{' '}
+                    {savingBatch
+                      ? 'Adding to Pipeline…'
+                      : `Add Selected to Companies & Pipeline (${selectedLeadIds.length})`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Discovered Company Cards */}
+            {huntResult.leads.length === 0 ? (
+              <div className="card card-pad" style={{ textAlign: 'center', color: 'var(--muted)' }}>
+                No matching businesses were returned. Try broadening your prompt or region.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {huntResult.leads.map((lead) => {
+                  const isSaved = savedLeadSet.has(lead.id);
+                  const isSelected = selectedLeadSet.has(lead.id);
+                  const draftExpanded = expandedDraftId === lead.id;
+
+                  return (
+                    <article
+                      key={lead.id}
+                      className="card card-pad"
+                      style={{
+                        background: isSelected ? 'var(--blue-soft)' : '#fff',
+                        borderColor: isSelected ? 'var(--blue)' : undefined,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          gap: 12,
+                          flexWrap: 'wrap',
+                          alignItems: 'flex-start',
+                          marginBottom: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                          <input
+                            type="checkbox"
+                            style={{ marginTop: 4 }}
+                            disabled={lead.is_duplicate || isSaved}
+                            checked={isSelected}
+                            onChange={() => toggleLeadSelection(lead.id)}
+                          />
+                          <div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: 15.5, color: 'var(--ink)' }}>
+                                {lead.company_name}
+                              </strong>
+                              {lead.priority && (
+                                <span
+                                  className={`pill mono ${
+                                    lead.priority === 'P0' ? 'pill-danger' : 'pill-blue'
+                                  }`}
+                                  style={{ fontSize: 10 }}
+                                >
+                                  {lead.priority}
+                                </span>
+                              )}
+                              {lead.discovered_via.map((ch) => (
+                                <span
+                                  key={ch}
+                                  className="pill pill-ink"
+                                  style={{ fontSize: 10, textTransform: 'uppercase' }}
+                                >
+                                  {ch}
+                                </span>
+                              ))}
+                              {lead.live_crawled && (
+                                <span className="pill pill-ok" style={{ fontSize: 10 }}>
+                                  Website Crawled ✓
+                                </span>
+                              )}
+                              {lead.is_duplicate && (
+                                <span className="pill pill-warn" style={{ fontSize: 10 }}>
+                                  Already in CRM
+                                </span>
+                              )}
+                              {isSaved && (
+                                <span className="pill pill-ok" style={{ fontSize: 10 }}>
+                                  Added to Pipeline ✓
+                                </span>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 4, fontSize: 12 }}>
+                              {lead.website && (
+                                <a
+                                  href={lead.website}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="mono"
+                                  style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                                >
+                                  {lead.domain || lead.website} <ExternalLink size={11} />
+                                </a>
+                              )}
+                              {lead.instagram_url && (
+                                <a
+                                  href={lead.instagram_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="mono"
+                                  style={{ color: 'var(--blue)' }}
+                                >
+                                  Instagram ↗
+                                </a>
+                              )}
+                              {lead.facebook_url && (
+                                <a
+                                  href={lead.facebook_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="mono"
+                                  style={{ color: 'var(--blue)' }}
+                                >
+                                  Facebook ↗
+                                </a>
+                              )}
+                              <span style={{ color: 'var(--muted)' }}>
+                                {lead.industry} · {lead.region}
+                                {lead.recent_funding ? ` · ${lead.recent_funding}` : ''}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <span className="mono" style={{ fontWeight: 700, color: 'var(--ink)', fontSize: 13 }}>
+                            {formatCurrency(lead.recommended_opp_value)}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() =>
+                              setExpandedDraftId(draftExpanded ? null : lead.id)
+                            }
+                          >
+                            {draftExpanded ? 'Hide Pitch' : 'Preview Pitch'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={savingSingleId === lead.id || (isSaved && !lead.is_duplicate)}
+                            onClick={() => handleSaveLeadAndPitch(lead)}
+                          >
+                            <Send size={12} />{' '}
+                            {savingSingleId === lead.id
+                              ? 'Saving…'
+                              : lead.is_duplicate
+                                ? 'Open & Pitch →'
+                                : isSaved
+                                  ? 'Saved ✓'
+                                  : 'Save & Pitch →'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div style={{ paddingLeft: 24, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                          {lead.service_fit.map((sf) => (
+                            <span key={sf} className="pill pill-blue" style={{ fontSize: 10.5 }}>
+                              {SERVICE_LINE_MAP[sf]?.shortLabel}
+                            </span>
+                          ))}
+                          <span className="pill" style={{ fontSize: 10.5 }}>
+                            Opp: {lead.recommended_opp_title}
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
+                          <strong>Why it fits:</strong> {lead.buying_signal}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--blue)' }}>
+                          <strong>Recommended Pilot:</strong> {lead.proposed_pitch}
+                        </div>
+
+                        {(lead.emails.length > 0 ||
+                          lead.phones.length > 0 ||
+                          lead.linkedin_urls.length > 0) && (
+                          <div
+                            className="mono"
+                            style={{
+                              display: 'flex',
+                              gap: 10,
+                              flexWrap: 'wrap',
+                              fontSize: 11.5,
+                              color: 'var(--muted)',
+                              paddingTop: 2,
+                            }}
+                          >
+                            {lead.emails.slice(0, 3).map((em) => (
+                              <span key={em} style={{ color: 'var(--ink)' }}>
+                                ✉ {em}
+                              </span>
+                            ))}
+                            {lead.phones.slice(0, 2).map((ph) => (
+                              <span key={ph} style={{ color: 'var(--ok)' }}>
+                                ☎ {ph}
+                              </span>
+                            ))}
+                            {lead.linkedin_urls.slice(0, 2).map((li) => (
+                              <a key={li} href={li} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>
+                                LinkedIn ↗
+                              </a>
+                            ))}
+                          </div>
+                        )}
+
+                        {draftExpanded && (
+                          <div
+                            style={{
+                              marginTop: 6,
+                              padding: 10,
+                              borderRadius: 8,
+                              background: 'var(--paper)',
+                              border: '1px solid var(--line)',
+                              fontSize: 12.5,
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                              Auto-Drafted {lead.draft_outreach.channel.toUpperCase()} Pitch —{' '}
+                              {lead.draft_outreach.subject}
+                            </div>
+                            <div style={{ whiteSpace: 'pre-wrap', color: 'var(--ink-2)' }}>
+                              {lead.draft_outreach.body}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {showManualMatch && (
         <form
@@ -270,7 +1134,8 @@ export default function DiscoveryView({
 
           {visibleMatches.length === 0 ? (
             <div style={{ padding: 28, textAlign: 'center', color: 'var(--muted)' }}>
-              No {tab} discovery matches. Run a Gemini scan on any saved alert to populate fresh leads.
+              No {tab} discovery matches. Run the AI Auto-Scraper above or scan a saved alert to
+              populate fresh leads.
             </div>
           ) : (
             <div>
@@ -339,19 +1204,17 @@ export default function DiscoveryView({
                           <span style={{ fontSize: 12, color: 'var(--muted)' }}>Assign to:</span>
                           <select
                             className="select"
-                            style={{ width: 175, padding: '5px 8px', fontSize: 12 }}
+                            style={{ width: 205, padding: '5px 8px', fontSize: 12 }}
                             value={assignOwnerMap[m.id] || currentUser.id}
                             onChange={(e) =>
                               setAssignOwnerMap((prev) => ({ ...prev, [m.id]: e.target.value }))
                             }
                           >
-                            {team
-                              .filter((t) => t.active)
-                              .map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.full_name}
-                                </option>
-                              ))}
+                            {activeTeam.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.full_name} ({ROLE_LABELS[t.role]})
+                              </option>
+                            ))}
                           </select>
                         </div>
                       ) : (

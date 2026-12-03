@@ -69,6 +69,7 @@ interface CompaniesViewProps {
   hasGeminiKey: boolean;
   settings: SafeWorkspaceSettings;
   onOpenCompany: (companyId: string) => void;
+  onGoToHunter: () => void;
   onOpenComposer: (
     companyId?: string,
     opportunityId?: string,
@@ -135,6 +136,7 @@ export default function CompaniesView({
   hasGeminiKey,
   settings,
   onOpenCompany,
+  onGoToHunter,
   onOpenComposer,
   onCreateCompany,
   onUpdateCompanyOwner,
@@ -898,11 +900,20 @@ export default function CompaniesView({
           <button
             type="button"
             className="btn btn-secondary"
+            onClick={onGoToHunter}
+          >
+            <Sparkles size={15} /> AI Auto-Hunt
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
             onClick={() => {
               setScrapeErr('');
               setScrapedResult(null);
               setScrapeUrl('');
               setScrapePastedText('');
+              setDraftSubject('');
+              setDraftBody('');
               setShowScrapeModal(true);
             }}
           >

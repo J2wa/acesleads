@@ -52,7 +52,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   pipeline: 'Opportunity Pipeline',
   companies: 'Companies & Intake',
   outreach: 'Outreach History',
-  discovery: 'Discovery Alerts',
+  discovery: 'AI Lead Hunter & Discovery',
   templates: 'Templates & Insights',
   settings: 'Team & Settings',
 };
@@ -266,7 +266,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             onClick={() => navTo('discovery')}
           >
             <span className="nav-item-left">
-              <Radar size={16} /> Discovery Alerts
+              <Radar size={16} /> AI Lead Hunter
             </span>
             {pendingDiscoveryCount > 0 && (
               <span className="nav-count">{pendingDiscoveryCount}</span>
@@ -460,6 +460,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               hasGeminiKey={data.settings.has_gemini_key}
               settings={data.settings}
               onOpenCompany={setDrawerCompanyId}
+              onGoToHunter={() => navTo('discovery')}
               onOpenComposer={openComposer}
               onCreateCompany={async (payload) => {
                 const res = await apiMutate<{
@@ -553,6 +554,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               matches={data.discoveryMatches}
               hasGeminiKey={data.settings.has_gemini_key}
               onDiscoveryAction={async (payload) => apiMutate('/api/discovery', 'POST', payload)}
+              onRefreshWorkspace={refreshWorkspace}
+              onOpenComposer={openComposer}
               onToast={showToast}
             />
           )}

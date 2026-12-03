@@ -1,0 +1,102 @@
+import { NextRequest } from 'next/server';
+import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
+import { canAssignLeads } from '@/lib/auth';
+import { runMultiChannelAutoHunt } from '@/lib/auto-hunter';
+import { saveAutoHuntedLeads } from '@/lib/auto-hunter-save';
+import { db } from '@/lib/db';
+import type { AutoHuntChannel, AutoHuntResponse, ServiceLine } from '@/lib/types';
+
+export const maxDuration = 60;
+
+export async function POST(req: NextRequest) {
+  const { user, errorResponse } = await requireUser();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const body = (await req.json()) as {
+      prompt?: string;
+      channels?: AutoHuntChannel[];
+      service_line?: ServiceLine | 'auto';
+      region?: string;
+      target_count?: number;
+      deep_scrape_websites?: boolean;
+      auto_save_mode?: 'review_first' | 'auto_add_pipeline';
+      assign_owner_id?: string | null;
+    };
+
+    const prompt = (body.prompt || '').trim();
+    if (!prompt || prompt.length < 3) {
+      return jsonError(
+        'Enter a prompt or pipeline requirement (for example: "AI labs partnerships" or "Robotics startups needing video annotation").',
+        400
+      );
+    }
+
+    const { apiKey, model } = await db.getEffectiveGeminiConfig();
+    if (!apiKey) {
+      return jsonError(
+        'Configure a shared Gemini API key in Team & Settings to run multi-channel AI Auto-Scraping across Google Search, Facebook, and Instagram.',
+        400
+      );
+    }
+
+    const validChannels: AutoHuntChannel[] = (
+      Array.isArray(body.channels) ? body.channels : ['google', 'facebook', 'instagram']
+    ).filter((c): c is AutoHuntChannel => c === 'google' || c === 'facebook' || c === 'instagram');
+
+    const channels: AutoHuntChannel[] =
+      validChannels.length > 0 ? validChannels : ['google', 'facebook', 'instagram'];
+
+    const targetCount = Math.min(12, Math.max(3, Number(body.target_count || 6)));
+    const existingCompanies = await db.listCompanies();
+
+    const huntResult = await runMultiChannelAutoHunt({
+      apiKey,
+      model,
+      prompt,
+      channels,
+      serviceLine: body.service_line || 'auto',
+      region: (body.region || 'Global').trim() || 'Global',
+      targetCount,
+      deepScrapeWebsites: body.deep_scrape_websites !== false,
+      existingCompanies,
+    });
+
+    let autoSaved: AutoHuntResponse['auto_saved'];
+    if (body.auto_save_mode === 'auto_add_pipeline' && huntResult.leads.length > 0) {
+      const ownerId =
+        body.assign_owner_id !== undefined && canAssignLeads(user)
+          ? body.assign_owner_id
+          : user.id;
+
+      const saved = await saveAutoHuntedLeads({
+        leads: huntResult.leads.filter((l) => !l.is_duplicate),
+        user,
+        ownerId,
+        promptSummary: prompt,
+      });
+
+      autoSaved = {
+        companiesCreated: saved.companiesCreated,
+        contactsCreated: saved.contactsCreated,
+        opportunitiesCreated: saved.opportunitiesCreated,
+        skippedDuplicates:
+          saved.skippedDuplicates + huntResult.leads.filter((l) => l.is_duplicate).length,
+      };
+    }
+
+    const payload: AutoHuntResponse = {
+      plan: huntResult.plan,
+      channel_stats: huntResult.channel_stats,
+      leads: huntResult.leads,
+      model,
+      grounded: huntResult.grounded,
+      auto_saved: autoSaved,
+    };
+
+    return jsonOk(payload);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Multi-channel auto-scrape failed.';
+    return jsonError(message, 500);
+  }
+}
