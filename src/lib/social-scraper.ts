@@ -784,21 +784,33 @@ export async function testMetaGraphConnection(
 }
 
 export async function testApifyConnection(apiKey: string): Promise<{ ok: boolean; reply: string }> {
-  if (!apiKey.trim()) throw new Error('Apify API Token is required.');
-  const res = await fetch(
-    `https://api.apify.com/v2/users/me?token=${encodeURIComponent(apiKey.trim())}`,
-    { cache: 'no-store' }
-  );
-  const json = (await res.json().catch(() => ({}))) as {
-    data?: { username?: string; plan?: { id?: string } };
-    error?: { message?: string };
+  const token = apiKey.trim();
+  if (!token) throw new Error('Apify API Token is required.');
+  const options = {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store' as const,
   };
-  if (!res.ok || !json.data) {
-    throw new Error(json.error?.message || `Apify token rejected (HTTP ${res.status}).`);
+  // A scoped token can run the configured Actors without access to private account details.
+  const account = await fetch('https://api.apify.com/v2/users/me', options);
+  if (!account.ok) {
+    const result = await account.json().catch(() => ({}));
+    if (account.status !== 403 || result.error?.type !== 'insufficient-permissions') {
+      throw new Error(result.error?.message || `Apify authentication failed (HTTP ${account.status}).`);
+    }
   }
+
+  const actors = ['instagram-profile-scraper', 'facebook-pages-scraper'];
+  await Promise.all(actors.map(async (actor) => {
+    const res = await fetch(`https://api.apify.com/v2/acts/apify~${actor}`, options);
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok || !result.data?.id) {
+      throw new Error(result.error?.message || `Could not read Apify Actor ${actor} (HTTP ${res.status}).`);
+    }
+  }));
+
   return {
     ok: true,
-    reply: `Connected to Apify account @${json.data.username || 'user'} (${json.data.plan?.id || 'active'})`,
+    reply: 'Apify token recognized. Instagram Profile Scraper and Facebook Pages Scraper are reachable. Run permissions are checked during enrichment.',
   };
 }
 
