@@ -142,52 +142,192 @@ export async function testGeminiConnection(
   return { ok: reply.length > 0, model, reply };
 }
 
+const VALID_CHANNELS: OutreachChannel[] = [
+  'email',
+  'linkedin',
+  'whatsapp',
+  'call',
+  'vendor_application',
+  'meeting',
+];
+
 export interface EnrichedCompanyExtract {
   company_name: string;
   industry: string;
   region: string;
   company_size: string;
+  priority: '' | 'P0' | 'P1' | 'P2';
+  recent_funding: string;
+  funding_date: string;
   buying_signal: string;
   proposed_pitch: string;
   service_fit: ServiceLine[];
   fit_tier: FitTier;
+  recommended_opp_title: string;
+  recommended_opp_value: number;
+  recommended_next_action: string;
+  scraping_requirements: {
+    target_roles: string[];
+    data_needs_summary: string;
+    follow_up_research: string[];
+    missing_fields: string[];
+  };
+  draft_outreach: {
+    channel: OutreachChannel;
+    subject: string;
+    body: string;
+    pitch_summary: string;
+  };
   contacts: Array<{
     full_name: string;
     role: string;
     email: string;
     linkedin_url?: string;
+    whatsapp?: string;
   }>;
+}
+
+export function buildFallbackScrapeDraft(input: {
+  companyName: string;
+  platform: 'website' | 'instagram' | 'facebook';
+  url: string;
+  industry: string;
+  region: string;
+  buyingSignal: string;
+  proposedPitch: string;
+  serviceFit: ServiceLine[];
+  fitTier: FitTier;
+  emails: string[];
+  phones: string[];
+  linkedinUrls: string[];
+}): Pick<
+  EnrichedCompanyExtract,
+  | 'priority'
+  | 'recent_funding'
+  | 'funding_date'
+  | 'recommended_opp_title'
+  | 'recommended_opp_value'
+  | 'recommended_next_action'
+  | 'scraping_requirements'
+  | 'draft_outreach'
+> {
+  const priority: '' | 'P0' | 'P1' | 'P2' =
+    input.fitTier === 'high' ? 'P0' : input.fitTier === 'medium' ? 'P1' : 'P2';
+  const defaultPitch =
+    input.proposedPitch ||
+    'Propose a focused 50-sample ACES Intelligence calibration pilot matched to their domain.';
+  const missingFields: string[] = [];
+  if (input.emails.length === 0) missingFields.push('Direct work email of decision-maker');
+  if (input.linkedinUrls.length === 0) missingFields.push('Founder / Head of Data LinkedIn URL');
+  if (input.phones.length === 0 && input.platform !== 'website') {
+    missingFields.push('WhatsApp or business phone number');
+  }
+  if (!input.region || input.region === 'Global') missingFields.push('HQ location / timezone');
+
+  const bestChannel: OutreachChannel =
+    input.emails.length > 0
+      ? 'email'
+      : input.phones.length > 0 && input.platform !== 'website'
+        ? 'whatsapp'
+        : input.linkedinUrls.length > 0
+          ? 'linkedin'
+          : 'email';
+
+  const sourceLabel =
+    input.platform === 'instagram'
+      ? 'Instagram profile'
+      : input.platform === 'facebook'
+        ? 'Facebook page'
+        : 'website';
+
+  const subject = `${input.companyName} × ACES Intelligence — Quick Pilot Idea`;
+  const body =
+    bestChannel === 'whatsapp'
+      ? `Hi ${input.companyName} team — saw your ${sourceLabel} and noticed ${input.buyingSignal.slice(0, 140)}. At ACES Intelligence we help teams with vetted data annotation, model evaluation, and custom AI workflows. ${defaultPitch} Open to a quick 10-min chat this week?`
+      : `Hi ${input.companyName} team,\n\nI came across your ${sourceLabel} (${input.url}) and noticed: ${input.buyingSignal.slice(0, 180)}.\n\nAt ACES Intelligence (acesintelligence.xyz), we partner with teams on multimodal data annotation, domain-expert model evaluation, internal workflow systems, and custom AI agents.\n\n${defaultPitch}\n\nWould you be open to a quick 15-minute intro or a small 50-sample calibration pilot?\n\nBest,\nACES Intelligence Team`;
+
+  return {
+    priority,
+    recent_funding: '',
+    funding_date: '',
+    recommended_opp_title: `${input.companyName} — ACES Pilot`,
+    recommended_opp_value: input.fitTier === 'high' ? 35000 : input.fitTier === 'medium' ? 20000 : 12000,
+    recommended_next_action: `Send ${bestChannel} outreach & confirm decision-maker`,
+    scraping_requirements: {
+      target_roles: ['Founder / CEO', 'CTO / Head of AI', 'Head of Data / Operations'],
+      data_needs_summary: input.buyingSignal || `Evaluate ACES service fit based on ${sourceLabel}.`,
+      follow_up_research: [
+        `Check LinkedIn for ${input.companyName} Founders, CTO, or Head of Data`,
+        'Verify active hiring posts or product launches for data/eval/automation bottlenecks',
+        input.emails.length > 0
+          ? `Confirm best contact from extracted emails (${input.emails.slice(0, 2).join(', ')})`
+          : 'Find verified work email or LinkedIn profile before sending outreach',
+      ],
+      missing_fields: missingFields,
+    },
+    draft_outreach: {
+      channel: bestChannel,
+      subject,
+      body,
+      pitch_summary: `Initial ${bestChannel} outreach to ${input.companyName}: ${defaultPitch.slice(0, 120)}`,
+    },
+  };
 }
 
 export async function enrichScrapedWebsiteWithGemini(
   apiKey: string,
   model: string,
-  site: RawScrapedSite
+  site: RawScrapedSite,
+  platform: 'website' | 'instagram' | 'facebook' = 'website'
 ): Promise<EnrichedCompanyExtract> {
   const ai = getClient(apiKey);
 
-  const prompt = `You are a B2B lead research analyst for ACES Intelligence (acesintelligence.xyz).
+  const prompt = `You are a senior B2B lead research analyst & outbound strategist for ACES Intelligence (acesintelligence.xyz).
 ACES Intelligence provides 4 core service lines:
 1. "annotation_data": Multimodal data annotation & collection (speech, Tagalog/SEA multilingual, video, egocentric robotics capture, audio/music QA, SFT datasets).
 2. "model_evaluation": RLHF, VLM reasoning, rubric co-design, and domain-expert model evaluation (medical/PT, legal, finance, engineering, education).
 3. "business_systems": Internal business web systems, workflow tooling, QA dashboards, operational automation.
 4. "ai_agents": Custom AI agents / digital employees for inbox triage, research, reporting, and follow-ups.
 
-Analyze this scraped website content and extract a structured lead record. Return ONLY valid JSON matching this schema:
+You are analyzing a scraped ${platform.toUpperCase()} lead. Produce BOTH:
+(A) Complete structured CRM + pipeline qualification data
+(B) Complete scraping / research requirements (target roles, data needs, follow-up checklist, missing fields)
+(C) A ready-to-send personalized outreach draft connected to the best available contact channel (email, whatsapp, or linkedin)
+
+Return ONLY valid JSON matching this exact schema:
 {
   "company_name": "Clean official company name",
-  "industry": "Concise industry category (e.g., Speech & Voice AI, Healthcare AI, Robotics, LegalTech, SaaS)",
+  "industry": "Concise industry category (e.g., Speech & Voice AI, Healthcare AI, Robotics, E-commerce, Agency)",
   "region": "Headquarters city/country if visible, otherwise Global",
   "company_size": "Estimated band like 1-10, 11-50, 51-200, 201-500, 500+, or Unknown",
-  "buying_signal": "1-2 concrete sentences explaining why this company is a promising prospect for ACES based on page evidence (hiring, product, RFP, data/eval needs, ops complexity)",
-  "proposed_pitch": "1-2 specific sentences on the exact ACES pilot or capability to pitch them (e.g., 50-sample calibration pilot)",
+  "priority": "P0" | "P1" | "P2",
+  "recent_funding": "Detected funding round e.g. $12M Series A, or empty string if none",
+  "funding_date": "Detected funding date if any, else empty string",
+  "buying_signal": "1-2 concrete sentences explaining why this company is a promising prospect for ACES based on scraped evidence",
+  "proposed_pitch": "1-2 specific sentences on the exact ACES pilot or capability to pitch them",
   "service_fit": ["annotation_data" | "model_evaluation" | "business_systems" | "ai_agents"],
   "fit_tier": "high" | "medium" | "exploratory",
+  "recommended_opp_title": "Specific project/pilot title e.g. '<Company> — 50-Sample Calibration Pilot'",
+  "recommended_opp_value": 25000,
+  "recommended_next_action": "Concrete dated next step for the pipeline",
+  "scraping_requirements": {
+    "target_roles": ["Top 3-4 decision-maker titles to target or scrape on LinkedIn"],
+    "data_needs_summary": "2-3 sentence requirements brief summarizing what data, evaluation, systems, or AI agent scope ACES should prepare",
+    "follow_up_research": ["3-4 specific follow-up scraping/verification steps (e.g. careers page, LinkedIn CTO search, product demo check)"],
+    "missing_fields": ["Specific missing lead fields to collect next (e.g. CTO email, pricing tier, headcount)"]
+  },
+  "draft_outreach": {
+    "channel": "email" | "whatsapp" | "linkedin",
+    "subject": "Crisp subject line (<55 chars) or opener title",
+    "body": "Ready-to-send personalized message referencing the scraped ${platform} evidence, zero fluff, clear low-friction CTA",
+    "pitch_summary": "1-sentence summary for CRM timeline"
+  },
   "contacts": [
-    { "full_name": "Person name or Team inbox", "role": "Title if found", "email": "email@domain", "linkedin_url": "" }
+    { "full_name": "Person name or Team inbox", "role": "Title if found", "email": "email@domain", "linkedin_url": "", "whatsapp": "" }
   ]
 }
 
+Platform: ${platform}
 URL: ${site.url}
 Domain: ${site.domain}
 Title: ${site.title}
@@ -195,10 +335,10 @@ Site Name: ${site.siteName}
 Description: ${site.description}
 Discovered Emails: ${JSON.stringify(site.emails)}
 Discovered LinkedIn URLs: ${JSON.stringify(site.linkedinUrls)}
-Discovered Phones: ${JSON.stringify(site.phones)}
+Discovered Phones / WhatsApp: ${JSON.stringify(site.phones)}
 
-Page Text Excerpt:
-${site.text.slice(0, 7000)}`;
+Scraped Content Excerpt:
+${site.text.slice(0, 7500)}`;
 
   const response = await ai.models.generateContent({
     model,
@@ -216,20 +356,92 @@ ${site.text.slice(0, 7000)}`;
     ? (parsed.fit_tier as FitTier)
     : 'medium';
 
+  const companyName = parsed.company_name?.trim() || site.siteName || site.title || site.domain || 'Prospect';
+  const industry = parsed.industry?.trim() || 'Technology / AI';
+  const region = parsed.region?.trim() || 'Global';
+  const buyingSignal =
+    parsed.buying_signal?.trim() ||
+    site.description ||
+    `Sourced from ${site.url} for ACES qualification.`;
+  const proposedPitch =
+    parsed.proposed_pitch?.trim() ||
+    'Propose a focused 50-sample ACES Intelligence pilot matched to their domain.';
+  const finalServiceFit: ServiceLine[] = serviceFit.length > 0 ? serviceFit : ['annotation_data'];
+
+  const fallback = buildFallbackScrapeDraft({
+    companyName,
+    platform,
+    url: site.url,
+    industry,
+    region,
+    buyingSignal,
+    proposedPitch,
+    serviceFit: finalServiceFit,
+    fitTier,
+    emails: site.emails,
+    phones: site.phones,
+    linkedinUrls: site.linkedinUrls,
+  });
+
+  const rawPriority = (parsed.priority || '').toUpperCase();
+  const priority: '' | 'P0' | 'P1' | 'P2' =
+    rawPriority === 'P0' || rawPriority === 'P1' || rawPriority === 'P2'
+      ? rawPriority
+      : fallback.priority;
+
+  const rawReq = parsed.scraping_requirements;
+  const scraping_requirements = {
+    target_roles:
+      Array.isArray(rawReq?.target_roles) && rawReq.target_roles.length > 0
+        ? rawReq.target_roles.map((r) => String(r).trim()).filter(Boolean).slice(0, 6)
+        : fallback.scraping_requirements.target_roles,
+    data_needs_summary:
+      rawReq?.data_needs_summary?.trim() || fallback.scraping_requirements.data_needs_summary,
+    follow_up_research:
+      Array.isArray(rawReq?.follow_up_research) && rawReq.follow_up_research.length > 0
+        ? rawReq.follow_up_research.map((r) => String(r).trim()).filter(Boolean).slice(0, 6)
+        : fallback.scraping_requirements.follow_up_research,
+    missing_fields:
+      Array.isArray(rawReq?.missing_fields)
+        ? rawReq.missing_fields.map((r) => String(r).trim()).filter(Boolean).slice(0, 6)
+        : fallback.scraping_requirements.missing_fields,
+  };
+
+  const rawDraft = parsed.draft_outreach;
+  const draftChannel =
+    rawDraft?.channel && VALID_CHANNELS.includes(rawDraft.channel)
+      ? rawDraft.channel
+      : fallback.draft_outreach.channel;
+
+  const draft_outreach = {
+    channel: draftChannel,
+    subject: rawDraft?.subject?.trim() || fallback.draft_outreach.subject,
+    body: rawDraft?.body?.trim() || fallback.draft_outreach.body,
+    pitch_summary: rawDraft?.pitch_summary?.trim() || fallback.draft_outreach.pitch_summary,
+  };
+
+  const oppValNum = Number(parsed.recommended_opp_value);
+
   return {
-    company_name: parsed.company_name?.trim() || site.siteName || site.title || site.domain,
-    industry: parsed.industry?.trim() || 'Technology / AI',
-    region: parsed.region?.trim() || 'Global',
+    company_name: companyName,
+    industry,
+    region,
     company_size: parsed.company_size?.trim() || 'Unknown',
-    buying_signal:
-      parsed.buying_signal?.trim() ||
-      site.description ||
-      `Sourced from ${site.url} for ACES qualification.`,
-    proposed_pitch:
-      parsed.proposed_pitch?.trim() ||
-      'Propose a focused 50-sample ACES Intelligence pilot matched to their domain.',
-    service_fit: serviceFit.length > 0 ? serviceFit : ['annotation_data'],
+    priority,
+    recent_funding: parsed.recent_funding?.trim() || '',
+    funding_date: parsed.funding_date?.trim() || '',
+    buying_signal: buyingSignal,
+    proposed_pitch: proposedPitch,
+    service_fit: finalServiceFit,
     fit_tier: fitTier,
+    recommended_opp_title:
+      parsed.recommended_opp_title?.trim() || fallback.recommended_opp_title,
+    recommended_opp_value:
+      Number.isFinite(oppValNum) && oppValNum > 0 ? oppValNum : fallback.recommended_opp_value,
+    recommended_next_action:
+      parsed.recommended_next_action?.trim() || fallback.recommended_next_action,
+    scraping_requirements,
+    draft_outreach,
     contacts: Array.isArray(parsed.contacts)
       ? parsed.contacts
           .filter((c) => c && (c.email || c.full_name))
@@ -239,6 +451,7 @@ ${site.text.slice(0, 7000)}`;
             role: c.role?.trim() || '',
             email: (c.email || '').trim().toLowerCase(),
             linkedin_url: c.linkedin_url?.trim() || '',
+            whatsapp: c.whatsapp?.trim() || '',
           }))
       : [],
   };

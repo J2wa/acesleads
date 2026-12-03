@@ -68,6 +68,13 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     open: boolean;
     companyId?: string;
     opportunityId?: string;
+    initialDraft?: {
+      channel?: 'email' | 'linkedin' | 'whatsapp' | 'call' | 'vendor_application' | 'meeting';
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: 'annotation_data' | 'model_evaluation' | 'business_systems' | 'ai_agents' | 'general';
+    };
   }>({ open: false });
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
 
@@ -146,8 +153,18 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     [data.companies, drawerCompanyId]
   );
 
-  const openComposer = (companyId?: string, opportunityId?: string) => {
-    setComposerState({ open: true, companyId, opportunityId });
+  const openComposer = (
+    companyId?: string,
+    opportunityId?: string,
+    initialDraft?: {
+      channel?: 'email' | 'linkedin' | 'whatsapp' | 'call' | 'vendor_application' | 'meeting';
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: 'annotation_data' | 'model_evaluation' | 'business_systems' | 'ai_agents' | 'general';
+    }
+  ) => {
+    setComposerState({ open: true, companyId, opportunityId, initialDraft });
   };
 
   function navTo(tab: NavTab) {
@@ -443,9 +460,15 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               hasGeminiKey={data.settings.has_gemini_key}
               settings={data.settings}
               onOpenCompany={setDrawerCompanyId}
+              onOpenComposer={openComposer}
               onCreateCompany={async (payload) => {
-                await apiMutate('/api/companies', 'POST', payload);
+                const res = await apiMutate<{
+                  company: Company;
+                  contact: Contact | null;
+                  opportunity: Opportunity | null;
+                }>('/api/companies', 'POST', payload);
                 showToast('Prospect saved to ACES Leads.');
+                return res;
               }}
               onUpdateCompanyOwner={async (id, ownerId) => {
                 await apiMutate(`/api/companies/${id}`, 'PATCH', { owner_id: ownerId });
@@ -616,7 +639,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
       {/* Reusable Gemini AI Outreach Composer Modal */}
       <OutreachComposerModal
-        key={`${composerState.open ? 'open' : 'closed'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}`}
+        key={`${composerState.open ? 'open' : 'closed'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}-${composerState.initialDraft?.subject || ''}`}
         open={composerState.open}
         onClose={() => setComposerState({ open: false })}
         currentUser={data.currentUser}
@@ -628,6 +651,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         hasGeminiKey={data.settings.has_gemini_key}
         initialCompanyId={composerState.companyId}
         initialOpportunityId={composerState.opportunityId}
+        initialDraft={composerState.initialDraft}
         onSaveOutreach={async (payload) => {
           await apiMutate('/api/outreach', 'POST', payload);
           showToast('Outreach logged to shared timeline.');

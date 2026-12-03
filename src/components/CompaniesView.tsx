@@ -4,11 +4,13 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   FileSpreadsheet,
   Globe,
   Plus,
   Search,
+  Send,
   Sparkles,
   Trash2,
   Upload,
@@ -19,10 +21,12 @@ import {
   addDaysIsoDate,
   CHANNEL_LABEL_MAP,
   FIT_TIERS,
+  formatCurrency,
   formatRelativeDate,
   LEAD_SOURCES,
   normalizeDomain,
   normalizeEmail,
+  OUTREACH_CHANNELS,
   parseCsv,
   ROLE_LABELS,
   SERVICE_LINE_MAP,
@@ -44,6 +48,7 @@ import type {
   Contact,
   FitTier,
   Opportunity,
+  OutreachChannel,
   OutreachLog,
   SafeWorkspaceSettings,
   ScrapedWebsiteResult,
@@ -51,6 +56,7 @@ import type {
   ServiceLine,
   SocialScrapeProviderPreference,
   TeamMember,
+  TemplateServiceLine,
 } from '@/lib/types';
 
 interface CompaniesViewProps {
@@ -63,7 +69,22 @@ interface CompaniesViewProps {
   hasGeminiKey: boolean;
   settings: SafeWorkspaceSettings;
   onOpenCompany: (companyId: string) => void;
-  onCreateCompany: (payload: Record<string, unknown>) => Promise<void>;
+  onOpenComposer: (
+    companyId?: string,
+    opportunityId?: string,
+    initialDraft?: {
+      channel?: OutreachChannel;
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: TemplateServiceLine;
+    }
+  ) => void;
+  onCreateCompany: (payload: Record<string, unknown>) => Promise<{
+    company?: Company;
+    contact?: Contact | null;
+    opportunity?: Opportunity | null;
+  } | void>;
   onUpdateCompanyOwner: (id: string, ownerId: string | null) => Promise<void>;
   onBatchAssignCompanies: (
     ids: string[],
@@ -114,6 +135,7 @@ export default function CompaniesView({
   hasGeminiKey,
   settings,
   onOpenCompany,
+  onOpenComposer,
   onCreateCompany,
   onUpdateCompanyOwner,
   onBatchAssignCompanies,
@@ -172,6 +194,10 @@ export default function CompaniesView({
   const [scraping, setScraping] = useState(false);
   const [scrapeErr, setScrapeErr] = useState('');
   const [scrapedResult, setScrapedResult] = useState<ScrapedWebsiteResult | null>(null);
+  const [draftChannel, setDraftChannel] = useState<OutreachChannel>('email');
+  const [draftSubject, setDraftSubject] = useState('');
+  const [draftBody, setDraftBody] = useState('');
+  const [savingScraped, setSavingScraped] = useState(false);
 
   // Batch CSV Import state
   const [csvFilename, setCsvFilename] = useState('');
@@ -244,9 +270,19 @@ export default function CompaniesView({
     });
   }, [companies, ownerFilter, sourceFilter, priorityFilter, waveFilter, serviceFilter, search]);
 
+  function canDeleteCompany(company: Company) {
+    return canAssign || !company.owner_id || company.owner_id === currentUser.id;
+  }
+
+  const selectableCompanies = useMemo(
+    () => filtered.filter((c) => canAssign || !c.owner_id || c.owner_id === currentUser.id),
+    [filtered, canAssign, currentUser.id]
+  );
+
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allFilteredSelected =
-    filtered.length > 0 && filtered.every((c) => selectedSet.has(c.id));
+    selectableCompanies.length > 0 &&
+    selectableCompanies.every((c) => selectedSet.has(c.id));
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -258,7 +294,7 @@ export default function CompaniesView({
     if (allFilteredSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filtered.map((c) => c.id));
+      setSelectedIds(selectableCompanies.map((c) => c.id));
     }
   }
 
@@ -291,6 +327,25 @@ export default function CompaniesView({
       setSelectedIds([]);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Batch deletion failed.', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleSingleDelete(company: Company) {
+    if (
+      !window.confirm(
+        `Delete "${company.name}"? All linked contacts, pipeline opportunities, and outreach logs for this company will also be permanently deleted.`
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      await onBatchDeleteCompanies([company.id]);
+      setSelectedIds((prev) => prev.filter((id) => id !== company.id));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to delete company.', true);
     } finally {
       setBulkBusy(false);
     }
@@ -422,7 +477,11 @@ export default function CompaniesView({
         setScrapeErr(json.error || 'Scrape failed.');
         return;
       }
-      setScrapedResult(json.result as ScrapedWebsiteResult);
+      const result = json.result as ScrapedWebsiteResult;
+      setScrapedResult(result);
+      setDraftChannel(result.draft_outreach?.channel || 'email');
+      setDraftSubject(result.draft_outreach?.subject || '');
+      setDraftBody(result.draft_outreach?.body || '');
     } catch {
       setScrapeErr('Network error while extracting lead data.');
     } finally {
@@ -441,6 +500,9 @@ export default function CompaniesView({
     setFacebookUrl(scrapedResult.facebook_url || '');
     setIndustry(scrapedResult.industry);
     setRegion(scrapedResult.region);
+    setPriority(scrapedResult.priority || '');
+    setRecentFunding(scrapedResult.recent_funding || '');
+    setFundingDate(scrapedResult.funding_date || '');
     setSource(
       scrapedResult.platform === 'instagram'
         ? 'Instagram'
@@ -462,9 +524,91 @@ export default function CompaniesView({
     setContactEmail(firstContact?.email || scrapedResult.emails[0] || '');
     setContactLinkedin(firstContact?.linkedin_url || scrapedResult.linkedin_urls[0] || '');
     setContactWhatsapp(firstContact?.whatsapp || scrapedResult.phones[0] || '');
-    setOppTitle(`${scrapedResult.company_name} — ACES Pilot`);
+    setOppTitle(scrapedResult.recommended_opp_title || `${scrapedResult.company_name} — ACES Pilot`);
+    setOppValue(String(scrapedResult.recommended_opp_value || 25000));
     setShowScrapeModal(false);
     setShowAddModal(true);
+  }
+
+  async function handleCopyScrapeDraft() {
+    const text = draftSubject ? `Subject: ${draftSubject}\n\n${draftBody}` : draftBody;
+    await navigator.clipboard.writeText(text);
+    onToast('Copied auto-drafted outreach message to clipboard.');
+  }
+
+  async function handleSaveScrapedAndOpenPitch() {
+    if (!scrapedResult) return;
+    setSavingScraped(true);
+    setScrapeErr('');
+    try {
+      const req = scrapedResult.scraping_requirements;
+      const notesLines = [
+        `[Scraped via ${scrapedResult.platform.toUpperCase()} · ${scrapedResult.providers_used.join(', ')}]`,
+        req?.data_needs_summary ? `Requirements: ${req.data_needs_summary}` : '',
+        req?.target_roles?.length ? `Target Roles: ${req.target_roles.join(', ')}` : '',
+        req?.follow_up_research?.length
+          ? `Follow-Up Research:\n- ${req.follow_up_research.join('\n- ')}`
+          : '',
+        req?.missing_fields?.length ? `Missing Fields: ${req.missing_fields.join(', ')}` : '',
+      ].filter(Boolean);
+
+      const created = await onCreateCompany({
+        name: scrapedResult.company_name,
+        website:
+          scrapedResult.external_website ||
+          (scrapedResult.domain ? `https://${scrapedResult.domain}` : ''),
+        instagram_url: scrapedResult.instagram_url || '',
+        facebook_url: scrapedResult.facebook_url || '',
+        industry: scrapedResult.industry || '',
+        region: scrapedResult.region || '',
+        company_size: scrapedResult.company_size || '',
+        priority: scrapedResult.priority || '',
+        recent_funding: scrapedResult.recent_funding || '',
+        funding_date: scrapedResult.funding_date || '',
+        source:
+          scrapedResult.platform === 'instagram'
+            ? 'Instagram'
+            : scrapedResult.platform === 'facebook'
+              ? 'Facebook'
+              : 'Web Scraper',
+        source_url: scrapedResult.url,
+        date_found: todayIsoDate(),
+        buying_signal: scrapedResult.buying_signal,
+        proposed_pitch: scrapedResult.proposed_pitch,
+        service_fit:
+          scrapedResult.service_fit.length > 0 ? scrapedResult.service_fit : ['annotation_data'],
+        fit_tier: scrapedResult.fit_tier || 'medium',
+        owner_id: currentUser.id,
+        notes: notesLines.join('\n'),
+        initial_contacts: scrapedResult.contacts,
+        create_opportunity: {
+          title: scrapedResult.recommended_opp_title || `${scrapedResult.company_name} — ACES Pilot`,
+          service_line: scrapedResult.service_fit[0] || 'annotation_data',
+          estimated_value: scrapedResult.recommended_opp_value || 25000,
+          next_action:
+            scrapedResult.recommended_next_action ||
+            `Send ${draftChannel} outreach & confirm decision-maker`,
+          next_action_date: addDaysIsoDate(1),
+        },
+      });
+
+      const savedCompanyId = created?.company?.id;
+      const savedOppId = created?.opportunity?.id;
+      setShowScrapeModal(false);
+      if (savedCompanyId) {
+        onOpenComposer(savedCompanyId, savedOppId, {
+          channel: draftChannel,
+          subject: draftSubject,
+          body: draftBody,
+          pitchSummary: scrapedResult.draft_outreach?.pitch_summary || '',
+          serviceLine: scrapedResult.service_fit[0] || 'annotation_data',
+        });
+      }
+    } catch (err) {
+      setScrapeErr(err instanceof Error ? err.message : 'Failed to save scraped prospect.');
+    } finally {
+      setSavingScraped(false);
+    }
   }
 
   function transferManualScrapeFallback() {
@@ -910,8 +1054,8 @@ export default function CompaniesView({
         </select>
       </div>
 
-      {/* Bulk Company Action Bar (Admins & Managers) */}
-      {canAssign && selectedIds.length > 0 && (
+      {/* Always-Visible Bulk Company Actions Bar */}
+      {filtered.length > 0 && (
         <div
           className="banner"
           style={{
@@ -920,70 +1064,101 @@ export default function CompaniesView({
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: 10,
-            background: 'var(--blue-soft)',
-            borderColor: 'rgba(21, 72, 237, 0.25)',
+            background: selectedIds.length > 0 ? 'var(--blue-soft)' : 'var(--paper)',
+            borderColor:
+              selectedIds.length > 0 ? 'rgba(21, 72, 237, 0.25)' : 'var(--line)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="pill pill-ink mono">{selectedIds.length} selected</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setSelectedIds([])}
-            >
-              <X size={13} /> Clear
-            </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {selectedIds.length > 0 ? (
+              <>
+                <span className="pill pill-ink mono">{selectedIds.length} selected</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setSelectedIds([])}
+                >
+                  <X size={13} /> Clear
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={selectableCompanies.length === 0}
+                  onClick={toggleSelectAll}
+                >
+                  Select All ({selectableCompanies.length})
+                </button>
+                <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                  Check companies below to batch {canAssign ? 'assign or delete' : 'delete'}.
+                </span>
+              </>
+            )}
+            {!canAssign && (
+              <span className="pill" style={{ fontSize: 11 }}>
+                Role: {ROLE_LABELS[currentUser.role]} · Can delete own companies (Admin/Manager required to assign or delete others&apos;)
+              </span>
+            )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
-              Assign to:
-            </span>
-            <select
-              className="select"
-              style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
-              value={bulkOwnerId}
-              onChange={(e) => setBulkOwnerId(e.target.value)}
-            >
-              <option value="">Unassigned</option>
-              {activeTeam.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.full_name} ({ROLE_LABELS[m.role]})
-                </option>
-              ))}
-            </select>
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 12,
-                fontWeight: 600,
-                color: 'var(--ink-2)',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={bulkIncludeOpps}
-                onChange={(e) => setBulkIncludeOpps(e.target.checked)}
-              />
-              Also assign linked opportunities
-            </label>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={bulkBusy}
-              onClick={handleBulkAssign}
-            >
-              <UserCheck size={13} /> {bulkBusy ? 'Saving…' : 'Assign Selected'}
-            </button>
+            {canAssign && (
+              <>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+                  Assign to:
+                </span>
+                <select
+                  className="select"
+                  style={{ width: 220, padding: '6px 9px', fontSize: 12.5 }}
+                  value={bulkOwnerId}
+                  onChange={(e) => setBulkOwnerId(e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {activeTeam.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name} ({ROLE_LABELS[m.role]})
+                    </option>
+                  ))}
+                </select>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: 'var(--ink-2)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={bulkIncludeOpps}
+                    onChange={(e) => setBulkIncludeOpps(e.target.checked)}
+                  />
+                  Also assign linked opps
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={bulkBusy || selectedIds.length === 0}
+                  onClick={handleBulkAssign}
+                >
+                  <UserCheck size={13} /> {bulkBusy ? 'Saving…' : 'Assign Selected'}
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn btn-danger btn-sm"
-              disabled={bulkBusy}
+              disabled={bulkBusy || selectedIds.length === 0}
               onClick={handleBulkDelete}
             >
-              <Trash2 size={13} /> Delete Selected ({selectedIds.length})
+              <Trash2 size={13} />{' '}
+              {selectedIds.length > 0
+                ? `Delete Selected (${selectedIds.length})`
+                : 'Batch Delete'}
             </button>
           </div>
         </div>
@@ -995,28 +1170,28 @@ export default function CompaniesView({
           <table className="data-table">
             <thead>
               <tr>
-                {canAssign && (
-                  <th style={{ width: 38 }}>
-                    <input
-                      type="checkbox"
-                      aria-label="Select all companies"
-                      checked={allFilteredSelected}
-                      onChange={toggleSelectAll}
-                    />
-                  </th>
-                )}
+                <th style={{ width: 38 }}>
+                  <input
+                    type="checkbox"
+                    aria-label="Select all deletable companies"
+                    disabled={selectableCompanies.length === 0}
+                    checked={allFilteredSelected}
+                    onChange={toggleSelectAll}
+                  />
+                </th>
                 <th>Company, Priority &amp; Funding</th>
                 <th>ACES Fit, Signal &amp; Pilot Offer</th>
                 <th>Owner</th>
                 <th>Latest Interaction (Coordination)</th>
                 <th>Contacts / Opps</th>
                 <th>Wave / Source</th>
+                <th style={{ width: 64, textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canAssign ? 7 : 6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
+                  <td colSpan={8} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
                     No companies match your filters. Add manually, batch import a CSV, or scrape a URL.
                   </td>
                 </tr>
@@ -1027,6 +1202,7 @@ export default function CompaniesView({
                   const cOpps = opportunities.filter((o) => o.company_id === c.id);
                   const latest = latestOutreachByCompany.get(c.id);
                   const latestBy = latest?.logged_by ? teamMap.get(latest.logged_by) : null;
+                  const canDeleteRow = canDeleteCompany(c);
                   const isSelected = selectedSet.has(c.id);
 
                   return (
@@ -1036,16 +1212,20 @@ export default function CompaniesView({
                       style={isSelected ? { background: 'var(--blue-soft)' } : undefined}
                       onClick={() => onOpenCompany(c.id)}
                     >
-                      {canAssign && (
-                        <td onClick={(e) => e.stopPropagation()}>
-                          <input
-                            type="checkbox"
-                            aria-label={`Select company ${c.name}`}
-                            checked={isSelected}
-                            onChange={() => toggleSelect(c.id)}
-                          />
-                        </td>
-                      )}
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select company ${c.name}`}
+                          disabled={!canDeleteRow}
+                          title={
+                            canDeleteRow
+                              ? `Select ${c.name}`
+                              : 'Only the owner, a Manager, or an Admin can delete this company'
+                          }
+                          checked={isSelected}
+                          onChange={() => toggleSelect(c.id)}
+                        />
+                      </td>
                       <td style={{ minWidth: 210 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           {c.priority && (
@@ -1179,6 +1359,24 @@ export default function CompaniesView({
                         <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
                           {c.date_found}
                         </div>
+                      </td>
+                      <td
+                        style={{ textAlign: 'right' }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {canDeleteRow && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            style={{ padding: '5px 8px', minHeight: 28 }}
+                            disabled={bulkBusy}
+                            title={`Delete ${c.name}`}
+                            aria-label={`Delete ${c.name}`}
+                            onClick={() => handleSingleDelete(c)}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1551,10 +1749,10 @@ export default function CompaniesView({
             <div className="modal-head">
               <div>
                 <p className="kicker">
-                  <Sparkles size={13} /> WEB · INSTAGRAM · FACEBOOK LEAD SCRAPER (FREE-FIRST)
+                  <Sparkles size={13} /> WEB · INSTAGRAM · FACEBOOK SCRAPER + GEMINI AUTO-DRAFT
                 </p>
                 <h3 style={{ margin: '4px 0 0', fontSize: 19, color: 'var(--ink)' }}>
-                  Extract emails, WhatsApp, bios &amp; ACES fit from Web, IG, or FB
+                  Scrape profile, auto-draft requirements &amp; launch outreach pitch
                 </h3>
               </div>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowScrapeModal(false)}>
@@ -1699,10 +1897,13 @@ export default function CompaniesView({
                         <strong>Duplicate domain detected:</strong>{' '}
                         <span className="mono">{scrapedResult.duplicate_company.domain}</span> is
                         already tracked as <strong>{scrapedResult.duplicate_company.name}</strong>.
+                        You can still launch the auto-drafted pitch below directly against the
+                        existing company.
                       </span>
                     </div>
                   )}
 
+                  {/* 1. Complete Company & Social Profile Overview */}
                   <div className="card card-pad" style={{ background: 'var(--paper)' }}>
                     <div
                       style={{
@@ -1714,9 +1915,31 @@ export default function CompaniesView({
                       }}
                     >
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <span className="pill pill-ink" style={{ fontSize: 10.5, textTransform: 'uppercase' }}>
                             {scrapedResult.platform}
+                          </span>
+                          {scrapedResult.priority && (
+                            <span
+                              className={`pill mono ${
+                                scrapedResult.priority === 'P0' ? 'pill-danger' : 'pill-blue'
+                              }`}
+                              style={{ fontSize: 10.5 }}
+                            >
+                              {scrapedResult.priority}
+                            </span>
+                          )}
+                          <span
+                            className={`pill ${
+                              scrapedResult.fit_tier === 'high'
+                                ? 'pill-ok'
+                                : scrapedResult.fit_tier === 'medium'
+                                  ? 'pill-blue'
+                                  : ''
+                            }`}
+                            style={{ fontSize: 10.5 }}
+                          >
+                            {scrapedResult.fit_tier} fit
                           </span>
                           <strong style={{ fontSize: 16, color: 'var(--ink)' }}>
                             {scrapedResult.company_name}
@@ -1727,11 +1950,29 @@ export default function CompaniesView({
                             </span>
                           )}
                         </div>
-                        <div className="mono" style={{ fontSize: 12, color: 'var(--blue)', marginTop: 3 }}>
+                        <div className="mono" style={{ fontSize: 12, color: 'var(--blue)', marginTop: 4 }}>
                           {scrapedResult.domain || scrapedResult.url} ·{' '}
                           {scrapedResult.industry || 'Industry TBD'} ·{' '}
                           {scrapedResult.region || 'Global'}
+                          {scrapedResult.company_size && scrapedResult.company_size !== 'Unknown'
+                            ? ` · Size: ${scrapedResult.company_size}`
+                            : ''}
                         </div>
+                        {(scrapedResult.recent_funding || scrapedResult.social_profile?.category) && (
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 12 }}>
+                            {scrapedResult.recent_funding && (
+                              <span className="mono" style={{ color: 'var(--ok)', fontWeight: 700 }}>
+                                Funding: {scrapedResult.recent_funding}
+                                {scrapedResult.funding_date ? ` (${scrapedResult.funding_date})` : ''}
+                              </span>
+                            )}
+                            {scrapedResult.social_profile?.category && (
+                              <span style={{ color: 'var(--muted)' }}>
+                                Category: {scrapedResult.social_profile.category}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'flex-start' }}>
                         {scrapedResult.providers_used.map((prov) => (
@@ -1740,6 +1981,19 @@ export default function CompaniesView({
                           </span>
                         ))}
                       </div>
+                    </div>
+
+                    {/* Links strip */}
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10, fontSize: 11.5 }}>
+                      {scrapedResult.external_website && (
+                        <span className="pill mono">Web: {scrapedResult.external_website}</span>
+                      )}
+                      {scrapedResult.instagram_url && (
+                        <span className="pill mono">IG: {scrapedResult.instagram_url}</span>
+                      )}
+                      {scrapedResult.facebook_url && (
+                        <span className="pill mono">FB: {scrapedResult.facebook_url}</span>
+                      )}
                     </div>
 
                     {scrapedResult.social_profile?.bio && (
@@ -1758,20 +2012,44 @@ export default function CompaniesView({
                         <strong style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--muted)' }}>
                           Bio / About:
                         </strong>{' '}
-                        {scrapedResult.social_profile.bio.slice(0, 320)}
+                        {scrapedResult.social_profile.bio}
                       </div>
                     )}
 
-                    <div style={{ fontSize: 13.5, marginBottom: 8 }}>
+                    {scrapedResult.social_profile?.recent_posts &&
+                      scrapedResult.social_profile.recent_posts.length > 0 && (
+                        <div
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: 8,
+                            background: '#fff',
+                            border: '1px solid var(--line)',
+                            fontSize: 12,
+                            color: 'var(--ink-2)',
+                            marginBottom: 10,
+                          }}
+                        >
+                          <strong style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                            Recent Public Posts / Captions ({scrapedResult.social_profile.recent_posts.length}):
+                          </strong>
+                          <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            {scrapedResult.social_profile.recent_posts.slice(0, 4).map((post, i) => (
+                              <li key={i}>{post.slice(0, 180)}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                    <div style={{ fontSize: 13, marginBottom: 6 }}>
                       <strong>Buying Signal:</strong> {scrapedResult.buying_signal}
                     </div>
                     {scrapedResult.proposed_pitch && (
-                      <div style={{ fontSize: 13.5, marginBottom: 10 }}>
-                        <strong>Proposed ACES Pitch:</strong> {scrapedResult.proposed_pitch}
+                      <div style={{ fontSize: 13, marginBottom: 8 }}>
+                        <strong>Recommended Pilot Offer:</strong> {scrapedResult.proposed_pitch}
                       </div>
                     )}
 
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
                       {scrapedResult.service_fit.map((sf) => (
                         <span key={sf} className="pill pill-blue">
                           {SERVICE_LINE_MAP[sf]?.label}
@@ -1779,17 +2057,144 @@ export default function CompaniesView({
                       ))}
                     </div>
 
+                    {/* Auto-Drafted Pipeline Opportunity Spec */}
+                    <div
+                      style={{
+                        padding: '9px 11px',
+                        borderRadius: 8,
+                        background: '#fff',
+                        border: '1px solid var(--line)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <div>
+                        <div className="kpi-label" style={{ marginBottom: 2 }}>
+                          Auto-Drafted Pipeline Opportunity
+                        </div>
+                        <strong>{scrapedResult.recommended_opp_title}</strong>
+                        <div style={{ color: 'var(--muted)', fontSize: 12, marginTop: 2 }}>
+                          Next Action: {scrapedResult.recommended_next_action}
+                        </div>
+                      </div>
+                      <div className="mono" style={{ fontWeight: 700, color: 'var(--blue)', fontSize: 14 }}>
+                        {formatCurrency(scrapedResult.recommended_opp_value)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Gemini Auto-Drafted Scraping Requirements & Research Checklist */}
+                  <div className="card card-pad" style={{ background: '#fff' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                      <strong style={{ fontSize: 13.5, color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Sparkles size={14} style={{ color: 'var(--blue)' }} />
+                        {scrapedResult.used_gemini
+                          ? 'Gemini Auto-Drafted Scraping Requirements & Research Brief'
+                          : 'Auto-Drafted Scraping Requirements & Research Brief'}
+                      </strong>
+                      <span className="pill pill-blue" style={{ fontSize: 10.5 }}>
+                        {scrapedResult.pages_fetched.length} source{scrapedResult.pages_fetched.length === 1 ? '' : 's'} analyzed
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginBottom: 10 }}>
+                      <strong>ACES Scope / Data Requirements:</strong>{' '}
+                      {scrapedResult.scraping_requirements.data_needs_summary}
+                    </div>
+
                     <div className="split-2">
                       <div>
-                        <div className="kpi-label">
-                          Emails ({scrapedResult.emails.length}) &amp; Phones / WhatsApp ({scrapedResult.phones.length})
+                        <div className="kpi-label">Target Decision-Maker Roles to Scrape</div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginBottom: 10 }}>
+                          {scrapedResult.scraping_requirements.target_roles.map((role) => (
+                            <span key={role} className="pill" style={{ fontSize: 11 }}>
+                              {role}
+                            </span>
+                          ))}
                         </div>
+
+                        <div className="kpi-label">Missing Lead Fields to Verify</div>
+                        {scrapedResult.scraping_requirements.missing_fields.length === 0 ? (
+                          <div style={{ fontSize: 12, color: 'var(--ok)', fontWeight: 600 }}>
+                            All core fields extracted!
+                          </div>
+                        ) : (
+                          <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--warn)', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            {scrapedResult.scraping_requirements.missing_fields.map((mf, i) => (
+                              <li key={i}>{mf}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div>
+                        <div className="kpi-label">Recommended Follow-Up Scraping / Verification Steps</div>
+                        <ul style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--ink-2)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          {scrapedResult.scraping_requirements.follow_up_research.map((step, i) => (
+                            <li key={i}>{step}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 3. All Extracted Contacts, Emails, Phones/WhatsApp & LinkedIn */}
+                  <div className="card card-pad" style={{ background: 'var(--paper)' }}>
+                    <div className="kpi-label" style={{ marginBottom: 8 }}>
+                      Extracted People ({scrapedResult.contacts.length}) · Emails ({scrapedResult.emails.length}) · Phones/WhatsApp ({scrapedResult.phones.length}) · LinkedIn ({scrapedResult.linkedin_urls.length})
+                    </div>
+                    {scrapedResult.contacts.length > 0 && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, marginBottom: 10 }}>
+                        {scrapedResult.contacts.map((ct, idx) => (
+                          <div
+                            key={`${ct.email || ct.full_name}-${idx}`}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: 8,
+                              background: '#fff',
+                              border: '1px solid var(--line)',
+                              fontSize: 12,
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{ct.full_name}</div>
+                            {ct.role && <div style={{ color: 'var(--muted)', fontSize: 11.5 }}>{ct.role}</div>}
+                            {ct.email && (
+                              <div className="mono" style={{ fontSize: 11.5, color: 'var(--blue)', marginTop: 2 }}>
+                                {ct.email}{' '}
+                                {scrapedResult.duplicate_contact_emails.includes(ct.email) && (
+                                  <span className="pill pill-warn" style={{ fontSize: 9.5 }}>
+                                    Exists
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {ct.whatsapp && (
+                              <div className="mono" style={{ fontSize: 11.5, color: 'var(--ok)' }}>
+                                WA/Tel: {ct.whatsapp}
+                              </div>
+                            )}
+                            {ct.linkedin_url && (
+                              <div className="mono" style={{ fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {ct.linkedin_url}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="split-2">
+                      <div>
+                        <div className="kpi-label">All Raw Emails &amp; Phones</div>
                         {scrapedResult.emails.length === 0 && scrapedResult.phones.length === 0 ? (
-                          <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                          <div style={{ fontSize: 12, color: 'var(--muted)' }}>
                             No public emails or phone numbers found.
                           </div>
                         ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                             {scrapedResult.emails.map((em) => (
                               <span key={em} className="mono" style={{ fontSize: 12 }}>
                                 {em}{' '}
@@ -1809,23 +2214,20 @@ export default function CompaniesView({
                         )}
                       </div>
                       <div>
-                        <div className="kpi-label">
-                          Discovered Website &amp; LinkedIn ({scrapedResult.pages_fetched.length} sources)
-                        </div>
-                        {scrapedResult.external_website && (
-                          <div className="mono" style={{ fontSize: 12, color: 'var(--blue)', marginBottom: 4 }}>
-                            Web: {scrapedResult.external_website}
-                          </div>
+                        <div className="kpi-label">Discovered LinkedIn &amp; Provider Notes</div>
+                        {scrapedResult.linkedin_urls.length === 0 ? (
+                          <div style={{ fontSize: 12, color: 'var(--muted)' }}>No LinkedIn URLs found.</div>
+                        ) : (
+                          scrapedResult.linkedin_urls.slice(0, 4).map((li) => (
+                            <div
+                              key={li}
+                              className="mono"
+                              style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                            >
+                              {li}
+                            </div>
+                          ))
                         )}
-                        {scrapedResult.linkedin_urls.slice(0, 3).map((li) => (
-                          <div
-                            key={li}
-                            className="mono"
-                            style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis' }}
-                          >
-                            {li}
-                          </div>
-                        ))}
                         {scrapedResult.provider_notes.length > 0 && (
                           <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>
                             Notes: {scrapedResult.provider_notes.join(' · ')}
@@ -1834,14 +2236,79 @@ export default function CompaniesView({
                       </div>
                     </div>
                   </div>
+
+                  {/* 4. Connected Workflow: Gemini Auto-Drafted Outreach Pitch (Editable) */}
+                  <div
+                    className="card card-pad"
+                    style={{
+                      background: 'var(--blue-soft)',
+                      borderColor: 'rgba(21, 72, 237, 0.25)',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        marginBottom: 10,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13.5, color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Send size={14} style={{ color: 'var(--blue)' }} />
+                        Connected Outreach Draft (Auto-Generated from Scrape)
+                      </strong>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <select
+                          aria-label="Draft outreach channel"
+                          className="select"
+                          style={{ padding: '4px 8px', fontSize: 12, width: 'auto' }}
+                          value={draftChannel}
+                          onChange={(e) => setDraftChannel(e.target.value as OutreachChannel)}
+                        >
+                          {OUTREACH_CHANNELS.map((ch) => (
+                            <option key={ch.id} value={ch.id}>
+                              {ch.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={handleCopyScrapeDraft}
+                        >
+                          <Copy size={12} /> Copy Draft
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="field" style={{ marginBottom: 8 }}>
+                      <label style={{ fontSize: 11.5 }}>Subject / Opener</label>
+                      <input
+                        className="input"
+                        value={draftSubject}
+                        onChange={(e) => setDraftSubject(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label style={{ fontSize: 11.5 }}>Message Body (passed directly into Outreach Composer)</label>
+                      <textarea
+                        className="textarea"
+                        style={{ minHeight: 110, background: '#fff' }}
+                        value={draftBody}
+                        onChange={(e) => setDraftBody(e.target.value)}
+                      />
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
-            <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
+            <div className="modal-foot" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <button type="button" className="btn btn-ghost" onClick={() => setShowScrapeModal(false)}>
                 Close
               </button>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {!scrapedResult && (scrapeUrl.trim() || scrapePastedText.trim()) && (
                   <button
                     type="button"
@@ -1851,13 +2318,46 @@ export default function CompaniesView({
                     Save Manually Without API →
                   </button>
                 )}
-                {scrapedResult && (
+                {scrapedResult && !scrapedResult.duplicate_company && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={savingScraped}
+                      onClick={transferScrapedToForm}
+                    >
+                      Review &amp; Edit in Form →
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={savingScraped}
+                      onClick={handleSaveScrapedAndOpenPitch}
+                    >
+                      <Send size={14} />{' '}
+                      {savingScraped
+                        ? 'Saving Lead & Opening Pitch…'
+                        : 'Save Lead & Open Outreach Pitch →'}
+                    </button>
+                  </>
+                )}
+                {scrapedResult?.duplicate_company && (
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={transferScrapedToForm}
+                    onClick={() => {
+                      const existingId = scrapedResult.duplicate_company?.id;
+                      setShowScrapeModal(false);
+                      onOpenComposer(existingId, undefined, {
+                        channel: draftChannel,
+                        subject: draftSubject,
+                        body: draftBody,
+                        pitchSummary: scrapedResult.draft_outreach.pitch_summary,
+                        serviceLine: scrapedResult.service_fit[0] || 'annotation_data',
+                      });
+                    }}
                   >
-                    Review &amp; Save to Prospects →
+                    <Send size={14} /> Open Existing Company &amp; Draft Pitch →
                   </button>
                 )}
               </div>

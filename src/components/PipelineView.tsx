@@ -355,8 +355,8 @@ export default function PipelineView({
         )}
       </div>
 
-      {/* Bulk Pipeline Action Bar (Admins & Managers) */}
-      {canAssign && selectedIds.length > 0 && (
+      {/* Always-Visible Bulk Pipeline Action Bar (Admins & Managers) */}
+      {canAssign && filtered.length > 0 && (
         <div
           className="banner"
           style={{
@@ -365,19 +365,28 @@ export default function PipelineView({
             justifyContent: 'space-between',
             flexWrap: 'wrap',
             gap: 10,
-            background: 'var(--blue-soft)',
-            borderColor: 'rgba(21, 72, 237, 0.25)',
+            background: selectedIds.length > 0 ? 'var(--blue-soft)' : 'var(--paper)',
+            borderColor:
+              selectedIds.length > 0 ? 'rgba(21, 72, 237, 0.25)' : 'var(--line)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="pill pill-ink mono">{selectedIds.length} selected</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setSelectedIds([])}
-            >
-              <X size={13} /> Clear
-            </button>
+            {selectedIds.length > 0 ? (
+              <>
+                <span className="pill pill-ink mono">{selectedIds.length} selected</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setSelectedIds([])}
+                >
+                  <X size={13} /> Clear
+                </button>
+              </>
+            ) : (
+              <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                Select opportunities below to batch assign or delete.
+              </span>
+            )}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
@@ -385,7 +394,7 @@ export default function PipelineView({
             </span>
             <select
               className="select"
-              style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
+              style={{ width: 220, padding: '6px 9px', fontSize: 12.5 }}
               value={batchOwnerId}
               onChange={(e) => setBatchOwnerId(e.target.value)}
             >
@@ -399,7 +408,7 @@ export default function PipelineView({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              disabled={batchBusy}
+              disabled={batchBusy || selectedIds.length === 0}
               onClick={handleBatchAssign}
             >
               <UserCheck size={13} /> {batchBusy ? 'Saving…' : 'Assign Selected'}
@@ -407,10 +416,13 @@ export default function PipelineView({
             <button
               type="button"
               className="btn btn-danger btn-sm"
-              disabled={batchBusy}
+              disabled={batchBusy || selectedIds.length === 0}
               onClick={handleBatchDelete}
             >
-              <Trash2 size={13} /> Delete Selected
+              <Trash2 size={13} />{' '}
+              {selectedIds.length > 0
+                ? `Delete Selected (${selectedIds.length})`
+                : 'Batch Delete'}
             </button>
           </div>
         </div>

@@ -56,12 +56,16 @@ export async function DELETE(
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
 
-  if (!canAssignLeads(user)) {
-    return jsonError('Only managers and admins can delete company records.', 403);
-  }
-
   try {
     const { id } = await context.params;
+    const companies = await db.listCompanies();
+    const existing = companies.find((c) => c.id === id);
+    if (!existing) return jsonError('Company not found.', 404);
+
+    if (!canEditOwnedRecord(user, existing.owner_id)) {
+      return jsonError('Only the assigned owner, managers, or admins can delete this company.', 403);
+    }
+
     await db.deleteCompany(id);
     return jsonOk({ ok: true });
   } catch (err) {

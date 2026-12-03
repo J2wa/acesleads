@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
 import { normalizeDomain, normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
-import { enrichScrapedWebsiteWithGemini } from '@/lib/gemini';
+import { buildFallbackScrapeDraft, enrichScrapedWebsiteWithGemini } from '@/lib/gemini';
 import { scrapeWebsiteUrl, type RawScrapedSite } from '@/lib/scraper';
 import {
   extractSignalsFromText,
@@ -90,7 +90,22 @@ export async function POST(req: NextRequest) {
         whatsapp: bundle.phones[0] || '',
       }));
 
-      if (effectiveGeminiKey && bundle.rawText.trim()) {
+      let draftExtras = buildFallbackScrapeDraft({
+        companyName,
+        platform: target.platform,
+        url: bundle.externalWebsite || target.canonicalUrl,
+        industry,
+        region,
+        buyingSignal,
+        proposedPitch,
+        serviceFit: serviceFit.length > 0 ? serviceFit : ['annotation_data'],
+        fitTier,
+        emails: bundle.emails,
+        phones: bundle.phones,
+        linkedinUrls: bundle.linkedinUrls,
+      });
+
+      if (effectiveGeminiKey && (bundle.rawText.trim() || bundle.bio.trim())) {
         try {
           const syntheticSite: RawScrapedSite = {
             url: bundle.externalWebsite || target.canonicalUrl,
@@ -98,7 +113,7 @@ export async function POST(req: NextRequest) {
             title: companyName,
             siteName: companyName,
             description: bundle.bio.slice(0, 400),
-            text: bundle.rawText.slice(0, 9000),
+            text: (bundle.rawText || bundle.bio).slice(0, 9000),
             emails: bundle.emails,
             linkedinUrls: bundle.linkedinUrls,
             phones: bundle.phones,
@@ -107,9 +122,13 @@ export async function POST(req: NextRequest) {
           const enriched = await enrichScrapedWebsiteWithGemini(
             effectiveGeminiKey,
             keys.geminiModel,
-            syntheticSite
+            syntheticSite,
+            target.platform
           );
           usedGemini = true;
+          if (!bundle.providersUsed.includes('Gemini AI Auto-Draft')) {
+            bundle.providersUsed.push('Gemini AI Auto-Draft');
+          }
           companyName = enriched.company_name || companyName;
           industry = enriched.industry || industry;
           region = enriched.region || region;
@@ -118,11 +137,21 @@ export async function POST(req: NextRequest) {
           proposedPitch = enriched.proposed_pitch;
           serviceFit = enriched.service_fit;
           fitTier = enriched.fit_tier;
+          draftExtras = {
+            priority: enriched.priority,
+            recent_funding: enriched.recent_funding,
+            funding_date: enriched.funding_date,
+            recommended_opp_title: enriched.recommended_opp_title,
+            recommended_opp_value: enriched.recommended_opp_value,
+            recommended_next_action: enriched.recommended_next_action,
+            scraping_requirements: enriched.scraping_requirements,
+            draft_outreach: enriched.draft_outreach,
+          };
 
           const byKey = new Map<string, ScrapedWebsiteResult['contacts'][number]>();
           for (const c of enriched.contacts) {
             const k = normalizeEmail(c.email) || c.full_name.toLowerCase();
-            byKey.set(k, { ...c, whatsapp: bundle.phones[0] || '' });
+            byKey.set(k, { ...c, whatsapp: c.whatsapp || bundle.phones[0] || '' });
           }
           for (const email of bundle.emails) {
             if (!byKey.has(email)) {
@@ -137,7 +166,7 @@ export async function POST(req: NextRequest) {
           }
           contacts = Array.from(byKey.values());
         } catch {
-          // keep extracted social bundle even if Gemini enrichment fails
+          // keep extracted social bundle + deterministic fallback draft
         }
       }
 
@@ -154,10 +183,18 @@ export async function POST(req: NextRequest) {
         industry,
         region,
         company_size: companySize,
+        priority: draftExtras.priority,
+        recent_funding: draftExtras.recent_funding,
+        funding_date: draftExtras.funding_date,
         buying_signal: buyingSignal,
         proposed_pitch: proposedPitch,
-        service_fit: serviceFit,
+        service_fit: serviceFit.length > 0 ? serviceFit : ['annotation_data'],
         fit_tier: fitTier,
+        recommended_opp_title: draftExtras.recommended_opp_title,
+        recommended_opp_value: draftExtras.recommended_opp_value,
+        recommended_next_action: draftExtras.recommended_next_action,
+        scraping_requirements: draftExtras.scraping_requirements,
+        draft_outreach: draftExtras.draft_outreach,
         emails: bundle.emails,
         linkedin_urls: bundle.linkedinUrls,
         phones: bundle.phones,
@@ -172,7 +209,7 @@ export async function POST(req: NextRequest) {
         },
         providers_used: bundle.providersUsed,
         provider_notes: bundle.providerNotes,
-        raw_excerpt: bundle.rawText.slice(0, 600),
+        raw_excerpt: bundle.rawText.slice(0, 900),
         pages_fetched: bundle.pagesFetched,
         used_gemini: usedGemini,
         duplicate_company: dupCompany
@@ -274,15 +311,31 @@ export async function POST(req: NextRequest) {
       whatsapp: scraped.phones[0] || '',
     }));
 
+    let draftExtras = buildFallbackScrapeDraft({
+      companyName,
+      platform: 'website',
+      url: scraped.url,
+      industry,
+      region,
+      buyingSignal,
+      proposedPitch,
+      serviceFit: serviceFit.length > 0 ? serviceFit : ['annotation_data'],
+      fitTier,
+      emails: scraped.emails,
+      phones: scraped.phones,
+      linkedinUrls: scraped.linkedinUrls,
+    });
+
     if (effectiveGeminiKey) {
       try {
         const enriched = await enrichScrapedWebsiteWithGemini(
           effectiveGeminiKey,
           keys.geminiModel,
-          scraped
+          scraped,
+          'website'
         );
         usedGemini = true;
-        providersUsed.push('Gemini AI Qualification');
+        providersUsed.push('Gemini AI Auto-Draft');
         companyName = enriched.company_name || companyName;
         industry = enriched.industry;
         region = enriched.region;
@@ -291,11 +344,21 @@ export async function POST(req: NextRequest) {
         proposedPitch = enriched.proposed_pitch;
         serviceFit = enriched.service_fit;
         fitTier = enriched.fit_tier;
+        draftExtras = {
+          priority: enriched.priority,
+          recent_funding: enriched.recent_funding,
+          funding_date: enriched.funding_date,
+          recommended_opp_title: enriched.recommended_opp_title,
+          recommended_opp_value: enriched.recommended_opp_value,
+          recommended_next_action: enriched.recommended_next_action,
+          scraping_requirements: enriched.scraping_requirements,
+          draft_outreach: enriched.draft_outreach,
+        };
 
         const byEmail = new Map<string, ScrapedWebsiteResult['contacts'][number]>();
         for (const c of enriched.contacts) {
           const key = normalizeEmail(c.email) || c.full_name.toLowerCase();
-          byEmail.set(key, c);
+          byEmail.set(key, { ...c, whatsapp: c.whatsapp || scraped.phones[0] || '' });
         }
         for (const email of scraped.emails) {
           if (!byEmail.has(email)) {
@@ -304,12 +367,13 @@ export async function POST(req: NextRequest) {
               role: 'Website Contact',
               email,
               linkedin_url: '',
+              whatsapp: scraped.phones[0] || '',
             });
           }
         }
         contacts = Array.from(byEmail.values());
       } catch {
-        // Keep Cheerio extraction if Gemini call fails
+        // Keep Cheerio extraction + deterministic fallback draft if Gemini call fails
       }
     }
 
@@ -324,10 +388,18 @@ export async function POST(req: NextRequest) {
       industry,
       region,
       company_size: companySize,
+      priority: draftExtras.priority,
+      recent_funding: draftExtras.recent_funding,
+      funding_date: draftExtras.funding_date,
       buying_signal: buyingSignal,
       proposed_pitch: proposedPitch,
-      service_fit: serviceFit,
+      service_fit: serviceFit.length > 0 ? serviceFit : ['annotation_data'],
       fit_tier: fitTier,
+      recommended_opp_title: draftExtras.recommended_opp_title,
+      recommended_opp_value: draftExtras.recommended_opp_value,
+      recommended_next_action: draftExtras.recommended_next_action,
+      scraping_requirements: draftExtras.scraping_requirements,
+      draft_outreach: draftExtras.draft_outreach,
       emails: scraped.emails,
       linkedin_urls: scraped.linkedinUrls,
       phones: scraped.phones,
@@ -335,7 +407,7 @@ export async function POST(req: NextRequest) {
       social_profile: null,
       providers_used: providersUsed,
       provider_notes: providerNotes,
-      raw_excerpt: scraped.text.slice(0, 600),
+      raw_excerpt: scraped.text.slice(0, 900),
       pages_fetched: scraped.pagesFetched,
       used_gemini: usedGemini,
       duplicate_company: dupCompany

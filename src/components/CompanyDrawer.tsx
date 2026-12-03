@@ -874,7 +874,7 @@ export default function CompanyDrawer({
           </section>
         </div>
 
-        {canAssign && (
+        {canEditCompany && (
           <div className="drawer-foot" style={{ justifyContent: 'space-between' }}>
             <button
               type="button"

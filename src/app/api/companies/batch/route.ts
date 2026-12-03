@@ -1,15 +1,11 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
-import { canAssignLeads } from '@/lib/auth';
+import { canAssignLeads, canEditOwnedRecord } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
-
-  if (!canAssignLeads(user)) {
-    return jsonError('Only managers and admins can perform batch company actions.', 403);
-  }
 
   try {
     const body = (await req.json()) as {
@@ -25,11 +21,28 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === 'delete') {
+      if (!canAssignLeads(user)) {
+        const allCompanies = await db.listCompanies();
+        const byId = new Map(allCompanies.map((c) => [c.id, c]));
+        const unauthorized = ids.some((id) => {
+          const company = byId.get(id);
+          return company && !canEditOwnedRecord(user, company.owner_id);
+        });
+        if (unauthorized) {
+          return jsonError(
+            'Team Members can only batch delete companies they own. Ask an Admin or Manager to delete other team members’ companies.',
+            403
+          );
+        }
+      }
       const deletedCount = await db.deleteCompaniesBatch(ids);
       return jsonOk({ deletedCount });
     }
 
     if (body.action === 'assign') {
+      if (!canAssignLeads(user)) {
+        return jsonError('Only managers and admins can assign companies to team members.', 403);
+      }
       const ownerId = body.owner_id || null;
       if (ownerId) {
         const target = await db.findTeamMemberById(ownerId);

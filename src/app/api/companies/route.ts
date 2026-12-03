@@ -47,6 +47,14 @@ export async function POST(req: NextRequest) {
         whatsapp?: string;
         phone?: string;
       };
+      initial_contacts?: Array<{
+        full_name?: string;
+        role?: string;
+        email?: string;
+        linkedin_url?: string;
+        whatsapp?: string;
+        phone?: string;
+      }>;
       create_opportunity?: {
         title?: string;
         service_line?: ServiceLine;
@@ -111,21 +119,69 @@ export async function POST(req: NextRequest) {
       created_by: user.id,
     });
 
-    let createdContact = null;
-    if (body.initial_contact && (body.initial_contact.full_name?.trim() || contactEmail)) {
-      createdContact = await db.createContact({
+    const createdContacts = [];
+    const seenContactEmails = new Set<string>();
+
+    if (
+      body.initial_contact &&
+      (body.initial_contact.full_name?.trim() ||
+        contactEmail ||
+        body.initial_contact.whatsapp?.trim())
+    ) {
+      const created = await db.createContact({
         company_id: company.id,
-        full_name: body.initial_contact.full_name?.trim() || contactEmail || 'Primary Contact',
+        full_name:
+          body.initial_contact.full_name?.trim() ||
+          contactEmail ||
+          body.initial_contact.whatsapp?.trim() ||
+          'Primary Contact',
         role: (body.initial_contact.role || '').trim(),
         email: contactEmail,
         linkedin_url: (body.initial_contact.linkedin_url || '').trim(),
         whatsapp: (body.initial_contact.whatsapp || '').trim(),
         phone: (body.initial_contact.phone || '').trim(),
-        preferred_channel: 'email',
+        preferred_channel: contactEmail
+          ? 'email'
+          : body.initial_contact.whatsapp?.trim()
+            ? 'whatsapp'
+            : 'linkedin',
         is_primary: true,
         notes: '',
       });
+      createdContacts.push(created);
+      if (contactEmail) seenContactEmails.add(contactEmail);
     }
+
+    if (Array.isArray(body.initial_contacts)) {
+      for (const ct of body.initial_contacts.slice(0, 8)) {
+        const em = normalizeEmail(ct?.email);
+        const fullName = (ct?.full_name || '').trim();
+        const whatsapp = (ct?.whatsapp || '').trim();
+        const linkedin = (ct?.linkedin_url || '').trim();
+        if (!fullName && !em && !whatsapp && !linkedin) continue;
+        if (em) {
+          if (seenContactEmails.has(em)) continue;
+          const dup = await db.findContactByEmail(em);
+          if (dup) continue;
+          seenContactEmails.add(em);
+        }
+        const created = await db.createContact({
+          company_id: company.id,
+          full_name: fullName || em || whatsapp || 'Discovered Contact',
+          role: (ct?.role || '').trim(),
+          email: em,
+          linkedin_url: linkedin,
+          whatsapp,
+          phone: (ct?.phone || '').trim(),
+          preferred_channel: em ? 'email' : whatsapp ? 'whatsapp' : 'linkedin',
+          is_primary: createdContacts.length === 0,
+          notes: '',
+        });
+        createdContacts.push(created);
+      }
+    }
+
+    const createdContact = createdContacts[0] || null;
 
     let createdOpportunity = null;
     if (body.create_opportunity?.title?.trim()) {
@@ -154,6 +210,7 @@ export async function POST(req: NextRequest) {
       {
         company,
         contact: createdContact,
+        contacts: createdContacts,
         opportunity: createdOpportunity,
       },
       201

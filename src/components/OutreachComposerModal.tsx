@@ -33,6 +33,13 @@ interface OutreachComposerModalProps {
   hasGeminiKey: boolean;
   initialCompanyId?: string;
   initialOpportunityId?: string;
+  initialDraft?: {
+    channel?: OutreachChannel;
+    subject?: string;
+    body?: string;
+    pitchSummary?: string;
+    serviceLine?: TemplateServiceLine;
+  };
   onSaveOutreach: (payload: Record<string, unknown>) => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
@@ -49,6 +56,7 @@ export default function OutreachComposerModal({
   hasGeminiKey,
   initialCompanyId,
   initialOpportunityId,
+  initialDraft,
   onSaveOutreach,
   onToast,
 }: OutreachComposerModalProps) {
@@ -63,16 +71,16 @@ export default function OutreachComposerModal({
   const [opportunityId, setOpportunityId] = useState(initialOpportunityId || '');
   const [contactId, setContactId] = useState(defaultPrimaryContact?.id || '');
   const [assignedToId, setAssignedToId] = useState(currentUser.id);
-  const [channel, setChannel] = useState<OutreachChannel>('email');
+  const [channel, setChannel] = useState<OutreachChannel>(initialDraft?.channel || 'email');
   const [serviceLine, setServiceLine] = useState<TemplateServiceLine>(
-    defaultCompany?.service_fit[0] || 'annotation_data'
+    initialDraft?.serviceLine || defaultCompany?.service_fit[0] || 'annotation_data'
   );
   const [tone, setTone] = useState<'concise' | 'executive' | 'warm' | 'technical'>('concise');
   const [templateId, setTemplateId] = useState('');
   const [extraInstructions, setExtraInstructions] = useState('');
-  const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
-  const [pitchSummary, setPitchSummary] = useState('');
+  const [subject, setSubject] = useState(initialDraft?.subject || '');
+  const [body, setBody] = useState(initialDraft?.body || '');
+  const [pitchSummary, setPitchSummary] = useState(initialDraft?.pitchSummary || '');
   const [replied, setReplied] = useState(false);
   const [replyStatus, setReplyStatus] = useState<ReplyStatus>('awaiting');
   const [outcome, setOutcome] = useState('');

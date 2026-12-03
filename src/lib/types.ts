@@ -243,6 +243,20 @@ export type SocialScrapeProviderPreference =
   | 'firecrawl'
   | 'paste_only';
 
+export interface ScrapedRequirementsDraft {
+  target_roles: string[];
+  data_needs_summary: string;
+  follow_up_research: string[];
+  missing_fields: string[];
+}
+
+export interface ScrapedOutreachDraft {
+  channel: OutreachChannel;
+  subject: string;
+  body: string;
+  pitch_summary: string;
+}
+
 export interface ScrapedWebsiteResult {
   url: string;
   domain: string;
@@ -254,10 +268,18 @@ export interface ScrapedWebsiteResult {
   industry: string;
   region: string;
   company_size: string;
+  priority: '' | 'P0' | 'P1' | 'P2';
+  recent_funding: string;
+  funding_date: string;
   buying_signal: string;
   proposed_pitch: string;
   service_fit: ServiceLine[];
   fit_tier: FitTier;
+  recommended_opp_title: string;
+  recommended_opp_value: number;
+  recommended_next_action: string;
+  scraping_requirements: ScrapedRequirementsDraft;
+  draft_outreach: ScrapedOutreachDraft;
   emails: string[];
   linkedin_urls: string[];
   phones: string[];
