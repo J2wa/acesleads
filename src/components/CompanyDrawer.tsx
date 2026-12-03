@@ -19,6 +19,7 @@ import {
   formatRelativeDate,
   formatShortDate,
   PIPELINE_STAGES,
+  ROLE_LABELS,
   SERVICE_LINE_MAP,
   SERVICE_LINES,
   STAGE_LABEL_MAP,
@@ -374,7 +375,7 @@ export default function CompanyDrawer({
                       .filter((m) => m.active)
                       .map((m) => (
                         <option key={m.id} value={m.id}>
-                          {m.full_name}
+                          {m.full_name} ({ROLE_LABELS[m.role]})
                         </option>
                       ))}
                   </select>
@@ -758,7 +759,27 @@ export default function CompanyDrawer({
                           {formatShortDate(o.next_action_date)})
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        {canAssign && (
+                          <select
+                            aria-label={`Assign owner for ${o.title}`}
+                            className="select"
+                            style={{ padding: '5px 8px', fontSize: 12, width: 175 }}
+                            value={o.owner_id || ''}
+                            onChange={(e) =>
+                              onUpdateOpportunity(o.id, { owner_id: e.target.value || null })
+                            }
+                          >
+                            <option value="">Unassigned</option>
+                            {team
+                              .filter((m) => m.active)
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.full_name} ({ROLE_LABELS[m.role]})
+                                </option>
+                              ))}
+                          </select>
+                        )}
                         {canEditOpp ? (
                           <select
                             className="select"

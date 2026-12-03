@@ -7,6 +7,8 @@ import {
   Plus,
   Search,
   Send,
+  Trash2,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -19,6 +21,7 @@ import {
   isPaused,
   LEAD_SOURCES,
   PIPELINE_STAGES,
+  ROLE_LABELS,
   SERVICE_LINE_MAP,
   SERVICE_LINES,
   STAGE_LABEL_MAP,
@@ -42,6 +45,8 @@ interface PipelineViewProps {
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
+  onBatchAssignOpportunities: (ids: string[], ownerId: string | null) => Promise<void>;
+  onBatchDeleteOpportunities: (ids: string[]) => Promise<void>;
 }
 
 export default function PipelineView({
@@ -55,6 +60,8 @@ export default function PipelineView({
   onOpenComposer,
   onCreateOpportunity,
   onUpdateOpportunity,
+  onBatchAssignOpportunities,
+  onBatchDeleteOpportunities,
 }: PipelineViewProps) {
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [search, setSearch] = useState('');
@@ -62,6 +69,11 @@ export default function PipelineView({
   const [serviceFilter, setServiceFilter] = useState('all');
   const [showNewModal, setShowNewModal] = useState(false);
   const [showGuide, setShowGuide] = useState(true);
+
+  // Batch selection & assignment
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchOwnerId, setBatchOwnerId] = useState<string>(currentUser.id);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   // New Opportunity form
   const [companyId, setCompanyId] = useState(companies[0]?.id || '');
@@ -78,6 +90,7 @@ export default function PipelineView({
   const [formErr, setFormErr] = useState('');
 
   const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const activeTeam = useMemo(() => team.filter((m) => m.active), [team]);
   const companyMap = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
   const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
 
@@ -94,6 +107,50 @@ export default function PipelineView({
       return true;
     });
   }, [opportunities, ownerFilter, serviceFilter, search, companyMap]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((o) => selectedSet.has(o.id));
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAll() {
+    if (allFilteredSelected) setSelectedIds([]);
+    else setSelectedIds(filtered.map((o) => o.id));
+  }
+
+  async function handleBatchAssign() {
+    if (selectedIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      await onBatchAssignOpportunities(selectedIds, batchOwnerId || null);
+      setSelectedIds([]);
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleBatchDelete() {
+    if (selectedIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Delete ${selectedIds.length} selected pipeline opportunit${selectedIds.length === 1 ? 'y' : 'ies'}? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      await onBatchDeleteOpportunities(selectedIds);
+      setSelectedIds([]);
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -258,7 +315,7 @@ export default function PipelineView({
           <option value="all">All owners</option>
           {team.map((m) => (
             <option key={m.id} value={m.id}>
-              {m.full_name}
+              {m.full_name} ({ROLE_LABELS[m.role]})
             </option>
           ))}
         </select>
@@ -275,7 +332,89 @@ export default function PipelineView({
             </option>
           ))}
         </select>
+
+        {canAssign && filtered.length > 0 && (
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: 'var(--muted)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleSelectAll}
+            />
+            Select all ({filtered.length})
+          </label>
+        )}
       </div>
+
+      {/* Bulk Pipeline Action Bar (Admins & Managers) */}
+      {canAssign && selectedIds.length > 0 && (
+        <div
+          className="banner"
+          style={{
+            marginBottom: 14,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            background: 'var(--blue-soft)',
+            borderColor: 'rgba(21, 72, 237, 0.25)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="pill pill-ink mono">{selectedIds.length} selected</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSelectedIds([])}
+            >
+              <X size={13} /> Clear
+            </button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+              Assign to:
+            </span>
+            <select
+              className="select"
+              style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
+              value={batchOwnerId}
+              onChange={(e) => setBatchOwnerId(e.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {activeTeam.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name} ({ROLE_LABELS[m.role]})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={batchBusy}
+              onClick={handleBatchAssign}
+            >
+              <UserCheck size={13} /> {batchBusy ? 'Saving…' : 'Assign Selected'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={batchBusy}
+              onClick={handleBatchDelete}
+            >
+              <Trash2 size={13} /> Delete Selected
+            </button>
+          </div>
+        </div>
+      )}
 
       {viewMode === 'board' ? (
         <div className="kanban-board">
@@ -317,18 +456,38 @@ export default function PipelineView({
                       !col.isClosed && !isPaused(opp.paused_until) && (!opp.next_action?.trim() || !opp.next_action_date);
                     const staleDays = daysBetween(opp.stage_entered_at);
                     const canEdit = canAssign || opp.owner_id === currentUser.id;
+                    const isSelected = selectedSet.has(opp.id);
 
                     return (
-                      <article key={opp.id} className="opp-card">
+                      <article
+                        key={opp.id}
+                        className="opp-card"
+                        style={
+                          isSelected
+                            ? { borderColor: 'var(--blue)', background: 'var(--blue-soft)' }
+                            : undefined
+                        }
+                      >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                          <button
-                            type="button"
-                            className="opp-card-company"
-                            style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
-                            onClick={() => onOpenCompany(opp.company_id)}
-                          >
-                            {company?.name || 'Company'}
-                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                            {canAssign && (
+                              <input
+                                type="checkbox"
+                                aria-label={`Select opportunity ${opp.title}`}
+                                checked={isSelected}
+                                onChange={() => toggleSelect(opp.id)}
+                                style={{ flexShrink: 0 }}
+                              />
+                            )}
+                            <button
+                              type="button"
+                              className="opp-card-company"
+                              style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', textAlign: 'left' }}
+                              onClick={() => onOpenCompany(opp.company_id)}
+                            >
+                              {company?.name || 'Company'}
+                            </button>
+                          </div>
                           <span className="mono" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>
                             {formatCurrency(opp.estimated_value)}
                           </span>
@@ -378,8 +537,29 @@ export default function PipelineView({
                           </div>
                         )}
 
-                        <div className="opp-card-meta">
-                          <span>{owner?.full_name || 'Unassigned'}</span>
+                        <div className="opp-card-meta" style={{ flexWrap: 'wrap', gap: 6 }}>
+                          {canAssign ? (
+                            <select
+                              aria-label="Assign opportunity owner"
+                              className="select"
+                              style={{ padding: '3px 6px', fontSize: 11, width: 'auto', maxWidth: 145 }}
+                              value={opp.owner_id || ''}
+                              onChange={(e) =>
+                                onUpdateOpportunity(opp.id, { owner_id: e.target.value || null })
+                              }
+                            >
+                              <option value="">Unassigned</option>
+                              {activeTeam.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.full_name} ({ROLE_LABELS[m.role]})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span>
+                              {owner ? `${owner.full_name}` : 'Unassigned'}
+                            </span>
+                          )}
                           <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
                             <button
                               type="button"
@@ -425,6 +605,16 @@ export default function PipelineView({
             <table className="data-table">
               <thead>
                 <tr>
+                  {canAssign && (
+                    <th style={{ width: 38 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Select all opportunities"
+                        checked={allFilteredSelected}
+                        onChange={toggleSelectAll}
+                      />
+                    </th>
+                  )}
                   <th>Company &amp; Opportunity</th>
                   <th>Service Line</th>
                   <th>Stage</th>
@@ -442,9 +632,23 @@ export default function PipelineView({
                   const overdueFlag =
                     ACTIVE_STAGES.includes(opp.stage) &&
                     isOverdue(opp.next_action_date, opp.paused_until);
+                  const isSelected = selectedSet.has(opp.id);
 
                   return (
-                    <tr key={opp.id}>
+                    <tr
+                      key={opp.id}
+                      style={isSelected ? { background: 'var(--blue-soft)' } : undefined}
+                    >
+                      {canAssign && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select opportunity ${opp.title}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelect(opp.id)}
+                          />
+                        </td>
+                      )}
                       <td>
                         <button
                           type="button"
@@ -494,16 +698,16 @@ export default function PipelineView({
                         {canAssign ? (
                           <select
                             className="select"
-                            style={{ padding: '5px 8px', fontSize: 12.5, width: 150 }}
+                            style={{ padding: '5px 8px', fontSize: 12.5, width: 195 }}
                             value={opp.owner_id || ''}
                             onChange={(e) =>
                               onUpdateOpportunity(opp.id, { owner_id: e.target.value || null })
                             }
                           >
                             <option value="">Unassigned</option>
-                            {team.map((m) => (
+                            {activeTeam.map((m) => (
                               <option key={m.id} value={m.id}>
-                                {m.full_name}
+                                {m.full_name} ({ROLE_LABELS[m.role]})
                               </option>
                             ))}
                           </select>
@@ -653,13 +857,11 @@ export default function PipelineView({
                       value={ownerId}
                       onChange={(e) => setOwnerId(e.target.value)}
                     >
-                      {team
-                        .filter((m) => m.active)
-                        .map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.full_name} ({m.role})
-                          </option>
-                        ))}
+                      {activeTeam.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name} ({ROLE_LABELS[m.role]})
+                        </option>
+                      ))}
                     </select>
                   </div>
 

@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Check, Search, Sparkles } from 'lucide-react';
+import { Check, Search, Sparkles, UserCheck, X } from 'lucide-react';
 import {
   CHANNEL_LABEL_MAP,
   formatShortDate,
   OUTREACH_CHANNELS,
   REPLY_STATUSES,
+  ROLE_LABELS,
 } from '@/lib/constants';
 import type {
   Company,
@@ -17,6 +18,7 @@ import type {
 } from '@/lib/types';
 
 interface OutreachViewProps {
+  currentUser: TeamMember;
   team: TeamMember[];
   companies: Company[];
   contacts: Contact[];
@@ -24,9 +26,11 @@ interface OutreachViewProps {
   onOpenCompany: (companyId: string) => void;
   onOpenComposer: (companyId?: string, opportunityId?: string) => void;
   onUpdateOutreach: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
+  onBatchAssignOutreach: (ids: string[], ownerId: string | null) => Promise<void>;
 }
 
 export default function OutreachView({
+  currentUser,
   team,
   companies,
   contacts,
@@ -34,13 +38,22 @@ export default function OutreachView({
   onOpenCompany,
   onOpenComposer,
   onUpdateOutreach,
+  onBatchAssignOutreach,
 }: OutreachViewProps) {
   const [search, setSearch] = useState('');
   const [channelFilter, setChannelFilter] = useState('all');
   const [replyFilter, setReplyFilter] = useState('all');
+  const [ownerFilter, setOwnerFilter] = useState('all');
   const [editingOutcomeId, setEditingOutcomeId] = useState<string | null>(null);
   const [outcomeDraft, setOutcomeDraft] = useState('');
 
+  // Batch selection & assignment
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchOwnerId, setBatchOwnerId] = useState<string>(currentUser.id);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const activeTeam = useMemo(() => team.filter((m) => m.active), [team]);
   const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
   const companyMap = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
   const contactMap = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
@@ -51,6 +64,7 @@ export default function OutreachView({
       if (channelFilter !== 'all' && l.channel !== channelFilter) return false;
       if (replyFilter === 'replied' && !l.replied) return false;
       if (replyFilter === 'awaiting' && l.replied) return false;
+      if (ownerFilter !== 'all' && (l.logged_by || '') !== ownerFilter) return false;
       if (q) {
         const companyName = companyMap.get(l.company_id)?.name.toLowerCase() || '';
         const contactName = l.contact_id ? contactMap.get(l.contact_id)?.full_name.toLowerCase() || '' : '';
@@ -59,7 +73,36 @@ export default function OutreachView({
       }
       return true;
     });
-  }, [outreachLogs, channelFilter, replyFilter, search, companyMap, contactMap]);
+  }, [outreachLogs, channelFilter, replyFilter, ownerFilter, search, companyMap, contactMap]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((l) => selectedSet.has(l.id));
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAll() {
+    if (allFilteredSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filtered.map((l) => l.id));
+    }
+  }
+
+  async function handleBatchAssign() {
+    if (selectedIds.length === 0) return;
+    setBatchBusy(true);
+    try {
+      await onBatchAssignOutreach(selectedIds, batchOwnerId || null);
+      setSelectedIds([]);
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   async function handleStatusChange(log: OutreachLog, status: ReplyStatus) {
     await onUpdateOutreach(log.id, {
@@ -134,7 +177,92 @@ export default function OutreachView({
           <option value="replied">Replied</option>
           <option value="awaiting">Awaiting / No reply</option>
         </select>
+        <select
+          className="select"
+          value={ownerFilter}
+          onChange={(e) => setOwnerFilter(e.target.value)}
+        >
+          <option value="all">All assignees</option>
+          {team.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.full_name} ({ROLE_LABELS[m.role]})
+            </option>
+          ))}
+        </select>
+        {canAssign && filtered.length > 0 && (
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12.5,
+              fontWeight: 600,
+              color: 'var(--muted)',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={allFilteredSelected}
+              onChange={toggleSelectAll}
+            />
+            Select all ({filtered.length})
+          </label>
+        )}
       </div>
+
+      {/* Bulk Assign Outreach Bar (Admins & Managers) */}
+      {canAssign && selectedIds.length > 0 && (
+        <div
+          className="banner"
+          style={{
+            marginBottom: 14,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            background: 'var(--blue-soft)',
+            borderColor: 'rgba(21, 72, 237, 0.25)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="pill pill-ink mono">{selectedIds.length} selected</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSelectedIds([])}
+            >
+              <X size={13} /> Clear
+            </button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+              Assign outreach to:
+            </span>
+            <select
+              className="select"
+              style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
+              value={batchOwnerId}
+              onChange={(e) => setBatchOwnerId(e.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {activeTeam.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name} ({ROLE_LABELS[m.role]})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={batchBusy}
+              onClick={handleBatchAssign}
+            >
+              <UserCheck size={13} /> {batchBusy ? 'Assigning…' : 'Assign Selected'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {filtered.length === 0 ? (
         <div className="empty-state">
@@ -162,6 +290,14 @@ export default function OutreachView({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    {canAssign && (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select outreach for ${company?.name || 'company'}`}
+                        checked={selectedSet.has(log.id)}
+                        onChange={() => toggleSelect(log.id)}
+                      />
+                    )}
                     <span className="pill pill-blue">{CHANNEL_LABEL_MAP[log.channel]}</span>
                     <button
                       type="button"
@@ -183,9 +319,28 @@ export default function OutreachView({
                         → {contact.full_name} {contact.email ? `(${contact.email})` : ''}
                       </span>
                     )}
-                    <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                      by <strong>{sender?.full_name || 'ACES Team'}</strong>
-                    </span>
+                    {canAssign ? (
+                      <select
+                        aria-label="Assign outreach owner"
+                        className="select"
+                        style={{ width: 195, padding: '4px 8px', fontSize: 12 }}
+                        value={log.logged_by || ''}
+                        onChange={(e) =>
+                          onUpdateOutreach(log.id, { logged_by: e.target.value || null })
+                        }
+                      >
+                        <option value="">Unassigned</option>
+                        {activeTeam.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.full_name} ({ROLE_LABELS[m.role]})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                        by <strong>{sender?.full_name || 'ACES Team'}</strong>
+                      </span>
+                    )}
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

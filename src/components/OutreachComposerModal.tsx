@@ -7,6 +7,7 @@ import {
   fillTemplateVars,
   OUTREACH_CHANNELS,
   REPLY_STATUSES,
+  ROLE_LABELS,
   SERVICE_LINES,
 } from '@/lib/constants';
 import type {
@@ -24,6 +25,7 @@ interface OutreachComposerModalProps {
   open: boolean;
   onClose: () => void;
   currentUser: TeamMember;
+  team: TeamMember[];
   companies: Company[];
   contacts: Contact[];
   opportunities: Opportunity[];
@@ -39,6 +41,7 @@ export default function OutreachComposerModal({
   open,
   onClose,
   currentUser,
+  team,
   companies,
   contacts,
   opportunities,
@@ -49,6 +52,7 @@ export default function OutreachComposerModal({
   onSaveOutreach,
   onToast,
 }: OutreachComposerModalProps) {
+  const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
   const defaultCompanyId = initialCompanyId || companies[0]?.id || '';
   const defaultContacts = contacts.filter((c) => c.company_id === defaultCompanyId);
   const defaultPrimaryContact =
@@ -58,6 +62,7 @@ export default function OutreachComposerModal({
   const [companyId, setCompanyId] = useState(defaultCompanyId);
   const [opportunityId, setOpportunityId] = useState(initialOpportunityId || '');
   const [contactId, setContactId] = useState(defaultPrimaryContact?.id || '');
+  const [assignedToId, setAssignedToId] = useState(currentUser.id);
   const [channel, setChannel] = useState<OutreachChannel>('email');
   const [serviceLine, setServiceLine] = useState<TemplateServiceLine>(
     defaultCompany?.service_fit[0] || 'annotation_data'
@@ -173,6 +178,7 @@ export default function OutreachComposerModal({
         company_id: companyId,
         opportunity_id: opportunityId || null,
         contact_id: contactId || null,
+        logged_by: canAssign ? assignedToId || null : currentUser.id,
         channel,
         subject: subject.trim(),
         body: body.trim(),
@@ -224,7 +230,7 @@ export default function OutreachComposerModal({
               </div>
             )}
 
-            <div className="form-grid-3">
+            <div className="form-grid">
               <div className="field">
                 <label>Company *</label>
                 <select
@@ -275,6 +281,24 @@ export default function OutreachComposerModal({
                       {o.title}
                     </option>
                   ))}
+                </select>
+              </div>
+
+              <div className="field">
+                <label>Assigned To (Employee / Manager / Admin)</label>
+                <select
+                  className="select"
+                  disabled={!canAssign}
+                  value={assignedToId}
+                  onChange={(e) => setAssignedToId(e.target.value)}
+                >
+                  {team
+                    .filter((m) => m.active)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name} ({ROLE_LABELS[m.role]})
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>

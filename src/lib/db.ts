@@ -417,6 +417,75 @@ export const db = {
     writeLocalDb(store);
   },
 
+  async deleteCompaniesBatch(ids: string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('companies').delete().in('id', uniqueIds);
+      if (error) throw new Error(error.message);
+      return uniqueIds.length;
+    }
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    const before = store.companies.length;
+    store.companies = store.companies.filter((c) => !idSet.has(c.id));
+    store.contacts = store.contacts.filter((ct) => !idSet.has(ct.company_id));
+    store.opportunities = store.opportunities.filter((o) => !idSet.has(o.company_id));
+    store.outreach_logs = store.outreach_logs.filter((l) => !idSet.has(l.company_id));
+    writeLocalDb(store);
+    return before - store.companies.length;
+  },
+
+  async assignCompaniesBatch(
+    ids: string[],
+    ownerId: string | null,
+    includeOpportunities = true
+  ): Promise<{ updatedCompanies: number; updatedOpportunities: number }> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return { updatedCompanies: 0, updatedOpportunities: 0 };
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb
+        .from('companies')
+        .update({ owner_id: ownerId, updated_at: now })
+        .in('id', uniqueIds);
+      if (error) throw new Error(error.message);
+
+      let updatedOpportunities = 0;
+      if (includeOpportunities) {
+        const { data: oppRows, error: oppErr } = await sb
+          .from('opportunities')
+          .update({ owner_id: ownerId, updated_at: now })
+          .in('company_id', uniqueIds)
+          .select('id');
+        if (oppErr) throw new Error(oppErr.message);
+        updatedOpportunities = oppRows?.length || 0;
+      }
+      return { updatedCompanies: uniqueIds.length, updatedOpportunities };
+    }
+
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    let updatedCompanies = 0;
+    let updatedOpportunities = 0;
+    store.companies = store.companies.map((c) => {
+      if (!idSet.has(c.id)) return c;
+      updatedCompanies++;
+      return { ...c, owner_id: ownerId, updated_at: now };
+    });
+    if (includeOpportunities) {
+      store.opportunities = store.opportunities.map((o) => {
+        if (!idSet.has(o.company_id)) return o;
+        updatedOpportunities++;
+        return { ...o, owner_id: ownerId, updated_at: now };
+      });
+    }
+    writeLocalDb(store);
+    return { updatedCompanies, updatedOpportunities };
+  },
+
   // ---------------- CONTACTS ----------------
   async listContacts(): Promise<Contact[]> {
     const sb = getSupabaseAdmin();
@@ -638,6 +707,48 @@ export const db = {
     writeLocalDb(store);
   },
 
+  async assignOpportunitiesBatch(ids: string[], ownerId: string | null): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb
+        .from('opportunities')
+        .update({ owner_id: ownerId, updated_at: now })
+        .in('id', uniqueIds);
+      if (error) throw new Error(error.message);
+      return uniqueIds.length;
+    }
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    let count = 0;
+    store.opportunities = store.opportunities.map((o) => {
+      if (!idSet.has(o.id)) return o;
+      count++;
+      return { ...o, owner_id: ownerId, updated_at: now };
+    });
+    writeLocalDb(store);
+    return count;
+  },
+
+  async deleteOpportunitiesBatch(ids: string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('opportunities').delete().in('id', uniqueIds);
+      if (error) throw new Error(error.message);
+      return uniqueIds.length;
+    }
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    const before = store.opportunities.length;
+    store.opportunities = store.opportunities.filter((o) => !idSet.has(o.id));
+    writeLocalDb(store);
+    return before - store.opportunities.length;
+  },
+
   // ---------------- OUTREACH LOGS ----------------
   async listOutreachLogs(): Promise<OutreachLog[]> {
     const sb = getSupabaseAdmin();
@@ -698,6 +809,30 @@ export const db = {
     store.outreach_logs[idx] = { ...store.outreach_logs[idx], ...cleanPatch };
     writeLocalDb(store);
     return store.outreach_logs[idx];
+  },
+
+  async assignOutreachBatch(ids: string[], ownerId: string | null): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb
+        .from('outreach_logs')
+        .update({ logged_by: ownerId })
+        .in('id', uniqueIds);
+      if (error) throw new Error(error.message);
+      return uniqueIds.length;
+    }
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    let count = 0;
+    store.outreach_logs = store.outreach_logs.map((l) => {
+      if (!idSet.has(l.id)) return l;
+      count++;
+      return { ...l, logged_by: ownerId };
+    });
+    writeLocalDb(store);
+    return count;
   },
 
   // ---------------- TEMPLATES ----------------

@@ -409,6 +409,26 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
                 showToast('Pipeline updated.');
               }}
+              onBatchAssignOpportunities={async (ids, ownerId) => {
+                const res = await apiMutate<{ updatedCount: number }>(
+                  '/api/opportunities/batch',
+                  'POST',
+                  { action: 'assign', ids, owner_id: ownerId }
+                );
+                showToast(
+                  `Assigned ${res.updatedCount} pipeline opportunit${res.updatedCount === 1 ? 'y' : 'ies'}.`
+                );
+              }}
+              onBatchDeleteOpportunities={async (ids) => {
+                const res = await apiMutate<{ deletedCount: number }>(
+                  '/api/opportunities/batch',
+                  'POST',
+                  { action: 'delete', ids }
+                );
+                showToast(
+                  `Deleted ${res.deletedCount} pipeline opportunit${res.deletedCount === 1 ? 'y' : 'ies'}.`
+                );
+              }}
             />
           )}
 
@@ -427,6 +447,41 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 await apiMutate('/api/companies', 'POST', payload);
                 showToast('Prospect saved to ACES Leads.');
               }}
+              onUpdateCompanyOwner={async (id, ownerId) => {
+                await apiMutate(`/api/companies/${id}`, 'PATCH', { owner_id: ownerId });
+                showToast('Company owner updated.');
+              }}
+              onBatchAssignCompanies={async (ids, ownerId, includeOpportunities) => {
+                const res = await apiMutate<{
+                  updatedCompanies: number;
+                  updatedOpportunities: number;
+                }>('/api/companies/batch', 'POST', {
+                  action: 'assign',
+                  ids,
+                  owner_id: ownerId,
+                  include_opportunities: includeOpportunities,
+                });
+                const oppSuffix =
+                  includeOpportunities && res.updatedOpportunities > 0
+                    ? ` & ${res.updatedOpportunities} linked opportunit${res.updatedOpportunities === 1 ? 'y' : 'ies'}`
+                    : '';
+                showToast(
+                  `Assigned ${res.updatedCompanies} compan${res.updatedCompanies === 1 ? 'y' : 'ies'}${oppSuffix}.`
+                );
+              }}
+              onBatchDeleteCompanies={async (ids) => {
+                const res = await apiMutate<{ deletedCount: number }>(
+                  '/api/companies/batch',
+                  'POST',
+                  { action: 'delete', ids }
+                );
+                if (drawerCompanyId && ids.includes(drawerCompanyId)) {
+                  setDrawerCompanyId(null);
+                }
+                showToast(
+                  `Deleted ${res.deletedCount} compan${res.deletedCount === 1 ? 'y' : 'ies'}.`
+                );
+              }}
               onImportCsv={async (payload) => {
                 return apiMutate<{
                   createdCount: number;
@@ -443,6 +498,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
           {activeTab === 'outreach' && (
             <OutreachView
+              currentUser={data.currentUser}
               team={data.team}
               companies={data.companies}
               contacts={data.contacts}
@@ -451,7 +507,17 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               onOpenComposer={openComposer}
               onUpdateOutreach={async (id, patch) => {
                 await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
-                showToast('Outreach status updated.');
+                showToast('Outreach updated.');
+              }}
+              onBatchAssignOutreach={async (ids, ownerId) => {
+                const res = await apiMutate<{ updatedCount: number }>(
+                  '/api/outreach/batch',
+                  'POST',
+                  { action: 'assign', ids, owner_id: ownerId }
+                );
+                showToast(
+                  `Assigned ${res.updatedCount} outreach entr${res.updatedCount === 1 ? 'y' : 'ies'}.`
+                );
               }}
             />
           )}
@@ -554,6 +620,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         open={composerState.open}
         onClose={() => setComposerState({ open: false })}
         currentUser={data.currentUser}
+        team={data.team}
         companies={data.companies}
         contacts={data.contacts}
         opportunities={data.opportunities}

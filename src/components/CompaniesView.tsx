@@ -10,7 +10,9 @@ import {
   Plus,
   Search,
   Sparkles,
+  Trash2,
   Upload,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -22,6 +24,7 @@ import {
   normalizeDomain,
   normalizeEmail,
   parseCsv,
+  ROLE_LABELS,
   SERVICE_LINE_MAP,
   SERVICE_LINES,
   toCsv,
@@ -61,6 +64,13 @@ interface CompaniesViewProps {
   settings: SafeWorkspaceSettings;
   onOpenCompany: (companyId: string) => void;
   onCreateCompany: (payload: Record<string, unknown>) => Promise<void>;
+  onUpdateCompanyOwner: (id: string, ownerId: string | null) => Promise<void>;
+  onBatchAssignCompanies: (
+    ids: string[],
+    ownerId: string | null,
+    includeOpportunities: boolean
+  ) => Promise<void>;
+  onBatchDeleteCompanies: (ids: string[]) => Promise<void>;
   onImportCsv: (payload: Record<string, unknown>) => Promise<{
     createdCount: number;
     mergedCount: number;
@@ -105,6 +115,9 @@ export default function CompaniesView({
   settings,
   onOpenCompany,
   onCreateCompany,
+  onUpdateCompanyOwner,
+  onBatchAssignCompanies,
+  onBatchDeleteCompanies,
   onImportCsv,
   onToast,
 }: CompaniesViewProps) {
@@ -175,7 +188,14 @@ export default function CompaniesView({
   const [csvQualifyP0, setCsvQualifyP0] = useState(true);
   const [importing, setImporting] = useState(false);
 
+  // Batch selection & table bulk actions
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkOwnerId, setBulkOwnerId] = useState<string>(currentUser.id);
+  const [bulkIncludeOpps, setBulkIncludeOpps] = useState(true);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
   const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
+  const activeTeam = useMemo(() => team.filter((m) => m.active), [team]);
   const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
 
   const distinctWaves = useMemo(() => {
@@ -223,6 +243,58 @@ export default function CompaniesView({
       return true;
     });
   }, [companies, ownerFilter, sourceFilter, priorityFilter, waveFilter, serviceFilter, search]);
+
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((c) => selectedSet.has(c.id));
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAll() {
+    if (allFilteredSelected) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(filtered.map((c) => c.id));
+    }
+  }
+
+  async function handleBulkAssign() {
+    if (selectedIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await onBatchAssignCompanies(selectedIds, bulkOwnerId || null, bulkIncludeOpps);
+      setSelectedIds([]);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Batch assignment failed.', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (selectedIds.length === 0) return;
+    const count = selectedIds.length;
+    if (
+      !window.confirm(
+        `Delete ${count} selected compan${count === 1 ? 'y' : 'ies'}? All linked contacts, pipeline opportunities, and outreach logs for these companies will also be permanently deleted.`
+      )
+    ) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      await onBatchDeleteCompanies(selectedIds);
+      setSelectedIds([]);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Batch deletion failed.', true);
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   // Live duplicate checks on Add Company form
   const liveDupCompany = useMemo(() => {
@@ -819,7 +891,7 @@ export default function CompaniesView({
           <option value="all">All owners</option>
           {team.map((m) => (
             <option key={m.id} value={m.id}>
-              {m.full_name}
+              {m.full_name} ({ROLE_LABELS[m.role]})
             </option>
           ))}
         </select>
@@ -838,12 +910,101 @@ export default function CompaniesView({
         </select>
       </div>
 
+      {/* Bulk Company Action Bar (Admins & Managers) */}
+      {canAssign && selectedIds.length > 0 && (
+        <div
+          className="banner"
+          style={{
+            marginBottom: 14,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10,
+            background: 'var(--blue-soft)',
+            borderColor: 'rgba(21, 72, 237, 0.25)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="pill pill-ink mono">{selectedIds.length} selected</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setSelectedIds([])}
+            >
+              <X size={13} /> Clear
+            </button>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+              Assign to:
+            </span>
+            <select
+              className="select"
+              style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
+              value={bulkOwnerId}
+              onChange={(e) => setBulkOwnerId(e.target.value)}
+            >
+              <option value="">Unassigned</option>
+              {activeTeam.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.full_name} ({ROLE_LABELS[m.role]})
+                </option>
+              ))}
+            </select>
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 12,
+                fontWeight: 600,
+                color: 'var(--ink-2)',
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={bulkIncludeOpps}
+                onChange={(e) => setBulkIncludeOpps(e.target.checked)}
+              />
+              Also assign linked opportunities
+            </label>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={bulkBusy}
+              onClick={handleBulkAssign}
+            >
+              <UserCheck size={13} /> {bulkBusy ? 'Saving…' : 'Assign Selected'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={bulkBusy}
+              onClick={handleBulkDelete}
+            >
+              <Trash2 size={13} /> Delete Selected ({selectedIds.length})
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Companies Table */}
       <section className="card">
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
+                {canAssign && (
+                  <th style={{ width: 38 }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all companies"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAll}
+                    />
+                  </th>
+                )}
                 <th>Company, Priority &amp; Funding</th>
                 <th>ACES Fit, Signal &amp; Pilot Offer</th>
                 <th>Owner</th>
@@ -855,7 +1016,7 @@ export default function CompaniesView({
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
+                  <td colSpan={canAssign ? 7 : 6} style={{ textAlign: 'center', padding: 32, color: 'var(--muted)' }}>
                     No companies match your filters. Add manually, batch import a CSV, or scrape a URL.
                   </td>
                 </tr>
@@ -866,13 +1027,25 @@ export default function CompaniesView({
                   const cOpps = opportunities.filter((o) => o.company_id === c.id);
                   const latest = latestOutreachByCompany.get(c.id);
                   const latestBy = latest?.logged_by ? teamMap.get(latest.logged_by) : null;
+                  const isSelected = selectedSet.has(c.id);
 
                   return (
                     <tr
                       key={c.id}
                       className="clickable"
+                      style={isSelected ? { background: 'var(--blue-soft)' } : undefined}
                       onClick={() => onOpenCompany(c.id)}
                     >
+                      {canAssign && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select company ${c.name}`}
+                            checked={isSelected}
+                            onChange={() => toggleSelect(c.id)}
+                          />
+                        </td>
+                      )}
                       <td style={{ minWidth: 210 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           {c.priority && (
@@ -937,8 +1110,25 @@ export default function CompaniesView({
                           </div>
                         )}
                       </td>
-                      <td>
-                        {owner ? (
+                      <td onClick={(e) => canAssign && e.stopPropagation()}>
+                        {canAssign ? (
+                          <select
+                            aria-label={`Assign owner for ${c.name}`}
+                            className="select"
+                            style={{ padding: '5px 8px', fontSize: 12.5, width: 195 }}
+                            value={c.owner_id || ''}
+                            onChange={(e) =>
+                              onUpdateCompanyOwner(c.id, e.target.value || null)
+                            }
+                          >
+                            <option value="">Unassigned</option>
+                            {activeTeam.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.full_name} ({ROLE_LABELS[m.role]})
+                              </option>
+                            ))}
+                          </select>
+                        ) : owner ? (
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
                             <span className="avatar avatar-sm">
                               {owner.full_name.slice(0, 2).toUpperCase()}
@@ -1220,13 +1410,11 @@ export default function CompaniesView({
                       value={ownerId}
                       onChange={(e) => setOwnerId(e.target.value)}
                     >
-                      {team
-                        .filter((m) => m.active)
-                        .map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.full_name} ({m.role})
-                          </option>
-                        ))}
+                      {activeTeam.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name} ({ROLE_LABELS[m.role]})
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -1921,13 +2109,11 @@ export default function CompaniesView({
                         value={batchOwnerId}
                         onChange={(e) => setBatchOwnerId(e.target.value)}
                       >
-                        {team
-                          .filter((m) => m.active)
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.full_name}
-                            </option>
-                          ))}
+                        {activeTeam.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.full_name} ({ROLE_LABELS[m.role]})
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>

@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
+import { canAssignLeads } from '@/lib/auth';
 import { db } from '@/lib/db';
 import type { OutreachLog } from '@/lib/types';
 
@@ -23,11 +24,16 @@ export async function POST(req: NextRequest) {
       body.subject?.trim() ||
       `Outreach via ${body.channel}`;
 
+    const assignedOwner =
+      body.logged_by !== undefined && canAssignLeads(user)
+        ? body.logged_by || null
+        : user.id;
+
     const log = await db.createOutreachLog({
       company_id: body.company_id,
       opportunity_id: body.opportunity_id || null,
       contact_id: body.contact_id || null,
-      logged_by: user.id,
+      logged_by: assignedOwner,
       channel: body.channel,
       subject: (body.subject || '').trim(),
       body: (body.body || '').trim(),
