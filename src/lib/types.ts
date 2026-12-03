@@ -214,6 +214,7 @@ export interface SafeWorkspaceSettings
   has_firecrawl_key: boolean;
   firecrawl_key_source: 'workspace' | 'env' | 'none';
   firecrawl_key_preview: string;
+  shared_keys_persisted: boolean;
 }
 
 export interface WorkspacePayload {

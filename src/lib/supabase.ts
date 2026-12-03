@@ -7,6 +7,10 @@ export function isSupabaseConfigured(): boolean {
   );
 }
 
+export function hasSupabaseServiceRole(): boolean {
+  return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+
 export function isGoogleAuthConfigured(): boolean {
   const flag = process.env.NEXT_PUBLIC_GOOGLE_AUTH_ENABLED;
   if (flag === 'false') return false;

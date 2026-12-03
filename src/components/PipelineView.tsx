@@ -38,6 +38,7 @@ interface PipelineViewProps {
   opportunities: Opportunity[];
   staleStageDays: number;
   onOpenCompany: (companyId: string) => void;
+  onGoToCompanies: () => void;
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
@@ -50,6 +51,7 @@ export default function PipelineView({
   opportunities,
   staleStageDays,
   onOpenCompany,
+  onGoToCompanies,
   onOpenComposer,
   onCreateOpportunity,
   onUpdateOpportunity,
@@ -59,6 +61,7 @@ export default function PipelineView({
   const [ownerFilter, setOwnerFilter] = useState('all');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [showNewModal, setShowNewModal] = useState(false);
+  const [showGuide, setShowGuide] = useState(true);
 
   // New Opportunity form
   const [companyId, setCompanyId] = useState(companies[0]?.id || '');
@@ -148,7 +151,14 @@ export default function PipelineView({
           </h2>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowGuide((v) => !v)}
+          >
+            {showGuide ? 'Hide Guide' : 'Pipeline Guide'}
+          </button>
           <div className="tabs">
             <button
               type="button"
@@ -178,6 +188,55 @@ export default function PipelineView({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Guidance Prompt for Adding Companies, People & Deals */}
+      {showGuide && (
+        <div
+          className="banner"
+          style={{
+            marginBottom: 16,
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 260, fontSize: 13 }}>
+            <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 4 }}>
+              How to add companies, people &amp; deals to the pipeline
+            </strong>
+            <div>
+              <strong>1. Company &amp; People first:</strong> Add new companies + decision-makers
+              (Founders, CTO, Head of Data) in <strong>Companies</strong> via manual form,{' '}
+              <strong>Batch Import CSV</strong>, or <strong>Scrape Web / IG / FB</strong>. Click any
+              company name on a card to add more contacts.
+            </div>
+            <div style={{ marginTop: 3 }}>
+              <strong>2. Open Opportunities:</strong> Click <strong>New Opportunity</strong> for
+              each project (one company can hold multiple deals). Always set an{' '}
+              <strong>Owner</strong> and a <strong>dated Next Action</strong> so it automatically
+              surfaces in <strong>My Work</strong>.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onGoToCompanies}
+            >
+              + Add Company &amp; People →
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setShowGuide(false)}
+              title="Dismiss guide"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="filter-bar">
@@ -511,7 +570,20 @@ export default function PipelineView({
 
                 <div className="form-grid">
                   <div className="field col-span-2">
-                    <label>Company *</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <label>Company *</label>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={() => {
+                          setShowNewModal(false);
+                          onGoToCompanies();
+                        }}
+                      >
+                        + Company not listed? Add company &amp; contacts →
+                      </button>
+                    </div>
                     <select
                       className="select"
                       required
@@ -525,6 +597,11 @@ export default function PipelineView({
                         </option>
                       ))}
                     </select>
+                    <span className="hint">
+                      Tip: Name the specific project or pilot (e.g., &ldquo;48-hr 500-clip Video QA
+                      Pilot&rdquo;) and set a dated next action so it lands in your daily My Work
+                      queue.
+                    </span>
                   </div>
 
                   <div className="field col-span-2">

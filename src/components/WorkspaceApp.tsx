@@ -399,6 +399,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               opportunities={data.opportunities}
               staleStageDays={data.settings.stale_stage_days}
               onOpenCompany={setDrawerCompanyId}
+              onGoToCompanies={() => navTo('companies')}
               onOpenComposer={openComposer}
               onCreateOpportunity={async (payload) => {
                 await apiMutate('/api/opportunities', 'POST', payload);

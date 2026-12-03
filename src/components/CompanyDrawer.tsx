@@ -561,8 +561,13 @@ export default function CompanyDrawer({
             )}
 
             {companyContacts.length === 0 ? (
-              <div style={{ padding: 16, color: 'var(--muted)', fontSize: 13 }}>
-                No decision-makers added yet.
+              <div style={{ padding: 16, fontSize: 13, color: 'var(--muted)' }}>
+                <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 3 }}>
+                  No decision-makers added yet
+                </strong>
+                Click <strong>Add Contact</strong> above to record key people (Founder, CTO, Head of
+                ML/Data) with their work email, LinkedIn, or WhatsApp so teammates know who to reach
+                out to and can coordinate before contacting.
               </div>
             ) : (
               <div>
@@ -716,8 +721,13 @@ export default function CompanyDrawer({
             )}
 
             {companyOpps.length === 0 ? (
-              <div style={{ padding: 16, color: 'var(--muted)', fontSize: 13 }}>
-                No opportunities tracked yet for this company.
+              <div style={{ padding: 16, fontSize: 13, color: 'var(--muted)' }}>
+                <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 3 }}>
+                  No opportunities tracked yet
+                </strong>
+                Click <strong>Add Opportunity</strong> above to open a project in the pipeline. One
+                company can have multiple opportunities (e.g., an Annotation Pilot + a Model Eval
+                contract) with separate owners, values, and dated next actions.
               </div>
             ) : (
               <div>

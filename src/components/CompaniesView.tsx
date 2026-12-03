@@ -118,6 +118,7 @@ export default function CompaniesView({
   const [showAddModal, setShowAddModal] = useState(false);
   const [showScrapeModal, setShowScrapeModal] = useState(false);
   const [showCsvModal, setShowCsvModal] = useState(false);
+  const [showGuide, setShowGuide] = useState(true);
 
   // Add Company manual form
   const [name, setName] = useState('');
@@ -394,6 +395,49 @@ export default function CompaniesView({
     setShowAddModal(true);
   }
 
+  function transferManualScrapeFallback() {
+    resetManualForm();
+    const raw = scrapeUrl.trim();
+    const cleanHandle = raw
+      .replace(/^https?:\/\/(www\.)?(instagram\.com|facebook\.com|fb\.com)\//i, '')
+      .replace(/^@/, '')
+      .split(/[/?#]/)[0];
+
+    if (scrapePlatform === 'instagram') {
+      const igUrl = raw.includes('instagram.com')
+        ? raw
+        : cleanHandle
+          ? `https://www.instagram.com/${cleanHandle}/`
+          : '';
+      setName(cleanHandle || '');
+      setInstagramUrl(igUrl);
+      setSource('Instagram');
+      setSourceUrl(igUrl);
+    } else if (scrapePlatform === 'facebook') {
+      const fbUrl = raw.includes('facebook.com') || raw.includes('fb.com')
+        ? raw
+        : cleanHandle
+          ? `https://www.facebook.com/${cleanHandle}`
+          : '';
+      setName(cleanHandle || '');
+      setFacebookUrl(fbUrl);
+      setSource('Facebook');
+      setSourceUrl(fbUrl);
+    } else {
+      const domain = normalizeDomain(raw);
+      setName(domain ? domain.split('.')[0] : '');
+      setWebsite(raw);
+      setSource('Web Scraper');
+      setSourceUrl(raw);
+    }
+
+    if (scrapePastedText.trim()) {
+      setBuyingSignal(scrapePastedText.trim());
+    }
+    setShowScrapeModal(false);
+    setShowAddModal(true);
+  }
+
   function loadCsvFile(file: File) {
     setCsvFilename(file.name);
     const reader = new FileReader();
@@ -630,6 +674,13 @@ export default function CompaniesView({
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowGuide((v) => !v)}
+          >
+            {showGuide ? 'Hide Guide' : 'Intake Guide'}
+          </button>
+          <button
+            type="button"
             className="btn btn-secondary"
             onClick={() => {
               setScrapeErr('');
@@ -664,6 +715,50 @@ export default function CompaniesView({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Guidance Prompt: Adding Companies, People & Pipeline Deals */}
+      {showGuide && (
+        <div
+          className="banner"
+          style={{
+            marginBottom: 16,
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 12,
+          }}
+        >
+          <div style={{ flex: 1, fontSize: 13 }}>
+            <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 4 }}>
+              Quick Guide: Adding Companies, People &amp; Pipeline Opportunities
+            </strong>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: 4 }}>
+              <div>
+                <strong>1. Add Company:</strong> Click <strong>Add Company</strong>,{' '}
+                <strong>Batch Import CSV</strong> (12-column master list), or{' '}
+                <strong>Scrape Web / IG / FB</strong>. Duplicate domains are flagged automatically.
+              </div>
+              <div>
+                <strong>2. Add People (Decision-Makers):</strong> Enter the primary contact right in
+                the Add Company form — or click any company row to open its drawer and add unlimited
+                Founders, CTOs, or Heads of Data with email, LinkedIn, or WhatsApp.
+              </div>
+              <div>
+                <strong>3. Put in Pipeline:</strong> Keep <em>&ldquo;Open initial pipeline
+                opportunity&rdquo;</em> checked (or add multiple projects per company inside the
+                drawer) with an Owner and dated Next Action.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowGuide(false)}
+            title="Dismiss guide"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <div className="filter-bar">
@@ -1554,19 +1649,30 @@ export default function CompaniesView({
                 </div>
               )}
             </div>
-            <div className="modal-foot">
+            <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
               <button type="button" className="btn btn-ghost" onClick={() => setShowScrapeModal(false)}>
                 Close
               </button>
-              {scrapedResult && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={transferScrapedToForm}
-                >
-                  Review &amp; Save to Prospects →
-                </button>
-              )}
+              <div style={{ display: 'flex', gap: 8 }}>
+                {!scrapedResult && (scrapeUrl.trim() || scrapePastedText.trim()) && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={transferManualScrapeFallback}
+                  >
+                    Save Manually Without API →
+                  </button>
+                )}
+                {scrapedResult && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={transferScrapedToForm}
+                  >
+                    Review &amp; Save to Prospects →
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

@@ -391,18 +391,43 @@ export default function SettingsView({
 
       {/* Gemini API & Workspace Settings Form */}
       <section className="card card-pad" style={{ marginBottom: 18 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
           <h3 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <KeyRound size={16} style={{ color: 'var(--blue)' }} /> Gemini API Key &amp; Auto-Synced Models
+            <KeyRound size={16} style={{ color: 'var(--blue)' }} /> Shared Workspace API Keys &amp; Pipeline Rules
           </h3>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="pill pill-blue" style={{ fontSize: 11 }}>
+              Shared with all ACES team members
+            </span>
             {modelsSyncedLive && (
               <span className="pill pill-ok mono" style={{ fontSize: 11 }}>
                 {availableModels.length} live models detected
               </span>
             )}
-            {!isAdmin && <span className="pill">Admin only</span>}
+            {!isAdmin && <span className="pill">Admin edits · All roles use</span>}
           </div>
+        </div>
+
+        <div className={`banner ${storageMode === 'supabase' && !settings.shared_keys_persisted ? 'banner-warn' : 'banner-ok'}`} style={{ marginBottom: 14 }}>
+          <span>
+            {storageMode === 'supabase' && !settings.shared_keys_persisted ? (
+              <>
+                <strong>Action needed for team-wide key saving:</strong> Add{' '}
+                <code className="mono">SUPABASE_SERVICE_ROLE_KEY</code> in Vercel /{' '}
+                <code className="mono">.env.local</code> so keys saved here persist in Supabase for
+                every team member.
+              </>
+            ) : (
+              <>
+                <strong>Shared for everyone:</strong> Once saved here (or set in Vercel environment
+                variables), every signed-in <span className="mono">@{settings.allowed_domain}</span>{' '}
+                and invited teammate automatically uses these keys server-side for Gemini outreach,
+                discovery scans, and scraping — without exposing secrets in the browser.{' '}
+                <strong>Every API below is optional:</strong> you can save any single key even if
+                the other APIs are left blank.
+              </>
+            )}
+          </span>
         </div>
 
         <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

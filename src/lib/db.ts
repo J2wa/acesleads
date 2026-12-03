@@ -93,6 +93,7 @@ export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettin
     has_firecrawl_key: firecrawl.has,
     firecrawl_key_source: firecrawl.source,
     firecrawl_key_preview: firecrawl.preview,
+    shared_keys_persisted: hasSupabaseServiceRole(),
   };
 }
 
@@ -309,8 +310,33 @@ export const db = {
         .insert(payload)
         .select('*')
         .single();
-      if (error) throw new Error(error.message);
-      return data as Company;
+      if (!error) return data as Company;
+
+      // Graceful fallback if optional migration columns (002/003) are not yet applied in Supabase
+      if (/column|schema cache/i.test(error.message)) {
+        const legacyPayload = {
+          name: payload.name,
+          website: payload.website,
+          domain: payload.domain,
+          industry: payload.industry,
+          region: payload.region,
+          company_size: payload.company_size,
+          source: payload.source,
+          source_url: payload.source_url,
+          date_found: payload.date_found,
+          buying_signal: payload.buying_signal,
+          proposed_pitch: payload.proposed_pitch,
+          service_fit: payload.service_fit,
+          fit_tier: payload.fit_tier,
+          owner_id: payload.owner_id,
+          notes: payload.notes,
+          created_by: payload.created_by,
+        };
+        const retry = await sb.from('companies').insert(legacyPayload).select('*').single();
+        if (retry.error) throw new Error(retry.error.message);
+        return retry.data as Company;
+      }
+      throw new Error(error.message);
     }
 
     const store = readLocalDb();
@@ -991,8 +1017,28 @@ export const db = {
         .upsert(merged, { onConflict: 'id' })
         .select('*')
         .single();
-      if (error) throw new Error(error.message);
-      return data as WorkspaceSettings;
+      if (!error) return data as WorkspaceSettings;
+
+      // Graceful fallback if social API columns (migration 003) are not yet applied in Supabase
+      if (/column|schema cache/i.test(error.message)) {
+        const coreMerged = {
+          id: 1,
+          gemini_api_key: merged.gemini_api_key,
+          gemini_model: merged.gemini_model,
+          stale_stage_days: merged.stale_stage_days,
+          allowed_domain: merged.allowed_domain,
+          updated_by: merged.updated_by,
+          updated_at: merged.updated_at,
+        };
+        const retry = await sb
+          .from('workspace_settings')
+          .upsert(coreMerged, { onConflict: 'id' })
+          .select('*')
+          .single();
+        if (retry.error) throw new Error(retry.error.message);
+        return retry.data as WorkspaceSettings;
+      }
+      throw new Error(error.message);
     }
 
     const store = readLocalDb();
