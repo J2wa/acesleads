@@ -82,6 +82,19 @@ export default function SettingsView({
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState('');
   const [modelsSyncedLive, setModelsSyncedLive] = useState(false);
+
+  // Social & Web Scraping API keys (Free-First)
+  const [metaToken, setMetaToken] = useState('');
+  const [metaIgId, setMetaIgId] = useState(settings.meta_ig_business_id || '');
+  const [apifyKey, setApifyKey] = useState('');
+  const [firecrawlKey, setFirecrawlKey] = useState('');
+  const [testingProvider, setTestingProvider] = useState<string | null>(null);
+  const [socialTestResult, setSocialTestResult] = useState<{
+    provider: string;
+    ok: boolean;
+    msg: string;
+  } | null>(null);
+
   const [staleDays, setStaleDays] = useState(String(settings.stale_stage_days || 10));
   const [allowedDomain, setAllowedDomain] = useState(settings.allowed_domain || 'acesintelligence.xyz');
   const [savingSettings, setSavingSettings] = useState(false);
@@ -214,11 +227,18 @@ export default function SettingsView({
       await onUpdateSettings({
         ...(submittedKey ? { gemini_api_key: submittedKey } : {}),
         gemini_model: geminiModel,
+        ...(metaToken.trim() ? { meta_access_token: metaToken.trim() } : {}),
+        meta_ig_business_id: metaIgId.trim(),
+        ...(apifyKey.trim() ? { apify_api_key: apifyKey.trim() } : {}),
+        ...(firecrawlKey.trim() ? { firecrawl_api_key: firecrawlKey.trim() } : {}),
         stale_stage_days: Number(staleDays || 10),
         allowed_domain: allowedDomain.trim(),
       });
       setGeminiKey('');
-      onToast('Saved workspace & Gemini AI settings.');
+      setMetaToken('');
+      setApifyKey('');
+      setFirecrawlKey('');
+      onToast('Saved workspace, Gemini AI, and social scraping settings.');
       if (submittedKey) {
         fetchModelsForKey(submittedKey, true);
       }
@@ -226,6 +246,46 @@ export default function SettingsView({
       onToast(err instanceof Error ? err.message : 'Failed to save settings.', true);
     } finally {
       setSavingSettings(false);
+    }
+  }
+
+  async function handleTestSocialProvider(provider: 'meta' | 'apify' | 'firecrawl') {
+    setTestingProvider(provider);
+    setSocialTestResult(null);
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          meta_access_token: metaToken.trim() || undefined,
+          meta_ig_business_id: metaIgId.trim() || undefined,
+          apify_api_key: apifyKey.trim() || undefined,
+          firecrawl_api_key: firecrawlKey.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setSocialTestResult({
+          provider,
+          ok: false,
+          msg: json.error || `${provider} connection test failed.`,
+        });
+      } else {
+        setSocialTestResult({
+          provider,
+          ok: true,
+          msg: json.reply || `${provider} connected successfully.`,
+        });
+      }
+    } catch {
+      setSocialTestResult({
+        provider,
+        ok: false,
+        msg: `Network error testing ${provider}.`,
+      });
+    } finally {
+      setTestingProvider(null);
     }
   }
 
@@ -441,6 +501,158 @@ export default function SettingsView({
                 onChange={(e) => setStaleDays(e.target.value)}
               />
             </div>
+          </div>
+
+          {/* Instagram & Facebook Scraping APIs — Free-First Waterfall */}
+          <div
+            style={{
+              marginTop: 6,
+              paddingTop: 16,
+              borderTop: '1px solid var(--line)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <p className="kicker">INSTAGRAM &amp; FACEBOOK SCRAPING APIS (FREE-FIRST WATERFALL)</p>
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 3 }}>
+                  Auto mode runs free sources first: <strong>1) Meta Graph API (Free)</strong> →{' '}
+                  <strong>2) Gemini Search Grounding (Free w/ Gemini key)</strong> →{' '}
+                  <strong>3) Apify ($5/mo Free Tier)</strong> →{' '}
+                  <strong>4) Firecrawl (500 Free Credits)</strong> →{' '}
+                  <strong>5) Linked Website Crawl &amp; Bio Paste (Always Free)</strong>.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <span className={`pill ${settings.has_meta_token ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                  Meta: {settings.has_meta_token ? 'Connected' : 'Not set'}
+                </span>
+                <span className={`pill ${settings.has_apify_key ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                  Apify: {settings.has_apify_key ? 'Connected' : 'Not set'}
+                </span>
+                <span className={`pill ${settings.has_firecrawl_key ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                  Firecrawl: {settings.has_firecrawl_key ? 'Connected' : 'Not set'}
+                </span>
+              </div>
+            </div>
+
+            <div className="form-grid">
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label>Meta Graph Access Token (100% Free)</label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                    disabled={testingProvider === 'meta'}
+                    onClick={() => handleTestSocialProvider('meta')}
+                  >
+                    {testingProvider === 'meta' ? 'Testing…' : 'Test Meta'}
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  className="input"
+                  disabled={!isAdmin}
+                  placeholder={
+                    settings.has_meta_token
+                      ? `Current token ${settings.meta_token_preview} (paste to replace)`
+                      : 'EAA… (Meta Developer App long-lived token)'
+                  }
+                  value={metaToken}
+                  onChange={(e) => setMetaToken(e.target.value)}
+                />
+                <span className="hint">
+                  Official Meta Graph API for public Instagram Business Discovery &amp; Facebook Pages.
+                </span>
+              </div>
+
+              <div className="field">
+                <label>Meta Instagram Business Account ID (Optional)</label>
+                <input
+                  className="input mono"
+                  disabled={!isAdmin}
+                  placeholder="e.g. 17841400000000000"
+                  value={metaIgId}
+                  onChange={(e) => setMetaIgId(e.target.value)}
+                />
+                <span className="hint">
+                  Required by Meta Graph for looking up other public IG Business/Creator handles.
+                </span>
+              </div>
+
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label>Apify API Token ($5/mo Free Tier)</label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                    disabled={testingProvider === 'apify'}
+                    onClick={() => handleTestSocialProvider('apify')}
+                  >
+                    {testingProvider === 'apify' ? 'Testing…' : 'Test Apify'}
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  className="input"
+                  disabled={!isAdmin}
+                  placeholder={
+                    settings.has_apify_key
+                      ? `Current token ${settings.apify_key_preview} (paste to replace)`
+                      : 'apify_api_… (from console.apify.com)'
+                  }
+                  value={apifyKey}
+                  onChange={(e) => setApifyKey(e.target.value)}
+                />
+                <span className="hint">
+                  Runs official Apify Instagram Profile &amp; Facebook Pages scrapers (emails, phones, bios, posts).
+                </span>
+              </div>
+
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label>Firecrawl API Key (500 Free Credits)</label>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5 }}
+                    disabled={testingProvider === 'firecrawl'}
+                    onClick={() => handleTestSocialProvider('firecrawl')}
+                  >
+                    {testingProvider === 'firecrawl' ? 'Testing…' : 'Test Firecrawl'}
+                  </button>
+                </div>
+                <input
+                  type="password"
+                  className="input"
+                  disabled={!isAdmin}
+                  placeholder={
+                    settings.has_firecrawl_key
+                      ? `Current key ${settings.firecrawl_key_preview} (paste to replace)`
+                      : 'fc-… (from firecrawl.dev)'
+                  }
+                  value={firecrawlKey}
+                  onChange={(e) => setFirecrawlKey(e.target.value)}
+                />
+                <span className="hint">
+                  Fallback for JS-heavy company sites and public pages when direct HTML crawl is blocked.
+                </span>
+              </div>
+            </div>
+
+            {socialTestResult && (
+              <div className={`banner ${socialTestResult.ok ? 'banner-ok' : 'banner-danger'}`}>
+                <CheckCircle2 size={15} />
+                <span>
+                  <strong style={{ textTransform: 'capitalize' }}>{socialTestResult.provider}:</strong>{' '}
+                  {socialTestResult.msg}
+                </span>
+              </div>
+            )}
           </div>
 
           {modelsError && (

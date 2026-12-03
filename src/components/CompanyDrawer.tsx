@@ -75,6 +75,8 @@ export default function CompanyDrawer({
   const [recentFunding, setRecentFunding] = useState(company?.recent_funding || '');
   const [fundingDate, setFundingDate] = useState(company?.funding_date || '');
   const [outreachWave, setOutreachWave] = useState(company?.outreach_wave || '');
+  const [instagramUrl, setInstagramUrl] = useState(company?.instagram_url || '');
+  const [facebookUrl, setFacebookUrl] = useState(company?.facebook_url || '');
   const [ownerId, setOwnerId] = useState(company?.owner_id || '');
   const [notes, setNotes] = useState(company?.notes || '');
   const [savingCompany, setSavingCompany] = useState(false);
@@ -125,6 +127,8 @@ export default function CompanyDrawer({
         recent_funding: recentFunding.trim(),
         funding_date: fundingDate.trim(),
         outreach_wave: outreachWave.trim(),
+        instagram_url: instagramUrl.trim(),
+        facebook_url: facebookUrl.trim(),
         ...(canAssign ? { owner_id: ownerId || null } : {}),
         notes,
       });
@@ -212,6 +216,28 @@ export default function CompanyDrawer({
                   style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                 >
                   {company.domain || company.website} <ExternalLink size={12} />
+                </a>
+              )}
+              {company.instagram_url && (
+                <a
+                  href={company.instagram_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pill"
+                  style={{ color: 'var(--blue)', fontSize: 11.5 }}
+                >
+                  Instagram ↗
+                </a>
+              )}
+              {company.facebook_url && (
+                <a
+                  href={company.facebook_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pill"
+                  style={{ color: 'var(--blue)', fontSize: 11.5 }}
+                >
+                  Facebook ↗
                 </a>
               )}
               {company.industry && <span>{company.industry}</span>}
@@ -384,6 +410,29 @@ export default function CompanyDrawer({
                     placeholder="e.g. Week 1 (Dec 2-6)"
                     value={outreachWave}
                     onChange={(e) => setOutreachWave(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="form-grid">
+                <div className="field">
+                  <label>Instagram URL</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="https://www.instagram.com/..."
+                    value={instagramUrl}
+                    onChange={(e) => setInstagramUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Facebook URL</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="https://www.facebook.com/..."
+                    value={facebookUrl}
+                    onChange={(e) => setFacebookUrl(e.target.value)}
                   />
                 </div>
               </div>

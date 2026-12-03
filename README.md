@@ -40,7 +40,7 @@ Without Supabase credentials configured yet, ACES Leads starts in **Local Previe
 
 ### 2. Connect Supabase (Production Backend)
 1. Create a Supabase project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor** in Supabase and run [`supabase/schema.sql`](./supabase/schema.sql) (or if upgrading an existing database, run [`supabase/migrations/002_pipeline_batch_fields.sql`](./supabase/migrations/002_pipeline_batch_fields.sql)).
+2. Open **SQL Editor** in Supabase and run [`supabase/schema.sql`](./supabase/schema.sql) (or if upgrading an existing database, run [`supabase/migrations/002_pipeline_batch_fields.sql`](./supabase/migrations/002_pipeline_batch_fields.sql) and [`supabase/migrations/003_social_scraping_apis.sql`](./supabase/migrations/003_social_scraping_apis.sql)).
 3. Copy your project credentials into `.env.local` (or Vercel Environment Variables):
    - `NEXT_PUBLIC_SUPABASE_URL`
    - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
@@ -49,10 +49,13 @@ Without Supabase credentials configured yet, ACES Leads starts in **Local Previe
    - In Supabase Dashboard → **Authentication → Providers → Google**, enable Google OAuth.
    - Add `https://leads.acesintelligence.xyz/auth/callback` (and `http://localhost:3000/auth/callback`) to **Redirect URLs**.
 
-### 3. Configure Gemini API Key & Auto-Synced Models
-Either:
-- Set `GEMINI_API_KEY` in Vercel / `.env.local`, **or**
-- Sign in as an Admin → **Team & Settings → Gemini API Key**, paste your Google AI Studio key (which automatically loads all available models for that key), select your model, and click **Test Gemini Connection**.
+### 3. Configure Gemini AI & Free-First Instagram/Facebook Scraping APIs
+All keys can be saved either in **Team & Settings** (Admin) or via Vercel Environment Variables:
+- **Gemini API Key (`GEMINI_API_KEY`)**: Auto-syncs all available Gemini models for your key and powers outreach generation, website qualification, AND **free Google Search Grounding** for public Instagram/Facebook pages.
+- **Official Meta Graph API (`META_ACCESS_TOKEN` + `META_IG_BUSINESS_ID`) — 100% Free**: Enables official Instagram Business Discovery & Facebook Page lookups.
+- **Apify API Token (`APIFY_API_TOKEN`) — Free $5/mo tier**: Runs `apify/instagram-profile-scraper` and `apify/facebook-pages-scraper` to pull bios, public emails, phones, websites, and recent posts.
+- **Firecrawl API Key (`FIRECRAWL_API_KEY`) — Free 500 credits**: Fallback for JS-heavy company sites and public pages.
+- **Zero-Key Bio / About Paste — Always Free**: Paste public IG/FB Bio or About text directly in the scraper modal for instant email, WhatsApp, and website extraction.
 
 ### 4. Deploy to Vercel & Custom Domain
 1. Import `J2wa/acesleads` in Vercel.

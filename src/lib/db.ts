@@ -55,15 +55,23 @@ function maskApiKey(key?: string | null): string {
   return `${key.slice(0, 6)}••••${key.slice(-4)}`;
 }
 
+function resolveKeyInfo(wsVal?: string | null, envVal?: string | null) {
+  const ws = (wsVal || '').trim();
+  const env = (envVal || '').trim();
+  const effective = ws || env;
+  const source: 'workspace' | 'env' | 'none' = ws ? 'workspace' : env ? 'env' : 'none';
+  return {
+    has: Boolean(effective),
+    source,
+    preview: maskApiKey(effective),
+  };
+}
+
 export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettings {
-  const wsKey = (settings.gemini_api_key || '').trim();
-  const envKey = (process.env.GEMINI_API_KEY || '').trim();
-  const effectiveKey = wsKey || envKey;
-  const source: SafeWorkspaceSettings['gemini_key_source'] = wsKey
-    ? 'workspace'
-    : envKey
-      ? 'env'
-      : 'none';
+  const gemini = resolveKeyInfo(settings.gemini_api_key, process.env.GEMINI_API_KEY);
+  const meta = resolveKeyInfo(settings.meta_access_token, process.env.META_ACCESS_TOKEN);
+  const apify = resolveKeyInfo(settings.apify_api_key, process.env.APIFY_API_TOKEN);
+  const firecrawl = resolveKeyInfo(settings.firecrawl_api_key, process.env.FIRECRAWL_API_KEY);
 
   return {
     id: settings.id,
@@ -72,9 +80,19 @@ export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettin
     allowed_domain: settings.allowed_domain || process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
     updated_by: settings.updated_by,
     updated_at: settings.updated_at,
-    has_gemini_key: Boolean(effectiveKey),
-    gemini_key_source: source,
-    gemini_key_preview: maskApiKey(effectiveKey),
+    has_gemini_key: gemini.has,
+    gemini_key_source: gemini.source,
+    gemini_key_preview: gemini.preview,
+    has_meta_token: meta.has,
+    meta_token_source: meta.source,
+    meta_token_preview: meta.preview,
+    meta_ig_business_id: (settings.meta_ig_business_id || process.env.META_IG_BUSINESS_ID || '').trim(),
+    has_apify_key: apify.has,
+    apify_key_source: apify.source,
+    apify_key_preview: apify.preview,
+    has_firecrawl_key: firecrawl.has,
+    firecrawl_key_source: firecrawl.source,
+    firecrawl_key_preview: firecrawl.preview,
   };
 }
 
@@ -925,7 +943,20 @@ export const db = {
   },
 
   async updateSettings(
-    patch: Partial<Pick<WorkspaceSettings, 'gemini_api_key' | 'gemini_model' | 'stale_stage_days' | 'allowed_domain' | 'updated_by'>>
+    patch: Partial<
+      Pick<
+        WorkspaceSettings,
+        | 'gemini_api_key'
+        | 'gemini_model'
+        | 'apify_api_key'
+        | 'meta_access_token'
+        | 'meta_ig_business_id'
+        | 'firecrawl_api_key'
+        | 'stale_stage_days'
+        | 'allowed_domain'
+        | 'updated_by'
+      >
+    >
   ): Promise<WorkspaceSettings> {
     const now = new Date().toISOString();
     const sb = getSupabaseAdmin();
@@ -936,6 +967,20 @@ export const db = {
         gemini_api_key:
           patch.gemini_api_key !== undefined ? patch.gemini_api_key : current.gemini_api_key,
         gemini_model: patch.gemini_model || current.gemini_model || 'gemini-2.5-flash',
+        apify_api_key:
+          patch.apify_api_key !== undefined ? patch.apify_api_key : current.apify_api_key || '',
+        meta_access_token:
+          patch.meta_access_token !== undefined
+            ? patch.meta_access_token
+            : current.meta_access_token || '',
+        meta_ig_business_id:
+          patch.meta_ig_business_id !== undefined
+            ? patch.meta_ig_business_id
+            : current.meta_ig_business_id || '',
+        firecrawl_api_key:
+          patch.firecrawl_api_key !== undefined
+            ? patch.firecrawl_api_key
+            : current.firecrawl_api_key || '',
         stale_stage_days: patch.stale_stage_days ?? current.stale_stage_days ?? 10,
         allowed_domain: (patch.allowed_domain || current.allowed_domain || 'acesintelligence.xyz').toLowerCase(),
         updated_by: patch.updated_by ?? current.updated_by,
@@ -965,5 +1010,30 @@ export const db = {
     const apiKey = (settings.gemini_api_key || '').trim() || (process.env.GEMINI_API_KEY || '').trim();
     const model = settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
     return { apiKey, model };
+  },
+
+  async getEffectiveScraperConfig(): Promise<{
+    geminiApiKey: string;
+    geminiModel: string;
+    metaAccessToken: string;
+    metaIgBusinessId: string;
+    apifyApiKey: string;
+    firecrawlApiKey: string;
+  }> {
+    const settings = await this.getSettings();
+    return {
+      geminiApiKey:
+        (settings.gemini_api_key || '').trim() || (process.env.GEMINI_API_KEY || '').trim(),
+      geminiModel: settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      metaAccessToken:
+        (settings.meta_access_token || '').trim() || (process.env.META_ACCESS_TOKEN || '').trim(),
+      metaIgBusinessId:
+        (settings.meta_ig_business_id || '').trim() ||
+        (process.env.META_IG_BUSINESS_ID || '').trim(),
+      apifyApiKey:
+        (settings.apify_api_key || '').trim() || (process.env.APIFY_API_TOKEN || '').trim(),
+      firecrawlApiKey:
+        (settings.firecrawl_api_key || '').trim() || (process.env.FIRECRAWL_API_KEY || '').trim(),
+    };
   },
 };

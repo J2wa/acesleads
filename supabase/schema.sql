@@ -41,6 +41,8 @@ create table if not exists public.companies (
   recent_funding text not null default '',
   funding_date text not null default '',
   outreach_wave text not null default '',
+  instagram_url text not null default '',
+  facebook_url text not null default '',
   owner_id uuid references public.team_members(id) on delete set null,
   notes text,
   created_by uuid references public.team_members(id) on delete set null,
@@ -184,11 +186,15 @@ create table if not exists public.csv_imports (
   created_at timestamptz not null default now()
 );
 
--- 9. Workspace Settings (Gemini API Key, Stale Threshold, Allowed Domain)
+-- 9. Workspace Settings (Gemini API Key, Social Scraping APIs, Stale Threshold, Allowed Domain)
 create table if not exists public.workspace_settings (
   id integer primary key default 1 check (id = 1),
   gemini_api_key text,
   gemini_model text not null default 'gemini-2.5-flash',
+  apify_api_key text,
+  meta_access_token text,
+  meta_ig_business_id text,
+  firecrawl_api_key text,
   stale_stage_days integer not null default 10,
   allowed_domain text not null default 'acesintelligence.xyz',
   updated_by uuid references public.team_members(id) on delete set null,

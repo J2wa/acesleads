@@ -69,6 +69,8 @@ export interface Company {
   recent_funding?: string;
   funding_date?: string;
   outreach_wave?: string;
+  instagram_url?: string;
+  facebook_url?: string;
   owner_id: string | null;
   notes: string;
   created_by: string | null;
@@ -184,16 +186,34 @@ export interface WorkspaceSettings {
   id: number;
   gemini_api_key: string;
   gemini_model: string;
+  apify_api_key?: string;
+  meta_access_token?: string;
+  meta_ig_business_id?: string;
+  firecrawl_api_key?: string;
   stale_stage_days: number;
   allowed_domain: string;
   updated_by: string | null;
   updated_at: string;
 }
 
-export interface SafeWorkspaceSettings extends Omit<WorkspaceSettings, 'gemini_api_key'> {
+export interface SafeWorkspaceSettings
+  extends Omit<
+    WorkspaceSettings,
+    'gemini_api_key' | 'apify_api_key' | 'meta_access_token' | 'firecrawl_api_key'
+  > {
   has_gemini_key: boolean;
   gemini_key_source: 'workspace' | 'env' | 'none';
   gemini_key_preview: string;
+  has_meta_token: boolean;
+  meta_token_source: 'workspace' | 'env' | 'none';
+  meta_token_preview: string;
+  meta_ig_business_id: string;
+  has_apify_key: boolean;
+  apify_key_source: 'workspace' | 'env' | 'none';
+  apify_key_preview: string;
+  has_firecrawl_key: boolean;
+  firecrawl_key_source: 'workspace' | 'env' | 'none';
+  firecrawl_key_preview: string;
 }
 
 export interface WorkspacePayload {
@@ -212,9 +232,23 @@ export interface WorkspacePayload {
   settings: SafeWorkspaceSettings;
 }
 
+export type ScrapePlatform = 'website' | 'instagram' | 'facebook';
+
+export type SocialScrapeProviderPreference =
+  | 'auto_free_first'
+  | 'meta_graph'
+  | 'gemini_search'
+  | 'apify'
+  | 'firecrawl'
+  | 'paste_only';
+
 export interface ScrapedWebsiteResult {
   url: string;
   domain: string;
+  platform: ScrapePlatform;
+  instagram_url?: string;
+  facebook_url?: string;
+  external_website?: string;
   company_name: string;
   industry: string;
   region: string;
@@ -231,7 +265,18 @@ export interface ScrapedWebsiteResult {
     role: string;
     email: string;
     linkedin_url?: string;
+    whatsapp?: string;
   }>;
+  social_profile?: {
+    platform: 'instagram' | 'facebook';
+    handle: string;
+    bio: string;
+    category: string;
+    followers_count?: number;
+    recent_posts?: string[];
+  } | null;
+  providers_used: string[];
+  provider_notes: string[];
   raw_excerpt: string;
   pages_fetched: string[];
   used_gemini: boolean;

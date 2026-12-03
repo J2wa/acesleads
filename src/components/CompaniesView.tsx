@@ -42,8 +42,11 @@ import type {
   FitTier,
   Opportunity,
   OutreachLog,
+  SafeWorkspaceSettings,
   ScrapedWebsiteResult,
+  ScrapePlatform,
   ServiceLine,
+  SocialScrapeProviderPreference,
   TeamMember,
 } from '@/lib/types';
 
@@ -55,6 +58,7 @@ interface CompaniesViewProps {
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
   hasGeminiKey: boolean;
+  settings: SafeWorkspaceSettings;
   onOpenCompany: (companyId: string) => void;
   onCreateCompany: (payload: Record<string, unknown>) => Promise<void>;
   onImportCsv: (payload: Record<string, unknown>) => Promise<{
@@ -98,6 +102,7 @@ export default function CompaniesView({
   opportunities,
   outreachLogs,
   hasGeminiKey,
+  settings,
   onOpenCompany,
   onCreateCompany,
   onImportCsv,
@@ -117,6 +122,8 @@ export default function CompaniesView({
   // Add Company manual form
   const [name, setName] = useState('');
   const [website, setWebsite] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [facebookUrl, setFacebookUrl] = useState('');
   const [industry, setIndustry] = useState('');
   const [region, setRegion] = useState('');
   const [priority, setPriority] = useState<'' | 'P0' | 'P1' | 'P2'>('');
@@ -135,14 +142,19 @@ export default function CompaniesView({
   const [contactRole, setContactRole] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactLinkedin, setContactLinkedin] = useState('');
+  const [contactWhatsapp, setContactWhatsapp] = useState('');
   const [alsoCreateOpp, setAlsoCreateOpp] = useState(true);
   const [oppTitle, setOppTitle] = useState('');
   const [oppValue, setOppValue] = useState('25000');
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState('');
 
-  // Scraper state
+  // Web / Instagram / Facebook Scraper state
+  const [scrapePlatform, setScrapePlatform] = useState<ScrapePlatform>('website');
   const [scrapeUrl, setScrapeUrl] = useState('');
+  const [scrapePastedText, setScrapePastedText] = useState('');
+  const [scrapeProvider, setScrapeProvider] =
+    useState<SocialScrapeProviderPreference>('auto_free_first');
   const [scraping, setScraping] = useState(false);
   const [scrapeErr, setScrapeErr] = useState('');
   const [scrapedResult, setScrapedResult] = useState<ScrapedWebsiteResult | null>(null);
@@ -229,6 +241,8 @@ export default function CompaniesView({
   function resetManualForm() {
     setName('');
     setWebsite('');
+    setInstagramUrl('');
+    setFacebookUrl('');
     setIndustry('');
     setRegion('');
     setPriority('');
@@ -247,6 +261,7 @@ export default function CompaniesView({
     setContactRole('');
     setContactEmail('');
     setContactLinkedin('');
+    setContactWhatsapp('');
     setAlsoCreateOpp(true);
     setOppTitle('');
     setOppValue('25000');
@@ -265,6 +280,8 @@ export default function CompaniesView({
       await onCreateCompany({
         name: name.trim(),
         website: website.trim(),
+        instagram_url: instagramUrl.trim(),
+        facebook_url: facebookUrl.trim(),
         industry: industry.trim(),
         region: region.trim(),
         priority,
@@ -280,12 +297,13 @@ export default function CompaniesView({
         fit_tier: fitTier,
         owner_id: canAssign ? ownerId : currentUser.id,
         initial_contact:
-          contactName.trim() || contactEmail.trim()
+          contactName.trim() || contactEmail.trim() || contactWhatsapp.trim()
             ? {
                 full_name: contactName.trim(),
                 role: contactRole.trim(),
                 email: contactEmail.trim(),
                 linkedin_url: contactLinkedin.trim(),
+                whatsapp: contactWhatsapp.trim(),
               }
             : undefined,
         create_opportunity: alsoCreateOpp
@@ -311,7 +329,7 @@ export default function CompaniesView({
 
   async function handleRunScrape(e: React.FormEvent) {
     e.preventDefault();
-    if (!scrapeUrl.trim()) return;
+    if (!scrapeUrl.trim() && !scrapePastedText.trim()) return;
     setScrapeErr('');
     setScrapedResult(null);
     setScraping(true);
@@ -319,7 +337,12 @@ export default function CompaniesView({
       const res = await fetch('/api/ai/scrape', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: scrapeUrl.trim() }),
+        body: JSON.stringify({
+          url: scrapeUrl.trim(),
+          platform: scrapePlatform,
+          pastedText: scrapePastedText.trim() || undefined,
+          providerPreference: scrapeProvider,
+        }),
       });
       const json = await res.json();
       if (!res.ok) {
@@ -328,7 +351,7 @@ export default function CompaniesView({
       }
       setScrapedResult(json.result as ScrapedWebsiteResult);
     } catch {
-      setScrapeErr('Network error while scraping URL.');
+      setScrapeErr('Network error while extracting lead data.');
     } finally {
       setScraping(false);
     }
@@ -337,10 +360,21 @@ export default function CompaniesView({
   function transferScrapedToForm() {
     if (!scrapedResult) return;
     setName(scrapedResult.company_name);
-    setWebsite(`https://${scrapedResult.domain}`);
+    setWebsite(
+      scrapedResult.external_website ||
+        (scrapedResult.domain ? `https://${scrapedResult.domain}` : '')
+    );
+    setInstagramUrl(scrapedResult.instagram_url || '');
+    setFacebookUrl(scrapedResult.facebook_url || '');
     setIndustry(scrapedResult.industry);
     setRegion(scrapedResult.region);
-    setSource('Web Scraper');
+    setSource(
+      scrapedResult.platform === 'instagram'
+        ? 'Instagram'
+        : scrapedResult.platform === 'facebook'
+          ? 'Facebook'
+          : 'Web Scraper'
+    );
     setSourceUrl(scrapedResult.url);
     setDateFound(todayIsoDate());
     setBuyingSignal(scrapedResult.buying_signal);
@@ -354,6 +388,7 @@ export default function CompaniesView({
     setContactRole(firstContact?.role || '');
     setContactEmail(firstContact?.email || scrapedResult.emails[0] || '');
     setContactLinkedin(firstContact?.linkedin_url || scrapedResult.linkedin_urls[0] || '');
+    setContactWhatsapp(firstContact?.whatsapp || scrapedResult.phones[0] || '');
     setOppTitle(`${scrapedResult.company_name} — ACES Pilot`);
     setShowScrapeModal(false);
     setShowAddModal(true);
@@ -600,10 +635,11 @@ export default function CompaniesView({
               setScrapeErr('');
               setScrapedResult(null);
               setScrapeUrl('');
+              setScrapePastedText('');
               setShowScrapeModal(true);
             }}
           >
-            <Globe size={15} /> Paste Link / AI Scrape
+            <Globe size={15} /> Scrape Web / IG / FB
           </button>
           <button
             id="batch-import-csv-btn"
@@ -940,6 +976,24 @@ export default function CompaniesView({
                     />
                   </div>
                   <div className="field">
+                    <label>Instagram URL</label>
+                    <input
+                      className="input"
+                      placeholder="https://www.instagram.com/..."
+                      value={instagramUrl}
+                      onChange={(e) => setInstagramUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Facebook URL</label>
+                    <input
+                      className="input"
+                      placeholder="https://www.facebook.com/..."
+                      value={facebookUrl}
+                      onChange={(e) => setFacebookUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
                     <label>Vertical / Industry</label>
                     <input
                       className="input"
@@ -1207,17 +1261,17 @@ export default function CompaniesView({
         </div>
       )}
 
-      {/* ==================== AI WEB SCRAPER MODAL ==================== */}
+      {/* ==================== WEB / INSTAGRAM / FACEBOOK AI SCRAPER MODAL ==================== */}
       {showScrapeModal && (
         <div className="overlay" onClick={() => setShowScrapeModal(false)}>
           <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
                 <p className="kicker">
-                  <Sparkles size={13} /> WEBSITE &amp; VENDOR-CALL AI SCRAPER
+                  <Sparkles size={13} /> WEB · INSTAGRAM · FACEBOOK LEAD SCRAPER (FREE-FIRST)
                 </p>
                 <h3 style={{ margin: '4px 0 0', fontSize: 19, color: 'var(--ink)' }}>
-                  Extract emails, contacts &amp; ACES fit from any URL
+                  Extract emails, WhatsApp, bios &amp; ACES fit from Web, IG, or FB
                 </h3>
               </div>
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowScrapeModal(false)}>
@@ -1225,29 +1279,131 @@ export default function CompaniesView({
               </button>
             </div>
             <div className="modal-body">
-              <form onSubmit={handleRunScrape} style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <input
-                  className="input"
-                  style={{ flex: 1, minWidth: 260 }}
-                  required
-                  placeholder="https://company.ai or vendor RFP / hiring post URL"
-                  value={scrapeUrl}
-                  onChange={(e) => setScrapeUrl(e.target.value)}
-                />
-                <button type="submit" className="btn btn-primary" disabled={scraping}>
-                  <Globe size={14} /> {scraping ? 'Scraping & Analyzing…' : 'Scrape Website'}
-                </button>
-              </form>
+              {/* Platform Tabs */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div className="tabs">
+                  <button
+                    type="button"
+                    className={`tab-btn ${scrapePlatform === 'website' ? 'active' : ''}`}
+                    onClick={() => {
+                      setScrapePlatform('website');
+                      setScrapeErr('');
+                    }}
+                  >
+                    Website / RFP
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${scrapePlatform === 'instagram' ? 'active' : ''}`}
+                    onClick={() => {
+                      setScrapePlatform('instagram');
+                      setScrapeErr('');
+                    }}
+                  >
+                    Instagram
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${scrapePlatform === 'facebook' ? 'active' : ''}`}
+                    onClick={() => {
+                      setScrapePlatform('facebook');
+                      setScrapeErr('');
+                    }}
+                  >
+                    Facebook
+                  </button>
+                </div>
 
-              {!hasGeminiKey && (
-                <div className="banner banner-warn">
-                  <span>
-                    Scraper will extract HTML metadata, emails, phones, and LinkedIn links right
-                    now. Add a <strong>Gemini API key</strong> in Settings to also auto-generate
-                    industry classification, buying signals, and proposed ACES pitch angles.
+                {/* Live Connected Free/API Status Badges */}
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  <span className={`pill ${settings.has_meta_token ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                    Meta Free {settings.has_meta_token ? '✓' : '—'}
+                  </span>
+                  <span className={`pill ${hasGeminiKey ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                    Gemini Search {hasGeminiKey ? '✓' : '—'}
+                  </span>
+                  <span className={`pill ${settings.has_apify_key ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                    Apify {settings.has_apify_key ? '✓' : '—'}
+                  </span>
+                  <span className={`pill ${settings.has_firecrawl_key ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
+                    Firecrawl {settings.has_firecrawl_key ? '✓' : '—'}
                   </span>
                 </div>
-              )}
+              </div>
+
+              <form onSubmit={handleRunScrape} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    style={{ flex: 1, minWidth: 240 }}
+                    placeholder={
+                      scrapePlatform === 'instagram'
+                        ? 'https://instagram.com/company or @handle'
+                        : scrapePlatform === 'facebook'
+                          ? 'https://facebook.com/pagename or page slug'
+                          : 'https://company.ai or vendor RFP / hiring post URL'
+                    }
+                    value={scrapeUrl}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setScrapeUrl(val);
+                      if (/instagram\.com|instagr\.am/i.test(val)) setScrapePlatform('instagram');
+                      else if (/facebook\.com|fb\.com|fb\.me/i.test(val)) setScrapePlatform('facebook');
+                    }}
+                  />
+                  {scrapePlatform !== 'website' && (
+                    <select
+                      className="select"
+                      style={{ width: 215 }}
+                      value={scrapeProvider}
+                      onChange={(e) =>
+                        setScrapeProvider(e.target.value as SocialScrapeProviderPreference)
+                      }
+                    >
+                      <option value="auto_free_first">Auto (Free First Waterfall)</option>
+                      <option value="meta_graph">Meta Graph API (100% Free)</option>
+                      <option value="gemini_search">Gemini Search Grounding (Free)</option>
+                      <option value="apify">Apify Scraper ($5/mo Free Tier)</option>
+                      <option value="firecrawl">Firecrawl (500 Free Credits)</option>
+                      <option value="paste_only">Pasted Bio Only (Always Free)</option>
+                    </select>
+                  )}
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={scraping || (!scrapeUrl.trim() && !scrapePastedText.trim())}
+                  >
+                    <Globe size={14} />{' '}
+                    {scraping
+                      ? 'Extracting…'
+                      : scrapePlatform === 'instagram'
+                        ? 'Scrape Instagram'
+                        : scrapePlatform === 'facebook'
+                          ? 'Scrape Facebook'
+                          : 'Scrape Website'}
+                  </button>
+                </div>
+
+                {/* Always-Free Bio / About Paste Helper (especially handy for IG/FB without extra API keys) */}
+                <div className="field">
+                  <label style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {scrapePlatform === 'website'
+                      ? 'Optional: Paste page text / RFP snippet if the site blocks automated requests (Always Free)'
+                      : 'Optional (Always Free): Paste public IG/FB Bio, About section, or post text for instant extraction without extra APIs'}
+                  </label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 62 }}
+                    placeholder={
+                      scrapePlatform === 'website'
+                        ? 'Paste RFP / job description / contact snippet…'
+                        : 'Paste public Instagram bio or Facebook About text (including website, email, WhatsApp/phone, or hiring post)…'
+                    }
+                    value={scrapePastedText}
+                    onChange={(e) => setScrapePastedText(e.target.value)}
+                  />
+                </div>
+              </form>
 
               {scrapeErr && <div className="banner banner-danger">{scrapeErr}</div>}
 
@@ -1275,20 +1431,53 @@ export default function CompaniesView({
                       }}
                     >
                       <div>
-                        <strong style={{ fontSize: 16, color: 'var(--ink)' }}>
-                          {scrapedResult.company_name}
-                        </strong>
-                        <div className="mono" style={{ fontSize: 12, color: 'var(--blue)' }}>
-                          {scrapedResult.domain} · {scrapedResult.industry || 'Industry TBD'} ·{' '}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                          <span className="pill pill-ink" style={{ fontSize: 10.5, textTransform: 'uppercase' }}>
+                            {scrapedResult.platform}
+                          </span>
+                          <strong style={{ fontSize: 16, color: 'var(--ink)' }}>
+                            {scrapedResult.company_name}
+                          </strong>
+                          {scrapedResult.social_profile?.followers_count !== undefined && (
+                            <span className="pill mono" style={{ fontSize: 10.5 }}>
+                              {scrapedResult.social_profile.followers_count.toLocaleString()} followers
+                            </span>
+                          )}
+                        </div>
+                        <div className="mono" style={{ fontSize: 12, color: 'var(--blue)', marginTop: 3 }}>
+                          {scrapedResult.domain || scrapedResult.url} ·{' '}
+                          {scrapedResult.industry || 'Industry TBD'} ·{' '}
                           {scrapedResult.region || 'Global'}
                         </div>
                       </div>
-                      <span className={`pill ${scrapedResult.used_gemini ? 'pill-ok' : 'pill-blue'}`}>
-                        {scrapedResult.used_gemini
-                          ? 'Enriched with Gemini AI'
-                          : 'HTML + Email Scrape'}
-                      </span>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                        {scrapedResult.providers_used.map((prov) => (
+                          <span key={prov} className="pill pill-ok" style={{ fontSize: 10.5 }}>
+                            {prov}
+                          </span>
+                        ))}
+                      </div>
                     </div>
+
+                    {scrapedResult.social_profile?.bio && (
+                      <div
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: '#fff',
+                          border: '1px solid var(--line)',
+                          fontSize: 12.5,
+                          color: 'var(--ink-2)',
+                          marginBottom: 10,
+                          whiteSpace: 'pre-wrap',
+                        }}
+                      >
+                        <strong style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--muted)' }}>
+                          Bio / About:
+                        </strong>{' '}
+                        {scrapedResult.social_profile.bio.slice(0, 320)}
+                      </div>
+                    )}
 
                     <div style={{ fontSize: 13.5, marginBottom: 8 }}>
                       <strong>Buying Signal:</strong> {scrapedResult.buying_signal}
@@ -1309,10 +1498,12 @@ export default function CompaniesView({
 
                     <div className="split-2">
                       <div>
-                        <div className="kpi-label">Emails Found ({scrapedResult.emails.length})</div>
-                        {scrapedResult.emails.length === 0 ? (
+                        <div className="kpi-label">
+                          Emails ({scrapedResult.emails.length}) &amp; Phones / WhatsApp ({scrapedResult.phones.length})
+                        </div>
+                        {scrapedResult.emails.length === 0 && scrapedResult.phones.length === 0 ? (
                           <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                            No public emails visible on fetched pages.
+                            No public emails or phone numbers found.
                           </div>
                         ) : (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -1326,27 +1517,36 @@ export default function CompaniesView({
                                 )}
                               </span>
                             ))}
+                            {scrapedResult.phones.map((ph) => (
+                              <span key={ph} className="mono" style={{ fontSize: 12, color: 'var(--ok)' }}>
+                                {ph}
+                              </span>
+                            ))}
                           </div>
                         )}
                       </div>
                       <div>
                         <div className="kpi-label">
-                          LinkedIn &amp; Pages ({scrapedResult.pages_fetched.length} scanned)
+                          Discovered Website &amp; LinkedIn ({scrapedResult.pages_fetched.length} sources)
                         </div>
-                        {scrapedResult.linkedin_urls.length === 0 ? (
-                          <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                            No LinkedIn links found.
+                        {scrapedResult.external_website && (
+                          <div className="mono" style={{ fontSize: 12, color: 'var(--blue)', marginBottom: 4 }}>
+                            Web: {scrapedResult.external_website}
                           </div>
-                        ) : (
-                          scrapedResult.linkedin_urls.slice(0, 4).map((li) => (
-                            <div
-                              key={li}
-                              className="mono"
-                              style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis' }}
-                            >
-                              {li}
-                            </div>
-                          ))
+                        )}
+                        {scrapedResult.linkedin_urls.slice(0, 3).map((li) => (
+                          <div
+                            key={li}
+                            className="mono"
+                            style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                          >
+                            {li}
+                          </div>
+                        ))}
+                        {scrapedResult.provider_notes.length > 0 && (
+                          <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 6 }}>
+                            Notes: {scrapedResult.provider_notes.join(' · ')}
+                          </div>
                         )}
                       </div>
                     </div>

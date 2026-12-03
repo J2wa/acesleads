@@ -1,35 +1,264 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
-import { normalizeEmail } from '@/lib/constants';
+import { normalizeDomain, normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { enrichScrapedWebsiteWithGemini } from '@/lib/gemini';
-import { scrapeWebsiteUrl } from '@/lib/scraper';
-import type { ScrapedWebsiteResult } from '@/lib/types';
+import { scrapeWebsiteUrl, type RawScrapedSite } from '@/lib/scraper';
+import {
+  extractSignalsFromText,
+  extractSocialProfile,
+  fetchViaFirecrawl,
+  parseSocialTarget,
+} from '@/lib/social-scraper';
+import type {
+  ScrapedWebsiteResult,
+  ScrapePlatform,
+  SocialScrapeProviderPreference,
+} from '@/lib/types';
 
 export async function POST(req: NextRequest) {
   const { errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
 
   try {
-    const body = (await req.json()) as { url?: string; apiKeyOverride?: string };
+    const body = (await req.json()) as {
+      url?: string;
+      platform?: ScrapePlatform;
+      pastedText?: string;
+      providerPreference?: SocialScrapeProviderPreference;
+      apiKeyOverride?: string;
+    };
+
     const rawUrl = (body.url || '').trim();
-    if (!rawUrl) return jsonError('Please paste a valid website or vendor-call URL.', 400);
+    const pastedText = (body.pastedText || '').trim();
 
-    const scraped = await scrapeWebsiteUrl(rawUrl);
+    if (!rawUrl && !pastedText) {
+      return jsonError(
+        'Paste a website URL, Instagram/Facebook link or @handle, or public bio text.',
+        400
+      );
+    }
 
-    const [dupCompany, allContacts, geminiCfg] = await Promise.all([
-      db.findCompanyByDomain(scraped.domain),
-      db.listContacts(),
-      db.getEffectiveGeminiConfig(),
-    ]);
+    const keys = await db.getEffectiveScraperConfig();
+    const effectiveGeminiKey = body.apiKeyOverride?.trim() || keys.geminiApiKey;
+    const target = parseSocialTarget(rawUrl, body.platform);
 
+    const allContacts = await db.listContacts();
     const existingEmailSet = new Set(
       allContacts.filter((c) => c.email).map((c) => normalizeEmail(c.email))
     );
 
-    const effectiveKey = body.apiKeyOverride?.trim() || geminiCfg.apiKey;
+    // ========================================================================
+    // BRANCH A: INSTAGRAM OR FACEBOOK PROFILE EXTRACTION (Free-First Waterfall)
+    // ========================================================================
+    if (target.platform === 'instagram' || target.platform === 'facebook') {
+      const { bundle, websiteCrawl } = await extractSocialProfile({
+        target,
+        pastedText,
+        providerPreference: body.providerPreference || 'auto_free_first',
+        keys: { ...keys, geminiApiKey: effectiveGeminiKey },
+      });
+
+      if (bundle.providersUsed.length === 0 && !bundle.bio && !bundle.externalWebsite) {
+        return jsonError(
+          `Could not automatically extract public data for ${target.canonicalUrl}. Configure a free Gemini API key, Meta Graph token, or Apify token in Team & Settings — or paste the profile's public Bio / About text directly in the box below (always free).`,
+          400,
+          { provider_notes: bundle.providerNotes }
+        );
+      }
+
+      const externalDomain = normalizeDomain(bundle.externalWebsite);
+      const dupCompany = externalDomain ? await db.findCompanyByDomain(externalDomain) : null;
+
+      let usedGemini = false;
+      let companyName = bundle.companyName || target.handle;
+      let industry = bundle.category || '';
+      let region = bundle.region || '';
+      let companySize = '';
+      let buyingSignal =
+        bundle.recentPosts[0] ||
+        bundle.bio ||
+        `Sourced from ${target.platform} (${target.canonicalUrl})`;
+      let proposedPitch = '';
+      let serviceFit: ScrapedWebsiteResult['service_fit'] = [];
+      let fitTier: ScrapedWebsiteResult['fit_tier'] = 'medium';
+      let contacts: ScrapedWebsiteResult['contacts'] = bundle.emails.map((email) => ({
+        full_name: email.split('@')[0].replace(/[._-]+/g, ' '),
+        role: `${target.platform === 'instagram' ? 'Instagram' : 'Facebook'} Business Contact`,
+        email,
+        linkedin_url: bundle.linkedinUrls[0] || '',
+        whatsapp: bundle.phones[0] || '',
+      }));
+
+      if (effectiveGeminiKey && bundle.rawText.trim()) {
+        try {
+          const syntheticSite: RawScrapedSite = {
+            url: bundle.externalWebsite || target.canonicalUrl,
+            domain: externalDomain || `${target.platform}.com/${target.handle}`,
+            title: companyName,
+            siteName: companyName,
+            description: bundle.bio.slice(0, 400),
+            text: bundle.rawText.slice(0, 9000),
+            emails: bundle.emails,
+            linkedinUrls: bundle.linkedinUrls,
+            phones: bundle.phones,
+            pagesFetched: bundle.pagesFetched,
+          };
+          const enriched = await enrichScrapedWebsiteWithGemini(
+            effectiveGeminiKey,
+            keys.geminiModel,
+            syntheticSite
+          );
+          usedGemini = true;
+          companyName = enriched.company_name || companyName;
+          industry = enriched.industry || industry;
+          region = enriched.region || region;
+          companySize = enriched.company_size;
+          buyingSignal = enriched.buying_signal || buyingSignal;
+          proposedPitch = enriched.proposed_pitch;
+          serviceFit = enriched.service_fit;
+          fitTier = enriched.fit_tier;
+
+          const byKey = new Map<string, ScrapedWebsiteResult['contacts'][number]>();
+          for (const c of enriched.contacts) {
+            const k = normalizeEmail(c.email) || c.full_name.toLowerCase();
+            byKey.set(k, { ...c, whatsapp: bundle.phones[0] || '' });
+          }
+          for (const email of bundle.emails) {
+            if (!byKey.has(email)) {
+              byKey.set(email, {
+                full_name: email.split('@')[0].replace(/[._-]+/g, ' '),
+                role: 'Discovered Contact',
+                email,
+                linkedin_url: '',
+                whatsapp: bundle.phones[0] || '',
+              });
+            }
+          }
+          contacts = Array.from(byKey.values());
+        } catch {
+          // keep extracted social bundle even if Gemini enrichment fails
+        }
+      }
+
+      const duplicateContactEmails = bundle.emails.filter((e) => existingEmailSet.has(e));
+
+      const result: ScrapedWebsiteResult = {
+        url: target.canonicalUrl,
+        domain: externalDomain,
+        platform: target.platform,
+        instagram_url: target.platform === 'instagram' ? target.canonicalUrl : '',
+        facebook_url: target.platform === 'facebook' ? target.canonicalUrl : '',
+        external_website: bundle.externalWebsite || websiteCrawl?.url || '',
+        company_name: companyName,
+        industry,
+        region,
+        company_size: companySize,
+        buying_signal: buyingSignal,
+        proposed_pitch: proposedPitch,
+        service_fit: serviceFit,
+        fit_tier: fitTier,
+        emails: bundle.emails,
+        linkedin_urls: bundle.linkedinUrls,
+        phones: bundle.phones,
+        contacts,
+        social_profile: {
+          platform: target.platform,
+          handle: target.handle,
+          bio: bundle.bio,
+          category: bundle.category,
+          followers_count: bundle.followersCount,
+          recent_posts: bundle.recentPosts,
+        },
+        providers_used: bundle.providersUsed,
+        provider_notes: bundle.providerNotes,
+        raw_excerpt: bundle.rawText.slice(0, 600),
+        pages_fetched: bundle.pagesFetched,
+        used_gemini: usedGemini,
+        duplicate_company: dupCompany
+          ? { id: dupCompany.id, name: dupCompany.name, domain: dupCompany.domain }
+          : null,
+        duplicate_contact_emails: duplicateContactEmails,
+      };
+
+      return jsonOk({ result });
+    }
+
+    // ========================================================================
+    // BRANCH B: STANDARD WEBSITE / VENDOR CALL SCRAPE (Free Cheerio + Firecrawl Fallback)
+    // ========================================================================
+    const providersUsed: string[] = [];
+    const providerNotes: string[] = [];
+    let scraped: RawScrapedSite | null = null;
+
+    if (rawUrl) {
+      try {
+        scraped = await scrapeWebsiteUrl(rawUrl);
+        providersUsed.push('Direct HTML Crawl (Free)');
+      } catch (err) {
+        providerNotes.push(
+          `Direct crawl: ${err instanceof Error ? err.message : 'blocked'}`
+        );
+        // Optional Firecrawl fallback for JS-rendered sites
+        if (keys.firecrawlApiKey) {
+          try {
+            const fc = await fetchViaFirecrawl(target.canonicalUrl, keys.firecrawlApiKey);
+            if (fc) {
+              const sig = extractSignalsFromText(fc.markdown);
+              scraped = {
+                url: target.canonicalUrl,
+                domain: normalizeDomain(target.canonicalUrl),
+                title: fc.title,
+                siteName: fc.title.split(/[|–—-]/)[0]?.trim() || '',
+                description: fc.description,
+                text: fc.markdown,
+                emails: sig.emails,
+                linkedinUrls: sig.linkedinUrls,
+                phones: sig.phones,
+                pagesFetched: [target.canonicalUrl],
+              };
+              providersUsed.push('Firecrawl (Free Tier)');
+            }
+          } catch (fcErr) {
+            providerNotes.push(
+              `Firecrawl: ${fcErr instanceof Error ? fcErr.message : 'failed'}`
+            );
+          }
+        }
+      }
+    }
+
+    if (!scraped && pastedText) {
+      const sig = extractSignalsFromText(pastedText);
+      const extUrl = sig.externalUrls[0] || target.canonicalUrl || '';
+      scraped = {
+        url: extUrl,
+        domain: normalizeDomain(extUrl),
+        title: '',
+        siteName: '',
+        description: pastedText.slice(0, 300),
+        text: pastedText.slice(0, 9000),
+        emails: sig.emails,
+        linkedinUrls: sig.linkedinUrls,
+        phones: sig.phones,
+        pagesFetched: ['pasted-text'],
+      };
+      providersUsed.push('Pasted Text (Free)');
+    }
+
+    if (!scraped) {
+      return jsonError(
+        `Could not retrieve ${rawUrl}. Try pasting the page's text directly or adding a free Firecrawl API key in Team & Settings.`,
+        400,
+        { provider_notes: providerNotes }
+      );
+    }
+
+    const dupCompany = scraped.domain ? await db.findCompanyByDomain(scraped.domain) : null;
+
     let usedGemini = false;
-    let companyName = scraped.siteName || scraped.title.split(/[|–—-]/)[0]?.trim() || scraped.domain;
+    let companyName =
+      scraped.siteName || scraped.title.split(/[|–—-]/)[0]?.trim() || scraped.domain || 'Prospect';
     let industry = '';
     let region = '';
     let companySize = '';
@@ -42,16 +271,18 @@ export async function POST(req: NextRequest) {
       role: 'Discovered Website Contact',
       email,
       linkedin_url: scraped.linkedinUrls[0] || '',
+      whatsapp: scraped.phones[0] || '',
     }));
 
-    if (effectiveKey) {
+    if (effectiveGeminiKey) {
       try {
         const enriched = await enrichScrapedWebsiteWithGemini(
-          effectiveKey,
-          geminiCfg.model,
+          effectiveGeminiKey,
+          keys.geminiModel,
           scraped
         );
         usedGemini = true;
+        providersUsed.push('Gemini AI Qualification');
         companyName = enriched.company_name || companyName;
         industry = enriched.industry;
         region = enriched.region;
@@ -61,7 +292,6 @@ export async function POST(req: NextRequest) {
         serviceFit = enriched.service_fit;
         fitTier = enriched.fit_tier;
 
-        // Merge Gemini-extracted contacts with raw scraped emails so none are lost
         const byEmail = new Map<string, ScrapedWebsiteResult['contacts'][number]>();
         for (const c of enriched.contacts) {
           const key = normalizeEmail(c.email) || c.full_name.toLowerCase();
@@ -88,6 +318,8 @@ export async function POST(req: NextRequest) {
     const result: ScrapedWebsiteResult = {
       url: scraped.url,
       domain: scraped.domain,
+      platform: 'website',
+      external_website: scraped.url,
       company_name: companyName,
       industry,
       region,
@@ -100,6 +332,9 @@ export async function POST(req: NextRequest) {
       linkedin_urls: scraped.linkedinUrls,
       phones: scraped.phones,
       contacts,
+      social_profile: null,
+      providers_used: providersUsed,
+      provider_notes: providerNotes,
       raw_excerpt: scraped.text.slice(0, 600),
       pages_fetched: scraped.pagesFetched,
       used_gemini: usedGemini,
@@ -111,7 +346,7 @@ export async function POST(req: NextRequest) {
 
     return jsonOk({ result });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Website scrape failed.';
+    const message = err instanceof Error ? err.message : 'Scrape failed.';
     return jsonError(message, 400);
   }
 }

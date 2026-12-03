@@ -420,6 +420,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               opportunities={data.opportunities}
               outreachLogs={data.outreachLogs}
               hasGeminiKey={data.settings.has_gemini_key}
+              settings={data.settings}
               onOpenCompany={setDrawerCompanyId}
               onCreateCompany={async (payload) => {
                 await apiMutate('/api/companies', 'POST', payload);
