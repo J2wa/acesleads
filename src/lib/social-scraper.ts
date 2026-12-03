@@ -1,7 +1,11 @@
 import { GoogleGenAI } from '@google/genai';
 import { normalizeDomain, normalizeEmail } from './constants';
 import { scrapeWebsiteUrl, type RawScrapedSite } from './scraper';
-import type { ScrapePlatform, SocialScrapeProviderPreference } from './types';
+import type {
+  ScrapedPostItem,
+  ScrapePlatform,
+  SocialScrapeProviderPreference,
+} from './types';
 
 export interface ParsedSocialTarget {
   platform: ScrapePlatform;
@@ -20,6 +24,7 @@ export interface SocialExtractionBundle {
   externalWebsite: string;
   followersCount?: number;
   recentPosts: string[];
+  recentPostItems: ScrapedPostItem[];
   emails: string[];
   phones: string[];
   linkedinUrls: string[];
@@ -215,7 +220,7 @@ async function fetchViaMetaGraph(
         biography?: string;
         website?: string;
         followers_count?: number;
-        media?: { data?: Array<{ caption?: string }> };
+        media?: { data?: Array<{ caption?: string; timestamp?: string; permalink?: string }> };
       };
       error?: { message?: string };
     };
@@ -226,10 +231,15 @@ async function fetchViaMetaGraph(
       );
     }
     const bd = json.business_discovery;
-    const posts = (bd.media?.data || [])
-      .map((m) => (m.caption || '').trim())
-      .filter(Boolean)
-      .slice(0, 5);
+    const postItems: ScrapedPostItem[] = (bd.media?.data || [])
+      .filter((m) => (m.caption || '').trim().length > 0)
+      .slice(0, 5)
+      .map((m) => ({
+        text: (m.caption || '').trim(),
+        url: (m.permalink || '').trim() || undefined,
+        posted_at: (m.timestamp || '').trim() || undefined,
+      }));
+    const posts = postItems.map((p) => p.text);
     const bio = bd.biography || '';
     const extracted = extractSignalsFromText(`${bio}\n${posts.join('\n')}`);
     return {
@@ -238,6 +248,7 @@ async function fetchViaMetaGraph(
       externalWebsite: bd.website || extracted.externalUrls[0] || '',
       followersCount: bd.followers_count,
       recentPosts: posts,
+      recentPostItems: postItems,
       emails: extracted.emails,
       phones: extracted.phones,
       linkedinUrls: extracted.linkedinUrls,
@@ -303,7 +314,7 @@ async function fetchViaGeminiSearchGrounding(
 URL: ${target.canonicalUrl}
 Handle / Page Slug: ${target.handle}
 
-Return ONLY valid JSON with publicly verifiable facts found in search results (leave empty string/array if unknown — NEVER invent emails or URLs):
+Return ONLY valid JSON with publicly verifiable facts found in search results (leave empty string/array if unknown — NEVER invent emails, dates, or URLs):
 {
   "company_name": "Official business or brand name",
   "category": "Business category or industry",
@@ -312,7 +323,10 @@ Return ONLY valid JSON with publicly verifiable facts found in search results (l
   "external_website": "Official company website URL (not instagram.com or facebook.com)",
   "emails": ["publicly listed contact email if found"],
   "phones": ["publicly listed phone or WhatsApp if found"],
-  "recent_posts": ["brief summary of recent public news, product launch, or hiring signal"]
+  "recent_posts": ["brief summary of recent public news, product launch, or hiring signal"],
+  "recent_post_items": [
+    { "text": "exact post snippet or announcement", "url": "exact post/page URL if found", "posted_at": "YYYY-MM-DD or visible post date if found, else empty string" }
+  ]
 }`;
 
   const res = await ai.models.generateContent({
@@ -340,6 +354,7 @@ Return ONLY valid JSON with publicly verifiable facts found in search results (l
     emails?: string[];
     phones?: string[];
     recent_posts?: string[];
+    recent_post_items?: Array<{ text?: string; url?: string; posted_at?: string }>;
   };
 
   const extHost = normalizeDomain(parsed.external_website);
@@ -347,6 +362,24 @@ Return ONLY valid JSON with publicly verifiable facts found in search results (l
     parsed.external_website && extHost && !IGNORED_EXTERNAL_HOSTS.has(extHost)
       ? parsed.external_website.trim()
       : '';
+
+  const recentPostItems: ScrapedPostItem[] = Array.isArray(parsed.recent_post_items)
+    ? parsed.recent_post_items
+        .filter((item) => item && (item.text || '').trim())
+        .slice(0, 5)
+        .map((item) => ({
+          text: (item.text || '').trim(),
+          url: (item.url || '').trim() || undefined,
+          posted_at: (item.posted_at || '').trim() || undefined,
+        }))
+    : [];
+
+  const recentPosts = Array.from(
+    new Set([
+      ...(Array.isArray(parsed.recent_posts) ? parsed.recent_posts.filter(Boolean) : []),
+      ...recentPostItems.map((p) => p.text),
+    ])
+  ).slice(0, 6);
 
   return {
     companyName: parsed.company_name?.trim() || '',
@@ -358,7 +391,8 @@ Return ONLY valid JSON with publicly verifiable facts found in search results (l
       ? parsed.emails.map(normalizeEmail).filter((e) => e.includes('@'))
       : [],
     phones: Array.isArray(parsed.phones) ? parsed.phones.filter(Boolean) : [],
-    recentPosts: Array.isArray(parsed.recent_posts) ? parsed.recent_posts.filter(Boolean) : [],
+    recentPosts,
+    recentPostItems,
   };
 }
 
@@ -395,10 +429,21 @@ async function fetchViaApify(
       const latestPostsRaw = Array.isArray(item.latestPosts)
         ? (item.latestPosts as Array<Record<string, unknown>>)
         : [];
-      const recentPosts = latestPostsRaw
-        .map((p) => String(p.caption || '').trim())
-        .filter(Boolean)
-        .slice(0, 5);
+      const recentPostItems: ScrapedPostItem[] = latestPostsRaw
+        .filter((p) => String(p.caption || '').trim().length > 0)
+        .slice(0, 5)
+        .map((p) => {
+          const postUrl =
+            String(p.url || '').trim() ||
+            (p.shortCode ? `https://www.instagram.com/p/${String(p.shortCode).trim()}/` : '');
+          const ts = String(p.timestamp || p.takenAtTimestamp || '').trim();
+          return {
+            text: String(p.caption || '').trim(),
+            url: postUrl || undefined,
+            posted_at: ts || undefined,
+          };
+        });
+      const recentPosts = recentPostItems.map((p) => p.text);
       const extracted = extractSignalsFromText(`${bio}\n${recentPosts.join('\n')}`);
       const emails = Array.from(
         new Set([normalizeEmail(String(item.businessEmail || '')), ...extracted.emails])
@@ -415,6 +460,7 @@ async function fetchViaApify(
         followersCount:
           typeof item.followersCount === 'number' ? item.followersCount : undefined,
         recentPosts,
+        recentPostItems,
         emails,
         phones,
         linkedinUrls: extracted.linkedinUrls,
@@ -544,6 +590,7 @@ export async function extractSocialProfile(params: {
     region: '',
     externalWebsite: '',
     recentPosts: [],
+    recentPostItems: [],
     emails: [],
     phones: [],
     linkedinUrls: [],
@@ -582,6 +629,18 @@ export async function extractSocialProfile(params: {
     }
     if (partial.recentPosts?.length) {
       bundle.recentPosts = Array.from(new Set([...bundle.recentPosts, ...partial.recentPosts])).slice(0, 6);
+      added = true;
+    }
+    if (partial.recentPostItems?.length) {
+      const seenTexts = new Set(bundle.recentPostItems.map((p) => p.text.slice(0, 80)));
+      for (const item of partial.recentPostItems) {
+        const key = item.text.slice(0, 80);
+        if (!seenTexts.has(key)) {
+          bundle.recentPostItems.push(item);
+          seenTexts.add(key);
+        }
+      }
+      bundle.recentPostItems = bundle.recentPostItems.slice(0, 6);
       added = true;
     }
     if (partial.emails?.length) {

@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   ExternalLink,
   Mail,
   MessageSquare,
@@ -11,6 +12,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   addDaysIsoDate,
   CHANNEL_LABEL_MAP,
@@ -78,6 +80,10 @@ export default function CompanyDrawer({
   const [outreachWave, setOutreachWave] = useState(company?.outreach_wave || '');
   const [instagramUrl, setInstagramUrl] = useState(company?.instagram_url || '');
   const [facebookUrl, setFacebookUrl] = useState(company?.facebook_url || '');
+  const [sourceUrl, setSourceUrl] = useState(company?.source_url || '');
+  const [sourcePostTitle, setSourcePostTitle] = useState(company?.source_post_title || '');
+  const [sourcePostExcerpt, setSourcePostExcerpt] = useState(company?.source_post_excerpt || '');
+  const [sourcePostedAt, setSourcePostedAt] = useState(company?.source_posted_at || '');
   const [ownerId, setOwnerId] = useState(company?.owner_id || '');
   const [notes, setNotes] = useState(company?.notes || '');
   const [savingCompany, setSavingCompany] = useState(false);
@@ -109,6 +115,9 @@ export default function CompanyDrawer({
   const canEditCompany = canAssign || !company.owner_id || company.owner_id === currentUser.id;
   const companyContacts = contacts.filter((c) => c.company_id === company.id);
   const companyOpps = opportunities.filter((o) => o.company_id === company.id);
+  const pendingApprovalOpps = companyOpps.filter(
+    (o) => o.stage === 'new' && (canAssign || o.owner_id === currentUser.id)
+  );
   const companyLogs = outreachLogs
     .filter((l) => l.company_id === company.id)
     .sort((a, b) => b.sent_at.localeCompare(a.sent_at));
@@ -130,6 +139,10 @@ export default function CompanyDrawer({
         outreach_wave: outreachWave.trim(),
         instagram_url: instagramUrl.trim(),
         facebook_url: facebookUrl.trim(),
+        source_url: sourceUrl.trim(),
+        source_post_title: sourcePostTitle.trim(),
+        source_post_excerpt: sourcePostExcerpt.trim(),
+        source_posted_at: sourcePostedAt.trim(),
         ...(canAssign ? { owner_id: ownerId || null } : {}),
         notes,
       });
@@ -290,6 +303,53 @@ export default function CompanyDrawer({
             </div>
           </div>
 
+          {/* Scraped Source Post & Pipeline Approval Review */}
+          {(company.source_url ||
+            company.source_post_title ||
+            company.source_post_excerpt ||
+            company.source_posted_at ||
+            pendingApprovalOpps.length > 0) && (
+            <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <span className="kicker">SCRAPED SOURCE &amp; POST REVIEW</span>
+                  <h3 className="card-title" style={{ marginTop: 2 }}>
+                    Where This Lead Came From
+                  </h3>
+                </div>
+                {pendingApprovalOpps.length > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={async () => {
+                      for (const opp of pendingApprovalOpps) {
+                        await onUpdateOpportunity(opp.id, { stage: 'qualified' });
+                      }
+                    }}
+                  >
+                    <CheckCircle2 size={13} /> Approve in Pipeline → Qualified
+                  </button>
+                )}
+              </div>
+
+              <SourceEvidenceBox
+                sourceUrl={company.source_url || company.website}
+                postTitle={company.source_post_title}
+                postExcerpt={company.source_post_excerpt || company.buying_signal}
+                postedAt={company.source_posted_at}
+                dateFound={company.date_found}
+              />
+            </section>
+          )}
+
           {/* Qualification & Service Fit */}
           <section className="card card-pad">
             <div
@@ -436,6 +496,51 @@ export default function CompanyDrawer({
                     onChange={(e) => setFacebookUrl(e.target.value)}
                   />
                 </div>
+              </div>
+
+              <div className="form-grid">
+                <div className="field col-span-2">
+                  <label>Exact Source Post / Page URL</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="https://company.com/careers/crm-developer or social post URL"
+                    value={sourceUrl}
+                    onChange={(e) => setSourceUrl(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Source Post / Page Title</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="e.g. Hiring: CRM Developer"
+                    value={sourcePostTitle}
+                    onChange={(e) => setSourcePostTitle(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>When Was It Posted?</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="YYYY-MM-DD or e.g. Nov 28, 2026"
+                    value={sourcePostedAt}
+                    onChange={(e) => setSourcePostedAt(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <label>Exact Post / Listing Excerpt</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 60 }}
+                  disabled={!canEditCompany}
+                  placeholder="Exact quote or details scraped from the post/page..."
+                  value={sourcePostExcerpt}
+                  onChange={(e) => setSourcePostExcerpt(e.target.value)}
+                />
               </div>
 
               <div className="field">

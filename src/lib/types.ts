@@ -60,6 +60,9 @@ export interface Company {
   company_size: string;
   source: string;
   source_url: string;
+  source_post_title?: string;
+  source_post_excerpt?: string;
+  source_posted_at?: string;
   date_found: string; // YYYY-MM-DD
   buying_signal: string;
   proposed_pitch: string;
@@ -257,8 +260,18 @@ export interface ScrapedOutreachDraft {
   pitch_summary: string;
 }
 
+export interface ScrapedPostItem {
+  text: string;
+  url?: string;
+  posted_at?: string;
+}
+
 export interface ScrapedWebsiteResult {
   url: string;
+  source_url: string;
+  source_post_title: string;
+  source_post_excerpt: string;
+  source_posted_at: string;
   domain: string;
   platform: ScrapePlatform;
   instagram_url?: string;
@@ -297,6 +310,7 @@ export interface ScrapedWebsiteResult {
     category: string;
     followers_count?: number;
     recent_posts?: string[];
+    recent_post_items?: ScrapedPostItem[];
   } | null;
   providers_used: string[];
   provider_notes: string[];
@@ -329,6 +343,9 @@ export interface AutoHuntedLead {
   instagram_url: string;
   facebook_url: string;
   source_url: string;
+  source_post_title: string;
+  source_post_excerpt: string;
+  source_posted_at: string;
   discovered_via: AutoHuntChannel[];
   industry: string;
   region: string;

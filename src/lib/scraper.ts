@@ -12,6 +12,7 @@ export interface RawScrapedSite {
   linkedinUrls: string[];
   phones: string[];
   pagesFetched: string[];
+  publishedAt?: string;
 }
 
 const BLOCKED_EMAIL_DOMAINS = new Set([
@@ -108,6 +109,50 @@ function extractEmails(text: string): string[] {
   return Array.from(results);
 }
 
+function extractPublishedDate($: cheerio.CheerioAPI): string {
+  const candidates: string[] = [];
+
+  const metaSelectors = [
+    'meta[property="article:published_time"]',
+    'meta[name="article:published_time"]',
+    'meta[name="pubdate"]',
+    'meta[name="publishdate"]',
+    'meta[name="publish_date"]',
+    'meta[name="date"]',
+    'meta[name="DC.date.issued"]',
+    'meta[property="og:published_time"]',
+    'meta[property="og:updated_time"]',
+    'meta[itemprop="datePosted"]',
+    'meta[itemprop="datePublished"]',
+  ];
+  for (const sel of metaSelectors) {
+    const val = $(sel).attr('content')?.trim();
+    if (val) candidates.push(val);
+  }
+
+  // Extract datePosted / datePublished from JSON-LD (very common on job boards, LinkedIn, Greenhouse, Lever, blogs)
+  $('script[type="application/ld+json"]').each((_, el) => {
+    const raw = $(el).text();
+    if (!raw) return;
+    const match = /"(?:datePosted|datePublished|uploadDate)"\s*:\s*"([^"]{6,40})"/i.exec(raw);
+    if (match?.[1]) candidates.push(match[1].trim());
+  });
+
+  // Fallback to <time datetime="...">
+  const timeAttr = $('time[datetime]').first().attr('datetime')?.trim();
+  if (timeAttr) candidates.push(timeAttr);
+
+  for (const c of candidates) {
+    const clean = c.trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(clean)) return clean.slice(0, 10);
+    const dt = new Date(clean);
+    if (!Number.isNaN(dt.getTime()) && dt.getUTCFullYear() >= 2015) {
+      return dt.toISOString().slice(0, 10);
+    }
+  }
+  return '';
+}
+
 function parsePage(html: string, baseUrl: URL) {
   const $ = cheerio.load(html);
   const title = $('title').first().text().trim();
@@ -119,6 +164,7 @@ function parsePage(html: string, baseUrl: URL) {
     $('meta[name="description"]').attr('content')?.trim() ||
     $('meta[property="og:description"]').attr('content')?.trim() ||
     '';
+  const publishedAt = extractPublishedDate($);
 
   const emails = new Set<string>();
   const linkedinUrls = new Set<string>();
@@ -168,6 +214,7 @@ function parsePage(html: string, baseUrl: URL) {
     title,
     siteName,
     description,
+    publishedAt,
     bodyText: bodyText.slice(0, 6500),
     emails: Array.from(emails),
     linkedinUrls: Array.from(linkedinUrls),
@@ -192,6 +239,7 @@ export async function scrapeWebsiteUrl(rawUrl: string): Promise<RawScrapedSite> 
   const allEmails = new Set<string>(main.emails);
   const allLinkedIn = new Set<string>(main.linkedinUrls);
   const allPhones = new Set<string>(main.phones);
+  let publishedAt = main.publishedAt;
   let combinedText = [main.title, main.description, main.bodyText].filter(Boolean).join('\n\n');
 
   // Optionally check up to 1 contact/about/careers subpage on the same domain to capture contact emails
@@ -207,6 +255,7 @@ export async function scrapeWebsiteUrl(rawUrl: string): Promise<RawScrapedSite> 
       for (const e of sub.emails) allEmails.add(e);
       for (const li of sub.linkedinUrls) allLinkedIn.add(li);
       for (const p of sub.phones) allPhones.add(p);
+      if (!publishedAt && sub.publishedAt) publishedAt = sub.publishedAt;
       combinedText = `${combinedText}\n\n--- Secondary Page (${contactCandidate}) ---\n${sub.bodyText.slice(0, 3000)}`;
     }
   }
@@ -222,5 +271,6 @@ export async function scrapeWebsiteUrl(rawUrl: string): Promise<RawScrapedSite> 
     linkedinUrls: Array.from(allLinkedIn).slice(0, 12),
     phones: Array.from(allPhones).slice(0, 8),
     pagesFetched,
+    publishedAt,
   };
 }

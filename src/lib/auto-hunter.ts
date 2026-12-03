@@ -363,6 +363,7 @@ async function generateCandidatesWithGrounding(
   const hasGroundedContext = groundedText.length > 0 || groundingSources.length > 0;
   const formatPrompt = hasGroundedContext
     ? `Convert the live research notes and discovered URLs below into a strict JSON array of ${count} REAL companies matching the requirement.
+Preserve the exact source_url (specific post, job listing, or webpage URL from DISCOVERED SOURCE URLS when available), source_post_title, source_post_excerpt (exact post quote/snippet), and source_posted_at (date posted if mentioned, else "").
 If the notes contain fewer than ${count} real companies (or said search results were limited), supplement with other real, verifiable companies matching the requirement so the array has ${count} valid items.
 
 ORIGINAL REQUIREMENT:
@@ -530,6 +531,9 @@ export interface RawCandidateFromGemini {
   instagram_url?: string;
   facebook_url?: string;
   source_url?: string;
+  source_post_title?: string;
+  source_post_excerpt?: string;
+  source_posted_at?: string;
   industry?: string;
   region?: string;
   company_size?: string;
@@ -578,11 +582,11 @@ async function huntSingleChannel(
 ): Promise<{ candidates: RawCandidateFromGemini[]; grounded: boolean }> {
   const channelDirective: Record<AutoHuntChannel, string> = {
     google:
-      'Find real companies, AI labs, or startups via Google Search with official websites matching the requirement.',
+      'Find real companies, AI labs, or startups via Google Search matching the requirement. Prefer exact job postings, hiring posts, RFPs, blog announcements, or specific web pages as source_url.',
     facebook:
-      'Find real companies, AI labs, or businesses that maintain an active Facebook presence or public Facebook page matching the requirement. Include facebook_url (if found) and their official website.',
+      'Find real companies, AI labs, or businesses with an active Facebook presence or public Facebook post/page matching the requirement. Put the exact Facebook post/page URL in source_url and facebook_url (if found), plus their official website.',
     instagram:
-      'Find real companies, AI labs, or businesses that maintain an active Instagram presence or public Instagram account matching the requirement. Include instagram_url (if found) and their official website.',
+      'Find real companies, AI labs, or businesses with an active Instagram presence or public Instagram post/account matching the requirement. Put the exact Instagram post/profile URL in source_url and instagram_url (if found), plus their official website.',
   };
 
   const serviceNote =
@@ -591,7 +595,7 @@ async function huntSingleChannel(
       : `Prioritize "${options.serviceLine}".`;
 
   const schemaExample =
-    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","source_url":"","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
+    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","source_url":"exact URL of the post, job listing, or webpage where signal was found","source_post_title":"short title of the exact post/job/page","source_post_excerpt":"exact key quote/snippet from that post (max 220 chars)","source_posted_at":"YYYY-MM-DD or visible post date if found else empty string","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
 
   const prompt = `B2B lead researcher for ACES Intelligence (data annotation, model evaluation/RLHF, business systems, AI agents).
 Requirement: "${requirementPrompt}" | Region: ${options.region || 'Global'} | Channel: ${channel.toUpperCase()}
@@ -599,8 +603,9 @@ ${channelDirective[channel]}
 Queries: ${queries.join(' ; ')}
 ${serviceNote}
 Exclude domains: ${options.excludeDomains.slice(0, 25).join(', ') || 'none'}
+Evidence rules: For every company, provide source_url (the EXACT post, job listing, or page URL the signal came from), source_post_title, source_post_excerpt (exact post quote/details), and source_posted_at (exact date posted if visible, otherwise "" — NEVER invent a fake date).
 
-Important: NEVER reply with an apology or explanation. ALWAYS return ONLY a valid JSON array of ${count} REAL companies (leave instagram_url/facebook_url/emails empty if unverified):
+Important: NEVER reply with an apology or explanation. ALWAYS return ONLY a valid JSON array of ${count} REAL companies (leave instagram_url/facebook_url/emails/source_posted_at empty if unverified):
 ${schemaExample}`;
 
   const { candidates, grounded } = await generateCandidatesWithGrounding(
@@ -692,6 +697,9 @@ function normalizeLeadFromCandidate(
   const proposedPitch =
     (raw.proposed_pitch || '').trim() ||
     'Propose a focused 50-sample ACES Intelligence pilot or partnership evaluation.';
+  const sourcePostTitle = (raw.source_post_title || '').trim();
+  const sourcePostExcerpt = (raw.source_post_excerpt || '').trim();
+  const sourcePostedAt = (raw.source_posted_at || '').trim();
 
   const fallback = buildFallbackScrapeDraft({
     companyName,
@@ -731,6 +739,9 @@ function normalizeLeadFromCandidate(
     instagram_url: instagramUrl,
     facebook_url: facebookUrl,
     source_url: sourceUrl,
+    source_post_title: sourcePostTitle,
+    source_post_excerpt: sourcePostExcerpt,
+    source_posted_at: sourcePostedAt,
     discovered_via: [channel],
     industry: (raw.industry || '').trim() || 'Technology / AI',
     region: (raw.region || '').trim() || 'Global',
@@ -994,6 +1005,22 @@ export async function runMultiChannelAutoHunt(params: {
         if (!existing.facebook_url && normalized.facebook_url) {
           existing.facebook_url = normalized.facebook_url;
         }
+        if (!existing.source_post_title && normalized.source_post_title) {
+          existing.source_post_title = normalized.source_post_title;
+        }
+        if (!existing.source_post_excerpt && normalized.source_post_excerpt) {
+          existing.source_post_excerpt = normalized.source_post_excerpt;
+        }
+        if (!existing.source_posted_at && normalized.source_posted_at) {
+          existing.source_posted_at = normalized.source_posted_at;
+        }
+        if (
+          normalized.source_url &&
+          (!existing.source_url || existing.source_url === existing.website) &&
+          normalized.source_url !== normalized.website
+        ) {
+          existing.source_url = normalized.source_url;
+        }
         existing.emails = Array.from(new Set([...existing.emails, ...normalized.emails]));
         existing.phones = Array.from(new Set([...existing.phones, ...normalized.phones]));
         existing.linkedin_urls = Array.from(
@@ -1029,17 +1056,33 @@ export async function runMultiChannelAutoHunt(params: {
 
   const crawlTimeAvailable = Math.min(budgets.websiteCrawlBudgetMs, remainingBeforeReserve());
   if (params.deepScrapeWebsites && leads.length > 0 && crawlTimeAvailable >= 250) {
-    const toCrawl = leads.filter((l) => l.website && !l.is_duplicate).slice(0, 6);
+    const toCrawl = leads.filter((l) => (l.website || l.source_url) && !l.is_duplicate).slice(0, 6);
     const perSiteMs = Math.min(budgets.websiteCrawlPerSiteMs, crawlTimeAvailable);
     const crawler = params.hooks?.crawlExecutor || scrapeWebsiteUrl;
 
     await Promise.race([
       Promise.allSettled(
         toCrawl.map(async (lead) => {
-          const crawled = await crawlWithDeadline(lead.website, perSiteMs, crawler);
+          const isSocialUrl = /facebook\.com|fb\.com|instagram\.com|instagr\.am/i.test(
+            lead.source_url || ''
+          );
+          const crawlTarget =
+            lead.source_url && !isSocialUrl ? lead.source_url : lead.website;
+          if (!crawlTarget) return;
+          const crawled = await crawlWithDeadline(crawlTarget, perSiteMs, crawler);
           if (!crawled) return;
           websitesCrawled++;
           lead.live_crawled = true;
+
+          if (!lead.source_posted_at && crawled.publishedAt) {
+            lead.source_posted_at = crawled.publishedAt;
+          }
+          if (!lead.source_post_title && crawled.title) {
+            lead.source_post_title = crawled.title.slice(0, 140);
+          }
+          if (!lead.source_post_excerpt && (crawled.description || crawled.text)) {
+            lead.source_post_excerpt = (crawled.description || crawled.text).slice(0, 240).trim();
+          }
 
           if (crawled.emails.length > 0) {
             const before = lead.emails.length;

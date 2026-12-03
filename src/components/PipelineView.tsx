@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   LayoutGrid,
   List,
   Plus,
@@ -11,6 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   ACTIVE_STAGES,
   addDaysIsoDate,
@@ -100,8 +102,9 @@ export default function PipelineView({
       if (ownerFilter !== 'all' && o.owner_id !== ownerFilter) return false;
       if (serviceFilter !== 'all' && o.service_line !== serviceFilter) return false;
       if (q) {
-        const companyName = companyMap.get(o.company_id)?.name.toLowerCase() || '';
-        const text = `${o.title} ${companyName} ${o.next_action} ${o.source}`.toLowerCase();
+        const comp = companyMap.get(o.company_id);
+        const companyName = comp?.name.toLowerCase() || '';
+        const text = `${o.title} ${companyName} ${o.next_action} ${o.source} ${comp?.source_url || ''} ${comp?.source_post_title || ''} ${comp?.source_post_excerpt || ''}`.toLowerCase();
         if (!text.includes(q)) return false;
       }
       return true;
@@ -529,6 +532,41 @@ export default function PipelineView({
                           )}
                         </div>
 
+                        {(company?.source_url ||
+                          company?.source_post_excerpt ||
+                          company?.source_posted_at ||
+                          company?.website) && (
+                          <SourceEvidenceBox
+                            sourceUrl={company?.source_url || company?.website}
+                            postTitle={company?.source_post_title}
+                            postExcerpt={company?.source_post_excerpt || company?.buying_signal}
+                            postedAt={company?.source_posted_at}
+                            dateFound={company?.date_found}
+                            compact
+                          />
+                        )}
+
+                        {opp.stage === 'new' && canEdit && (
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ flex: 1, padding: '5px 8px', minHeight: 28, fontSize: 11.5 }}
+                              onClick={() => onUpdateOpportunity(opp.id, { stage: 'qualified' })}
+                            >
+                              <CheckCircle2 size={12} /> Approve → Qualified
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              style={{ padding: '5px 8px', minHeight: 28, fontSize: 11.5 }}
+                              onClick={() => onOpenCompany(opp.company_id)}
+                            >
+                              Review
+                            </button>
+                          </div>
+                        )}
+
                         {!col.isClosed && (
                           <div
                             className={`opp-next-box ${
@@ -628,6 +666,7 @@ export default function PipelineView({
                     </th>
                   )}
                   <th>Company &amp; Opportunity</th>
+                  <th>Source Post &amp; Posted Date</th>
                   <th>Service Line</th>
                   <th>Stage</th>
                   <th>Owner</th>
@@ -679,32 +718,62 @@ export default function PipelineView({
                           <strong style={{ color: 'var(--ink)' }}>{opp.title}</strong>
                         </button>
                       </td>
+                      <td style={{ minWidth: 250, maxWidth: 320 }}>
+                        {company &&
+                        (company.source_url ||
+                          company.source_post_excerpt ||
+                          company.source_posted_at ||
+                          company.website) ? (
+                          <SourceEvidenceBox
+                            sourceUrl={company.source_url || company.website}
+                            postTitle={company.source_post_title}
+                            postExcerpt={company.source_post_excerpt || company.buying_signal}
+                            postedAt={company.source_posted_at}
+                            dateFound={company.date_found}
+                            compact
+                          />
+                        ) : (
+                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>No source post linked</span>
+                        )}
+                      </td>
                       <td>
                         <span className="pill pill-blue">
                           {SERVICE_LINE_MAP[opp.service_line]?.shortLabel}
                         </span>
                       </td>
                       <td>
-                        {canEdit ? (
-                          <select
-                            className="select"
-                            style={{ padding: '5px 8px', fontSize: 12.5, width: 150 }}
-                            value={opp.stage}
-                            onChange={(e) =>
-                              onUpdateOpportunity(opp.id, {
-                                stage: e.target.value as OpportunityStage,
-                              })
-                            }
-                          >
-                            {PIPELINE_STAGES.map((st) => (
-                              <option key={st.id} value={st.id}>
-                                {st.label}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <span className="pill">{STAGE_LABEL_MAP[opp.stage]}</span>
-                        )}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          {canEdit ? (
+                            <select
+                              className="select"
+                              style={{ padding: '5px 8px', fontSize: 12.5, width: 150 }}
+                              value={opp.stage}
+                              onChange={(e) =>
+                                onUpdateOpportunity(opp.id, {
+                                  stage: e.target.value as OpportunityStage,
+                                })
+                              }
+                            >
+                              {PIPELINE_STAGES.map((st) => (
+                                <option key={st.id} value={st.id}>
+                                  {st.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span className="pill">{STAGE_LABEL_MAP[opp.stage]}</span>
+                          )}
+                          {opp.stage === 'new' && canEdit && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: '3px 8px', minHeight: 25, fontSize: 11, width: 150 }}
+                              onClick={() => onUpdateOpportunity(opp.id, { stage: 'qualified' })}
+                            >
+                              <CheckCircle2 size={11} /> Approve → Qualified
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td>
                         {canAssign ? (

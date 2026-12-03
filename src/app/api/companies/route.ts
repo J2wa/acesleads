@@ -26,6 +26,9 @@ export async function POST(req: NextRequest) {
       company_size?: string;
       source?: string;
       source_url?: string;
+      source_post_title?: string;
+      source_post_excerpt?: string;
+      source_posted_at?: string;
       date_found?: string;
       buying_signal?: string;
       proposed_pitch?: string;
@@ -103,6 +106,9 @@ export async function POST(req: NextRequest) {
       company_size: (body.company_size || '').trim(),
       source: (body.source || 'Manual').trim(),
       source_url: (body.source_url || '').trim(),
+      source_post_title: (body.source_post_title || '').trim(),
+      source_post_excerpt: (body.source_post_excerpt || '').trim(),
+      source_posted_at: (body.source_posted_at || '').trim(),
       date_found: body.date_found || todayIsoDate(),
       buying_signal: (body.buying_signal || '').trim(),
       proposed_pitch: (body.proposed_pitch || '').trim(),

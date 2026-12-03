@@ -159,6 +159,9 @@ export interface EnrichedCompanyExtract {
   priority: '' | 'P0' | 'P1' | 'P2';
   recent_funding: string;
   funding_date: string;
+  source_post_title: string;
+  source_post_excerpt: string;
+  source_posted_at: string;
   buying_signal: string;
   proposed_pitch: string;
   service_fit: ServiceLine[];
@@ -303,6 +306,9 @@ Return ONLY valid JSON matching this exact schema:
   "priority": "P0" | "P1" | "P2",
   "recent_funding": "Detected funding round e.g. $12M Series A, or empty string if none",
   "funding_date": "Detected funding date if any, else empty string",
+  "source_post_title": "Short title of the exact job post, social post, announcement, or webpage scraped (e.g. 'Careers Post: CRM Developer')",
+  "source_post_excerpt": "Exact verbatim quote or key snippet (1-2 sentences, max 260 chars) directly from the scraped post/page proving the buying signal",
+  "source_posted_at": "Exact date the post/job/article was published (YYYY-MM-DD or visible text like 'Nov 2026' / '3 days ago'); empty string if not visible — NEVER fabricate",
   "buying_signal": "1-2 concrete sentences explaining why this company is a promising prospect for ACES based on scraped evidence",
   "proposed_pitch": "1-2 specific sentences on the exact ACES pilot or capability to pitch them",
   "service_fit": ["annotation_data" | "model_evaluation" | "business_systems" | "ai_agents"],
@@ -333,6 +339,7 @@ Domain: ${site.domain}
 Title: ${site.title}
 Site Name: ${site.siteName}
 Description: ${site.description}
+Detected Page/Post Published Date: ${site.publishedAt || 'not detected in metadata'}
 Discovered Emails: ${JSON.stringify(site.emails)}
 Discovered LinkedIn URLs: ${JSON.stringify(site.linkedinUrls)}
 Discovered Phones / WhatsApp: ${JSON.stringify(site.phones)}
@@ -430,6 +437,10 @@ ${site.text.slice(0, 7500)}`;
     priority,
     recent_funding: parsed.recent_funding?.trim() || '',
     funding_date: parsed.funding_date?.trim() || '',
+    source_post_title: parsed.source_post_title?.trim() || site.title?.trim() || '',
+    source_post_excerpt:
+      parsed.source_post_excerpt?.trim() || site.description?.trim() || site.text.slice(0, 260).trim(),
+    source_posted_at: parsed.source_posted_at?.trim() || site.publishedAt || '',
     buying_signal: buyingSignal,
     proposed_pitch: proposedPitch,
     service_fit: finalServiceFit,

@@ -134,6 +134,10 @@ export function createSeedData(): LocalDbSchema {
       company_size: '51–200',
       source: 'Vendor Call / RFP',
       source_url: 'https://voxsea.ai/vendors/tagalog-speech-2026',
+      source_post_title: 'Open RFP: Tagalog & Taglish Conversational Speech Vendor',
+      source_post_excerpt:
+        'VoxSEA Labs is accepting vendor proposals for 600 hours of natural Tagalog/Taglish telephone speech transcription, speaker diarization, and bilingual QA.',
+      source_posted_at: addDaysIsoDate(-14),
       date_found: addDaysIsoDate(-12),
       buying_signal:
         'Open vendor call for 600 hours of conversational Tagalog & Taglish speech transcription and acoustic QA.',
@@ -157,6 +161,10 @@ export function createSeedData(): LocalDbSchema {
       company_size: '11–50',
       source: 'Hiring Post',
       source_url: 'https://medsight.health/careers/clinical-evaluator',
+      source_post_title: 'Hiring: Clinical VLM Evaluator & Physical Therapy Reviewer (Contract)',
+      source_post_excerpt:
+        'We are hiring 4 licensed physical therapists and clinical specialists to grade multimodal triage model outputs against structured clinical safety rubrics.',
+      source_posted_at: addDaysIsoDate(-10),
       date_found: addDaysIsoDate(-9),
       buying_signal:
         'Hiring 4 contract physical therapists & clinical reviewers to evaluate multimodal triage VLM outputs.',
@@ -180,6 +188,10 @@ export function createSeedData(): LocalDbSchema {
       company_size: '51–200',
       source: 'Discovery Alert',
       source_url: 'https://kinetixrobotics.io/blog/egocentric-manipulation-data',
+      source_post_title: 'Blog: Scaling Egocentric Hand-Object Manipulation Datasets',
+      source_post_excerpt:
+        'To train our next-gen manipulation policy, Kinetix is partnering with managed capture teams for multi-angle egocentric kitchen & warehouse video labeling.',
+      source_posted_at: addDaysIsoDate(-18),
       date_found: addDaysIsoDate(-16),
       buying_signal:
         'Seeking external partners for egocentric kitchen/warehouse hand-object manipulation video capture & frame-level action tags.',

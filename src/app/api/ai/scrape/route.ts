@@ -108,10 +108,18 @@ export async function POST(req: NextRequest) {
         linkedinUrls: bundle.linkedinUrls,
       });
 
+      const topPost = bundle.recentPostItems[0];
+      let sourcePostTitle = topPost
+        ? `${target.platform === 'instagram' ? 'Instagram' : 'Facebook'} Post · ${companyName}`
+        : `${target.platform === 'instagram' ? 'Instagram' : 'Facebook'} Profile · ${companyName}`;
+      let sourcePostExcerpt = topPost?.text || bundle.recentPosts[0] || bundle.bio.slice(0, 260) || '';
+      let sourcePostedAt = topPost?.posted_at || websiteCrawl?.publishedAt || '';
+      const resolvedSourceUrl = topPost?.url || target.canonicalUrl;
+
       if (effectiveGeminiKey && (bundle.rawText.trim() || bundle.bio.trim())) {
         try {
           const syntheticSite: RawScrapedSite = {
-            url: bundle.externalWebsite || target.canonicalUrl,
+            url: resolvedSourceUrl,
             domain: externalDomain || `${target.platform}.com/${target.handle}`,
             title: companyName,
             siteName: companyName,
@@ -121,6 +129,7 @@ export async function POST(req: NextRequest) {
             linkedinUrls: bundle.linkedinUrls,
             phones: bundle.phones,
             pagesFetched: bundle.pagesFetched,
+            publishedAt: sourcePostedAt,
           };
           const enriched = await enrichScrapedWebsiteWithGemini(
             effectiveGeminiKey,
@@ -140,6 +149,9 @@ export async function POST(req: NextRequest) {
           proposedPitch = enriched.proposed_pitch;
           serviceFit = enriched.service_fit;
           fitTier = enriched.fit_tier;
+          sourcePostTitle = enriched.source_post_title || sourcePostTitle;
+          sourcePostExcerpt = enriched.source_post_excerpt || sourcePostExcerpt;
+          sourcePostedAt = enriched.source_posted_at || sourcePostedAt;
           draftExtras = {
             priority: enriched.priority,
             recent_funding: enriched.recent_funding,
@@ -177,6 +189,10 @@ export async function POST(req: NextRequest) {
 
       const result: ScrapedWebsiteResult = {
         url: target.canonicalUrl,
+        source_url: resolvedSourceUrl,
+        source_post_title: sourcePostTitle,
+        source_post_excerpt: sourcePostExcerpt,
+        source_posted_at: sourcePostedAt,
         domain: externalDomain,
         platform: target.platform,
         instagram_url: target.platform === 'instagram' ? target.canonicalUrl : '',
@@ -209,6 +225,7 @@ export async function POST(req: NextRequest) {
           category: bundle.category,
           followers_count: bundle.followersCount,
           recent_posts: bundle.recentPosts,
+          recent_post_items: bundle.recentPostItems,
         },
         providers_used: bundle.providersUsed,
         provider_notes: bundle.providerNotes,
@@ -329,6 +346,10 @@ export async function POST(req: NextRequest) {
       linkedinUrls: scraped.linkedinUrls,
     });
 
+    let sourcePostTitle = scraped.title || `${companyName} — Scraped Page`;
+    let sourcePostExcerpt = scraped.description || scraped.text.slice(0, 260).trim();
+    let sourcePostedAt = scraped.publishedAt || '';
+
     if (effectiveGeminiKey) {
       try {
         const enriched = await enrichScrapedWebsiteWithGemini(
@@ -347,6 +368,9 @@ export async function POST(req: NextRequest) {
         proposedPitch = enriched.proposed_pitch;
         serviceFit = enriched.service_fit;
         fitTier = enriched.fit_tier;
+        sourcePostTitle = enriched.source_post_title || sourcePostTitle;
+        sourcePostExcerpt = enriched.source_post_excerpt || sourcePostExcerpt;
+        sourcePostedAt = enriched.source_posted_at || sourcePostedAt;
         draftExtras = {
           priority: enriched.priority,
           recent_funding: enriched.recent_funding,
@@ -384,6 +408,10 @@ export async function POST(req: NextRequest) {
 
     const result: ScrapedWebsiteResult = {
       url: scraped.url,
+      source_url: scraped.url,
+      source_post_title: sourcePostTitle,
+      source_post_excerpt: sourcePostExcerpt,
+      source_posted_at: sourcePostedAt,
       domain: scraped.domain,
       platform: 'website',
       external_website: scraped.url,

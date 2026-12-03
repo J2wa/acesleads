@@ -3,6 +3,11 @@ import fs from 'fs';
 import path from 'path';
 import { normalizeDomain, normalizeEmail, todayIsoDate } from './constants';
 import { createSeedData, type LocalDbSchema } from './seed-data';
+import {
+  embedSourceEvidenceInNotes,
+  hydrateCompanySourceEvidence,
+  stripSourceEvidenceFromNotes,
+} from './source-evidence';
 import { getSupabaseAdmin, hasSupabaseServiceRole, isSupabaseConfigured } from './supabase';
 import type {
   Company,
@@ -263,9 +268,11 @@ export const db = {
         .select('*')
         .order('updated_at', { ascending: false });
       if (error) throw new Error(error.message);
-      return (data || []) as Company[];
+      return ((data || []) as Company[]).map(hydrateCompanySourceEvidence);
     }
-    return readLocalDb().companies.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    return readLocalDb()
+      .companies.map(hydrateCompanySourceEvidence)
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   },
 
   async findCompanyByDomain(domain: string): Promise<Company | null> {
@@ -279,9 +286,11 @@ export const db = {
         .ilike('domain', clean)
         .maybeSingle();
       if (error) throw new Error(error.message);
-      return (data as Company | null) || null;
+      return data ? hydrateCompanySourceEvidence(data as Company) : null;
     }
-    return readLocalDb().companies.find((c) => normalizeDomain(c.domain) === clean) || null;
+    const found =
+      readLocalDb().companies.find((c) => normalizeDomain(c.domain) === clean) || null;
+    return found ? hydrateCompanySourceEvidence(found) : null;
   },
 
   async createCompany(
@@ -290,10 +299,18 @@ export const db = {
     const domain = normalizeDomain(input.domain || input.website);
     const now = new Date().toISOString();
     const priority: Company['priority'] = input.priority || '';
+    const sourcePostTitle = (input.source_post_title || '').trim();
+    const sourcePostExcerpt = (input.source_post_excerpt || '').trim();
+    const sourcePostedAt = (input.source_posted_at || '').trim();
+    const cleanNotes = stripSourceEvidenceFromNotes(input.notes);
+
     const payload = {
       ...input,
       domain: domain || null,
       website: input.website || (domain ? `https://${domain}` : ''),
+      source_post_title: sourcePostTitle,
+      source_post_excerpt: sourcePostExcerpt,
+      source_posted_at: sourcePostedAt,
       date_found: input.date_found || todayIsoDate(),
       service_fit: Array.isArray(input.service_fit) ? input.service_fit : [],
       fit_tier: input.fit_tier || 'medium',
@@ -301,6 +318,7 @@ export const db = {
       recent_funding: input.recent_funding || '',
       funding_date: input.funding_date || '',
       outreach_wave: input.outreach_wave || '',
+      notes: cleanNotes,
     };
 
     const sb = getSupabaseAdmin();
@@ -310,10 +328,31 @@ export const db = {
         .insert(payload)
         .select('*')
         .single();
-      if (!error) return data as Company;
+      if (!error) return hydrateCompanySourceEvidence(data as Company);
 
-      // Graceful fallback if optional migration columns (002/003) are not yet applied in Supabase
+      // Graceful fallback if optional migration columns (002/003/004) are not yet applied in Supabase
       if (/column|schema cache/i.test(error.message)) {
+        const notesWithEvidence = embedSourceEvidenceInNotes(cleanNotes, {
+          source_post_title: sourcePostTitle,
+          source_post_excerpt: sourcePostExcerpt,
+          source_posted_at: sourcePostedAt,
+        });
+
+        // First try keeping 002/003 columns (priority, funding, social URLs) while embedding 004 evidence in notes
+        const without004: Record<string, unknown> = {
+          ...payload,
+          notes: notesWithEvidence,
+        };
+        delete without004.source_post_title;
+        delete without004.source_post_excerpt;
+        delete without004.source_posted_at;
+
+        const retry003 = await sb.from('companies').insert(without004).select('*').single();
+        if (!retry003.error) {
+          return hydrateCompanySourceEvidence(retry003.data as Company);
+        }
+
+        // If 002/003 columns are also missing, fall back to base schema + embedded evidence
         const legacyPayload = {
           name: payload.name,
           website: payload.website,
@@ -329,12 +368,12 @@ export const db = {
           service_fit: payload.service_fit,
           fit_tier: payload.fit_tier,
           owner_id: payload.owner_id,
-          notes: payload.notes,
+          notes: notesWithEvidence,
           created_by: payload.created_by,
         };
         const retry = await sb.from('companies').insert(legacyPayload).select('*').single();
         if (retry.error) throw new Error(retry.error.message);
-        return retry.data as Company;
+        return hydrateCompanySourceEvidence(retry.data as Company);
       }
       throw new Error(error.message);
     }
@@ -348,6 +387,9 @@ export const db = {
       id: genId(),
       domain,
       website: payload.website,
+      source_post_title: sourcePostTitle,
+      source_post_excerpt: sourcePostExcerpt,
+      source_posted_at: sourcePostedAt,
       date_found: payload.date_found,
       service_fit: payload.service_fit,
       fit_tier: payload.fit_tier,
@@ -355,12 +397,13 @@ export const db = {
       recent_funding: payload.recent_funding,
       funding_date: payload.funding_date,
       outreach_wave: payload.outreach_wave,
+      notes: cleanNotes,
       created_at: now,
       updated_at: now,
     };
     store.companies.unshift(created);
     writeLocalDb(store);
-    return created;
+    return hydrateCompanySourceEvidence(created);
   },
 
   async updateCompany(id: string, patch: Partial<Company>): Promise<Company> {
@@ -369,6 +412,9 @@ export const db = {
     if (patch.website !== undefined || patch.domain !== undefined) {
       const d = normalizeDomain(patch.domain || patch.website);
       cleanPatch.domain = d || null;
+    }
+    if (patch.notes !== undefined) {
+      cleanPatch.notes = stripSourceEvidenceFromNotes(patch.notes);
     }
     delete cleanPatch.id;
     delete cleanPatch.created_at;
@@ -381,8 +427,50 @@ export const db = {
         .eq('id', id)
         .select('*')
         .single();
-      if (error) throw new Error(error.message);
-      return data as Company;
+      if (!error) return hydrateCompanySourceEvidence(data as Company);
+
+      if (/column|schema cache/i.test(error.message)) {
+        const existingRes = await sb.from('companies').select('*').eq('id', id).maybeSingle();
+        const existingHydrated = existingRes.data
+          ? hydrateCompanySourceEvidence(existingRes.data as Company)
+          : null;
+
+        const nextNotes = embedSourceEvidenceInNotes(
+          patch.notes !== undefined ? patch.notes : existingHydrated?.notes || '',
+          {
+            source_post_title:
+              patch.source_post_title !== undefined
+                ? patch.source_post_title
+                : existingHydrated?.source_post_title,
+            source_post_excerpt:
+              patch.source_post_excerpt !== undefined
+                ? patch.source_post_excerpt
+                : existingHydrated?.source_post_excerpt,
+            source_posted_at:
+              patch.source_posted_at !== undefined
+                ? patch.source_posted_at
+                : existingHydrated?.source_posted_at,
+          }
+        );
+
+        const fallbackPatch: Record<string, unknown> = {
+          ...cleanPatch,
+          notes: nextNotes,
+        };
+        delete fallbackPatch.source_post_title;
+        delete fallbackPatch.source_post_excerpt;
+        delete fallbackPatch.source_posted_at;
+
+        const retry = await sb
+          .from('companies')
+          .update(fallbackPatch)
+          .eq('id', id)
+          .select('*')
+          .single();
+        if (retry.error) throw new Error(retry.error.message);
+        return hydrateCompanySourceEvidence(retry.data as Company);
+      }
+      throw new Error(error.message);
     }
 
     const store = readLocalDb();
@@ -391,6 +479,10 @@ export const db = {
     const updated: Company = {
       ...store.companies[idx],
       ...patch,
+      notes:
+        patch.notes !== undefined
+          ? stripSourceEvidenceFromNotes(patch.notes)
+          : store.companies[idx].notes,
       domain:
         patch.domain !== undefined || patch.website !== undefined
           ? normalizeDomain(patch.domain || patch.website)
@@ -399,7 +491,7 @@ export const db = {
     };
     store.companies[idx] = updated;
     writeLocalDb(store);
-    return updated;
+    return hydrateCompanySourceEvidence(updated);
   },
 
   async deleteCompany(id: string): Promise<void> {

@@ -13,6 +13,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import AcesLoader from './AcesLoader';
+import SourceEvidenceBox from './SourceEvidenceBox';
 import { postScrapeJson } from '@/lib/scrape-client';
 import {
   formatCurrency,
@@ -1094,6 +1095,13 @@ export default function DiscoveryView({
                         <div style={{ fontSize: 12.5, color: 'var(--blue)' }}>
                           <strong>Recommended Pilot:</strong> {lead.proposed_pitch}
                         </div>
+
+                        <SourceEvidenceBox
+                          sourceUrl={lead.source_url || lead.website}
+                          postTitle={lead.source_post_title}
+                          postExcerpt={lead.source_post_excerpt}
+                          postedAt={lead.source_posted_at}
+                        />
 
                         {(lead.emails.length > 0 ||
                           lead.phones.length > 0 ||

@@ -18,7 +18,9 @@ import {
   X,
 } from 'lucide-react';
 import AcesLoader from './AcesLoader';
+import SourceEvidenceBox from './SourceEvidenceBox';
 import { postScrapeJson } from '@/lib/scrape-client';
+import { formatPostedDate } from '@/lib/source-evidence';
 import {
   addDaysIsoDate,
   CHANNEL_LABEL_MAP,
@@ -172,6 +174,9 @@ export default function CompaniesView({
   const [outreachWave, setOutreachWave] = useState('');
   const [source, setSource] = useState<string>('Vendor Call / RFP');
   const [sourceUrl, setSourceUrl] = useState('');
+  const [sourcePostTitle, setSourcePostTitle] = useState('');
+  const [sourcePostExcerpt, setSourcePostExcerpt] = useState('');
+  const [sourcePostedAt, setSourcePostedAt] = useState('');
   const [dateFound, setDateFound] = useState(todayIsoDate());
   const [buyingSignal, setBuyingSignal] = useState('');
   const [proposedPitch, setProposedPitch] = useState('');
@@ -267,7 +272,7 @@ export default function CompaniesView({
         return false;
       }
       if (q) {
-        const hay = `${c.name} ${c.domain} ${c.industry} ${c.buying_signal} ${c.proposed_pitch} ${c.region} ${c.recent_funding || ''} ${c.outreach_wave || ''}`.toLowerCase();
+        const hay = `${c.name} ${c.domain} ${c.industry} ${c.buying_signal} ${c.proposed_pitch} ${c.region} ${c.recent_funding || ''} ${c.outreach_wave || ''} ${c.source_url || ''} ${c.source_post_title || ''} ${c.source_post_excerpt || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -383,6 +388,9 @@ export default function CompaniesView({
     setOutreachWave('');
     setSource('Vendor Call / RFP');
     setSourceUrl('');
+    setSourcePostTitle('');
+    setSourcePostExcerpt('');
+    setSourcePostedAt('');
     setDateFound(todayIsoDate());
     setBuyingSignal('');
     setProposedPitch('');
@@ -422,6 +430,9 @@ export default function CompaniesView({
         outreach_wave: outreachWave.trim(),
         source,
         source_url: sourceUrl.trim(),
+        source_post_title: sourcePostTitle.trim(),
+        source_post_excerpt: sourcePostExcerpt.trim(),
+        source_posted_at: sourcePostedAt.trim(),
         date_found: dateFound,
         buying_signal: buyingSignal.trim(),
         proposed_pitch: proposedPitch.trim(),
@@ -507,7 +518,10 @@ export default function CompaniesView({
           ? 'Facebook'
           : 'Web Scraper'
     );
-    setSourceUrl(scrapedResult.url);
+    setSourceUrl(scrapedResult.source_url || scrapedResult.url);
+    setSourcePostTitle(scrapedResult.source_post_title || '');
+    setSourcePostExcerpt(scrapedResult.source_post_excerpt || '');
+    setSourcePostedAt(scrapedResult.source_posted_at || '');
     setDateFound(todayIsoDate());
     setBuyingSignal(scrapedResult.buying_signal);
     setProposedPitch(scrapedResult.proposed_pitch);
@@ -568,7 +582,10 @@ export default function CompaniesView({
             : scrapedResult.platform === 'facebook'
               ? 'Facebook'
               : 'Web Scraper',
-        source_url: scrapedResult.url,
+        source_url: scrapedResult.source_url || scrapedResult.url,
+        source_post_title: scrapedResult.source_post_title || '',
+        source_post_excerpt: scrapedResult.source_post_excerpt || '',
+        source_posted_at: scrapedResult.source_posted_at || '',
         date_found: todayIsoDate(),
         buying_signal: scrapedResult.buying_signal,
         proposed_pitch: scrapedResult.proposed_pitch,
@@ -816,6 +833,10 @@ export default function CompaniesView({
       'Wave',
       'Service_Fit',
       'Owner',
+      'Source_URL',
+      'Source_Post_Title',
+      'Source_Posted_At',
+      'Source_Post_Excerpt',
     ];
     const rows = filtered.map((c, idx) => {
       const cContacts = contacts.filter((ct) => ct.company_id === c.id);
@@ -841,6 +862,10 @@ export default function CompaniesView({
         c.outreach_wave || '',
         c.service_fit.join(';'),
         teamMap.get(c.owner_id || '')?.email || '',
+        c.source_url || '',
+        c.source_post_title || '',
+        c.source_posted_at || '',
+        c.source_post_excerpt || '',
       ];
     });
     const csv = toCsv(headers, rows);
@@ -1295,6 +1320,19 @@ export default function CompaniesView({
                             <strong>Pilot:</strong> {c.proposed_pitch}
                           </div>
                         )}
+                        {(c.source_url || c.source_post_excerpt || c.source_posted_at) && (
+                          <div style={{ marginTop: 6 }}>
+                            <SourceEvidenceBox
+                              sourceUrl={c.source_url}
+                              postTitle={c.source_post_title}
+                              postExcerpt={c.source_post_excerpt}
+                              postedAt={c.source_posted_at}
+                              dateFound={c.date_found}
+                              compact
+                              stopPropagation
+                            />
+                          </div>
+                        )}
                       </td>
                       <td onClick={(e) => canAssign && e.stopPropagation()}>
                         {canAssign ? (
@@ -1363,8 +1401,13 @@ export default function CompaniesView({
                         )}
                         <div style={{ fontSize: 12, fontWeight: 600 }}>{c.source}</div>
                         <div className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-                          {c.date_found}
+                          Found {c.date_found}
                         </div>
+                        {c.source_posted_at && (
+                          <div className="mono" style={{ fontSize: 10.5, color: 'var(--blue)', marginTop: 2 }}>
+                            Post: {formatPostedDate(c.source_posted_at)}
+                          </div>
+                        )}
                       </td>
                       <td
                         style={{ textAlign: 'right' }}
@@ -1565,12 +1608,40 @@ export default function CompaniesView({
                     />
                   </div>
                   <div className="field col-span-2">
-                    <label>Source URL (Vendor call, hiring post, or referral link)</label>
+                    <label>Exact Source Post / Page URL (Job post, social post, RFP, or website)</label>
                     <input
                       className="input"
-                      placeholder="https://..."
+                      placeholder="https://company.com/careers/crm-developer or https://facebook.com/.../posts/..."
                       value={sourceUrl}
                       onChange={(e) => setSourceUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Source Post / Page Title</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. Hiring: CRM Developer (HubSpot)"
+                      value={sourcePostTitle}
+                      onChange={(e) => setSourcePostTitle(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>When Was It Posted?</label>
+                    <input
+                      className="input"
+                      placeholder="YYYY-MM-DD or e.g. Nov 28, 2026"
+                      value={sourcePostedAt}
+                      onChange={(e) => setSourcePostedAt(e.target.value)}
+                    />
+                  </div>
+                  <div className="field col-span-2">
+                    <label>Exact Post / Listing Excerpt (for Pipeline Review)</label>
+                    <textarea
+                      className="textarea"
+                      style={{ minHeight: 62 }}
+                      placeholder="Paste or review the exact post quote showing why this lead fits..."
+                      value={sourcePostExcerpt}
+                      onChange={(e) => setSourcePostExcerpt(e.target.value)}
                     />
                   </div>
 
@@ -2038,29 +2109,73 @@ export default function CompaniesView({
                       </div>
                     )}
 
-                    {scrapedResult.social_profile?.recent_posts &&
-                      scrapedResult.social_profile.recent_posts.length > 0 && (
-                        <div
-                          style={{
-                            padding: '8px 10px',
-                            borderRadius: 8,
-                            background: '#fff',
-                            border: '1px solid var(--line)',
-                            fontSize: 12,
-                            color: 'var(--ink-2)',
-                            marginBottom: 10,
-                          }}
-                        >
-                          <strong style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
-                            Recent Public Posts / Captions ({scrapedResult.social_profile.recent_posts.length}):
-                          </strong>
-                          <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                            {scrapedResult.social_profile.recent_posts.slice(0, 4).map((post, i) => (
-                              <li key={i}>{post.slice(0, 180)}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
+                    {/* Exact Scraped Source Post / Page Evidence */}
+                    <div style={{ marginBottom: 10 }}>
+                      <SourceEvidenceBox
+                        sourceUrl={scrapedResult.source_url || scrapedResult.url}
+                        postTitle={scrapedResult.source_post_title}
+                        postExcerpt={scrapedResult.source_post_excerpt}
+                        postedAt={scrapedResult.source_posted_at}
+                      />
+                    </div>
+
+                    {scrapedResult.social_profile?.recent_post_items &&
+                    scrapedResult.social_profile.recent_post_items.length > 0 ? (
+                      <div
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: '#fff',
+                          border: '1px solid var(--line)',
+                          fontSize: 12,
+                          color: 'var(--ink-2)',
+                          marginBottom: 10,
+                        }}
+                      >
+                        <strong style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--muted)', display: 'block', marginBottom: 5 }}>
+                          Scraped Posts &amp; Timestamps ({scrapedResult.social_profile.recent_post_items.length}):
+                        </strong>
+                        <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          {scrapedResult.social_profile.recent_post_items.slice(0, 5).map((item, i) => (
+                            <li key={i}>
+                              <div>{item.text.slice(0, 200)}</div>
+                              <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                {item.posted_at && (
+                                  <span>Posted {formatPostedDate(item.posted_at)}</span>
+                                )}
+                                {item.url && (
+                                  <a href={item.url} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>
+                                    Open Post ↗
+                                  </a>
+                                )}
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : scrapedResult.social_profile?.recent_posts &&
+                      scrapedResult.social_profile.recent_posts.length > 0 ? (
+                      <div
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: '#fff',
+                          border: '1px solid var(--line)',
+                          fontSize: 12,
+                          color: 'var(--ink-2)',
+                          marginBottom: 10,
+                        }}
+                      >
+                        <strong style={{ fontSize: 11, textTransform: 'uppercase', color: 'var(--muted)', display: 'block', marginBottom: 4 }}>
+                          Recent Public Posts / Captions ({scrapedResult.social_profile.recent_posts.length}):
+                        </strong>
+                        <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          {scrapedResult.social_profile.recent_posts.slice(0, 4).map((post, i) => (
+                            <li key={i}>{post.slice(0, 180)}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
 
                     <div style={{ fontSize: 13, marginBottom: 6 }}>
                       <strong>Buying Signal:</strong> {scrapedResult.buying_signal}
