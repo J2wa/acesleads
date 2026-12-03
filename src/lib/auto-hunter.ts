@@ -57,11 +57,18 @@ export interface AutoHuntBudgets {
 const DEFAULT_BUDGETS: Required<AutoHuntBudgets> = {
   totalBudgetMs: 240_000,
   reserveForSaveMs: 25_000,
-  planningTimeoutMs: 20_000,
-  channelTimeoutMs: 55_000,
+  planningTimeoutMs: 12_000,
+  channelTimeoutMs: 95_000,
   websiteCrawlPerSiteMs: 6_000,
   websiteCrawlBudgetMs: 20_000,
 };
+
+function getFastThinkingConfig(model: string): { thinkingBudget: number } | undefined {
+  const m = model.toLowerCase();
+  if (m.includes('gemini-2.5-flash')) return { thinkingBudget: 0 };
+  if (m.includes('gemini-2.5-pro') || m.includes('gemini-3')) return { thinkingBudget: 128 };
+  return undefined;
+}
 
 export class DeadlineExceededError extends Error {
   readonly timeoutMs: number;
@@ -131,47 +138,104 @@ function extractJson<T>(raw: string): T {
   }
 }
 
+async function generateContentSafeThinking(
+  ai: GoogleGenAI,
+  model: string,
+  prompt: string,
+  baseConfig: Record<string, unknown>,
+  abortSignal: AbortSignal
+) {
+  const thinkingConfig = getFastThinkingConfig(model);
+  try {
+    return await ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        ...baseConfig,
+        ...(thinkingConfig ? { thinkingConfig } : {}),
+        abortSignal,
+      },
+    });
+  } catch (err) {
+    // If model rejected thinkingConfig (e.g. unsupported field), retry once without it
+    if (thinkingConfig && !abortSignal.aborted && !isAbortOrDeadlineError(err)) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/thinking|budget|config|invalid/i.test(msg)) {
+        return ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            ...baseConfig,
+            abortSignal,
+          },
+        });
+      }
+    }
+    throw err;
+  }
+}
+
 async function generateWithGroundingFallback(
   ai: GoogleGenAI,
   model: string,
   prompt: string,
-  abortSignal: AbortSignal
+  abortSignal: AbortSignal,
+  channelDeadlineMs: number
 ): Promise<{ text: string; grounded: boolean }> {
   if (abortSignal.aborted) {
     throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
   }
 
+  // Reserve ~28% of the channel deadline for a fast non-grounded JSON rescue if Google Search grounding stalls
+  const groundedBudgetMs = Math.max(15_000, Math.floor(channelDeadlineMs * 0.72));
+  const groundedController = new AbortController();
+  const onParentAbort = () => groundedController.abort(abortSignal.reason);
+  abortSignal.addEventListener('abort', onParentAbort, { once: true });
+  const groundedTimer = setTimeout(
+    () => groundedController.abort(new DeadlineExceededError('Google Search grounding', groundedBudgetMs)),
+    groundedBudgetMs
+  );
+
   try {
-    const groundedRes = await ai.models.generateContent({
+    const groundedRes = await generateContentSafeThinking(
+      ai,
       model,
-      contents: prompt,
-      config: {
+      prompt,
+      {
         tools: [{ googleSearch: {} }],
-        abortSignal,
+        temperature: 0.2,
+        maxOutputTokens: 2048,
       },
-    });
+      groundedController.signal
+    );
     const text = (groundedRes.text || '').trim();
     if (text) return { text, grounded: true };
   } catch (err) {
-    // Do not retry if the deadline already aborted this channel!
-    if (abortSignal.aborted || isAbortOrDeadlineError(err)) {
+    // Only abort the whole channel if the PARENT channel deadline expired
+    if (abortSignal.aborted) {
       throw err;
     }
-    // Otherwise gracefully fallback to standard structured JSON generation if Google Search grounding is unavailable
+    // Otherwise fall through to fast non-grounded JSON rescue within remaining channel budget
+  } finally {
+    clearTimeout(groundedTimer);
+    abortSignal.removeEventListener('abort', onParentAbort);
   }
 
   if (abortSignal.aborted) {
     throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
   }
 
-  const stdRes = await ai.models.generateContent({
+  const stdRes = await generateContentSafeThinking(
+    ai,
     model,
-    contents: prompt,
-    config: {
+    prompt,
+    {
       responseMimeType: 'application/json',
-      abortSignal,
+      temperature: 0.2,
+      maxOutputTokens: 2048,
     },
-  });
+    abortSignal
+  );
   return { text: (stdRes.text || '').trim(), grounded: false };
 }
 
@@ -349,78 +413,39 @@ async function huntSingleChannel(
     region: string;
     excludeDomains: string[];
     abortSignal: AbortSignal;
+    channelDeadlineMs: number;
   }
 ): Promise<{ candidates: RawCandidateFromGemini[]; grounded: boolean }> {
   const channelDirective: Record<AutoHuntChannel, string> = {
     google:
-      'Use Google Search to find real companies, AI labs, startups, or enterprises with official websites, partnership pages, funding news, or active hiring/RFPs matching the requirement. Always include their real official website URL.',
+      'Find real companies, AI labs, or startups via Google Search with official websites matching the requirement.',
     facebook:
-      'Use Google Search targeting public Facebook business pages (site:facebook.com) matching the requirement. Include their real facebook_url (https://www.facebook.com/...) AND their official website URL if listed on their Facebook page, plus any public contact email or WhatsApp/phone.',
+      'Find real businesses/organizations with public Facebook pages (site:facebook.com) matching the requirement. Include facebook_url and official website if known.',
     instagram:
-      'Use Google Search targeting public Instagram business/company accounts (site:instagram.com) matching the requirement. Include their real instagram_url (https://www.instagram.com/...) AND their official website URL from their bio if available, plus any public email or WhatsApp/phone.',
+      'Find real businesses/organizations with public Instagram accounts (site:instagram.com) matching the requirement. Include instagram_url and official website if known.',
   };
 
   const serviceNote =
     options.serviceLine === 'auto'
-      ? 'Match each company to the best ACES Intelligence service_fit from ["annotation_data", "model_evaluation", "business_systems", "ai_agents"].'
-      : `Prioritize companies needing "${options.serviceLine}" (and include any other fitting ACES service lines).`;
+      ? 'Pick fitting service_fit from ["annotation_data","model_evaluation","business_systems","ai_agents"].'
+      : `Prioritize "${options.serviceLine}".`;
 
-  const prompt = `You are an autonomous B2B lead researcher for ACES Intelligence (acesintelligence.xyz).
-ACES Intelligence offers:
-- "annotation_data": Multimodal data annotation & collection (speech, Tagalog/SEA multilingual, video, robotics/egocentric, audio QA, SFT datasets)
-- "model_evaluation": RLHF, VLM reasoning, rubric co-design, domain-expert evaluation (medical, legal, finance, engineering)
-- "business_systems": Internal business web systems, workflow tooling, QA dashboards, automation
-- "ai_agents": Custom AI agents / digital employees for triage, research, ops, follow-ups
-
-USER REQUIREMENT / PROMPT: "${requirementPrompt}"
-TARGET REGION: ${options.region || 'Global'}
-CHANNEL FOCUS (${channel.toUpperCase()}): ${channelDirective[channel]}
-SUGGESTED QUERIES: ${JSON.stringify(queries)}
+  const prompt = `B2B lead researcher for ACES Intelligence (data annotation, model evaluation/RLHF, business systems, AI agents).
+Requirement: "${requirementPrompt}" | Region: ${options.region || 'Global'} | Channel: ${channel.toUpperCase()}
+${channelDirective[channel]}
+Queries: ${queries.join(' ; ')}
 ${serviceNote}
-EXCLUDE ALREADY-TRACKED DOMAINS: ${options.excludeDomains.slice(0, 40).join(', ') || 'none'}
+Exclude domains: ${options.excludeDomains.slice(0, 25).join(', ') || 'none'}
 
-Find ${count} REAL, VERIFIABLE companies or organizations (never invent fake domains or placeholder emails — only include emails/links if publicly real).
-Return ONLY a valid JSON array of objects matching this exact schema:
-[
-  {
-    "company_name": "Official Company Name",
-    "website": "https://officialdomain.com",
-    "instagram_url": "https://www.instagram.com/handle/ or empty string",
-    "facebook_url": "https://www.facebook.com/pagename or empty string",
-    "source_url": "URL where this lead was discovered (website, facebook page, instagram profile, or news/RFP)",
-    "industry": "Concise vertical e.g. AI Research Lab, Robotics AI, Voice AI",
-    "region": "City, Country",
-    "company_size": "1-10 | 11-50 | 51-200 | 201-500 | 500+ | Unknown",
-    "priority": "P0" | "P1" | "P2",
-    "recent_funding": "e.g. $25M Series A or empty string",
-    "funding_date": "e.g. Oct 2026 or empty string",
-    "buying_signal": "1-2 concrete sentences on why they fit '${requirementPrompt}'",
-    "proposed_pitch": "1-2 specific sentences on the exact ACES pilot or partnership offer to pitch",
-    "service_fit": ["annotation_data" | "model_evaluation" | "business_systems" | "ai_agents"],
-    "fit_tier": "high" | "medium" | "exploratory",
-    "recommended_opp_title": "<Company> — Specific ACES Pilot / Partnership",
-    "recommended_opp_value": 30000,
-    "recommended_next_action": "Concrete first step to engage them",
-    "emails": [],
-    "phones": [],
-    "linkedin_urls": [],
-    "contacts": [
-      { "full_name": "Name or Team", "role": "Title", "email": "", "linkedin_url": "", "whatsapp": "" }
-    ],
-    "draft_outreach": {
-      "channel": "email" | "whatsapp" | "linkedin",
-      "subject": "Crisp subject (<55 chars)",
-      "body": "Tailored 70-120 word outreach message referencing their work and ACES Intelligence partnership/pilot value",
-      "pitch_summary": "1-sentence CRM summary"
-    }
-  }
-]`;
+Return ONLY a compact JSON array of ${count} REAL companies (never invent placeholder domains/emails):
+[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","source_url":"","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]`;
 
   const { text, grounded } = await generateWithGroundingFallback(
     ai,
     model,
     prompt,
-    options.abortSignal
+    options.abortSignal,
+    options.channelDeadlineMs
   );
   const parsed = extractJson<RawCandidateFromGemini[] | { leads?: RawCandidateFromGemini[] }>(text);
   const list = Array.isArray(parsed)
@@ -659,7 +684,7 @@ export async function runMultiChannelAutoHunt(params: {
   );
   const excludeDomains = Array.from(existingByDomain.keys());
 
-  // 1. Planning phase (bounded by planningTimeoutMs; falls back cleanly on timeout)
+  // 1. Planning phase — instant deterministic query expansion so all channels launch at t=0ms
   const planStart = Date.now();
   const planBudget = Math.min(budgets.planningTimeoutMs, Math.max(1000, remainingBeforeReserve() * 0.25));
   const plan = params.hooks?.planExecutor
@@ -671,12 +696,7 @@ export async function runMultiChannelAutoHunt(params: {
           timeoutMs: planBudget,
         })
       ).catch(() => buildDeterministicPlan(params.prompt, { channels, region: params.region }))
-    : await planAutoHuntStrategy(params.apiKey, params.model, params.prompt, {
-        channels,
-        serviceLine: params.serviceLine,
-        region: params.region,
-        timeoutMs: planBudget,
-      });
+    : buildDeterministicPlan(params.prompt, { channels, region: params.region });
   const planningMs = Date.now() - planStart;
   console.info(
     '[auto-hunt]',
@@ -721,6 +741,7 @@ export async function runMultiChannelAutoHunt(params: {
             region: params.region,
             excludeDomains,
             abortSignal: signal,
+            channelDeadlineMs: effectiveChannelDeadlineMs,
           });
         }
       );

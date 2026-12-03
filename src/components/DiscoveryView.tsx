@@ -733,12 +733,13 @@ export default function DiscoveryView({
           <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             {huntResult.warnings && huntResult.warnings.length > 0 && (
               <div
-                className="banner banner-warn"
+                className={`banner ${huntResult.leads.length > 0 ? 'banner-warn' : 'banner-danger'}`}
                 style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}
               >
                 <strong>
-                  Partial results preserved ({huntResult.leads.length} lead
-                  {huntResult.leads.length === 1 ? '' : 's'} returned):
+                  {huntResult.leads.length > 0
+                    ? `Partial results preserved (${huntResult.leads.length} lead${huntResult.leads.length === 1 ? '' : 's'} returned):`
+                    : 'No leads returned — selected channel(s) timed out or failed:'}
                 </strong>
                 {huntResult.warnings.map((w, idx) => (
                   <div key={idx} style={{ fontSize: 12.5 }}>
