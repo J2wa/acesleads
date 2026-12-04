@@ -5,6 +5,7 @@ import type {
   CsvImportRecord,
   DiscoveryAlert,
   DiscoveryMatch,
+  InboundEmail,
   Opportunity,
   OutreachLog,
   OutreachTemplate,
@@ -21,6 +22,7 @@ export interface LocalDbSchema {
   outreach_logs: OutreachLog[];
   outreach_templates: OutreachTemplate[];
   partners?: PartnerRecord[];
+  inbound_emails?: InboundEmail[];
   discovery_alerts: DiscoveryAlert[];
   discovery_matches: DiscoveryMatch[];
   csv_imports: CsvImportRecord[];

@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { normalizeDomain } from './constants';
-import { formatEmailBody } from './email-format';
+import { formatEmailBody, resolveRecipientGreeting } from './email-format';
 import type { RawScrapedSite } from './scraper';
 import type { FitTier, OutreachChannel, OutreachTone, ServiceLine } from './types';
 
@@ -572,6 +572,67 @@ export function ensureTeamGreeting(
   return trimmed;
 }
 
+const JOSHUA_OUTREACH_WRITING_INSTRUCTIONS = `PURPOSE
+Write a short, personal email asking whether the recipient has a current or upcoming project that an external ACES team could support. Write on behalf of a founder offering a managed team. Make that clear enough that the recipient won't mistake the message for an individual job application, a request for a product demo, or a vague invitation to collaborate.
+
+JOSHUA'S VOICE
+Use first person. Use "I" for the introduction and the reason for reaching out, and "we" for the work ACES can deliver. Sound warm, direct, and comfortable discussing the actual work. Use plain English, contractions, short paragraphs, and vocabulary the recipient uses. Aim for 75–130 words before the signature. A shorter email is fine.
+
+Choose the opening based on why this lead is in the CRM:
+- If someone posted a vendor request, team opening, or project brief, lead with that. Example: "I saw your post looking for a team of video annotators. Are you still considering annotation partners for the project?"
+- For cold outreach with a verified company detail, mention one relevant detail briefly, then connect it to the service. Example: "I saw your team's update on rescoring completed traces. Are you looking for an external team to review any of those rollouts?"
+- If the only reliable information is the company name and its area of work, ask a straightforward question. Example: "I'm Joshua, founder of ACES Intelligence. Does your team work with external partners on data annotation or model evaluation?"
+- If this is a reply or an existing relationship, use the last exchange. Skip the cold introduction when the recipient already knows Joshua.
+
+MAKE THE OFFER CONCRETE
+Pick one service that fits the lead. Describe what ACES would actually hand back. For speech evaluation, that might be A/B ratings with timestamped reasons. For agent evaluation, it might be scored traces with the action that explains each disagreement. For a business prospect, describe the relevant website, booking system, or workflow we could build. Avoid inserting the full ACES service list.
+
+Use a pilot size, turnaround, rate, headcount, language, client name, or availability claim ONLY if it is approved for this campaign or explicitly supplied by Joshua for this lead. Never copy "100 traces in three days" or "50-sample pilot" into a lead just because it appeared in an example. Offer to share a sample when appropriate. Only say a sample is attached if an attachment is present.
+
+USE RESEARCH HONESTLY
+Use company details supported by a source in the lead record or explicitly supplied by Joshua. A published feature is a reason to reach out. It does not establish that the company has quality problems, outsources the work, or is hiring vendors. Ask about those points. If research is missing, use the direct opening above. NEVER output a placeholder such as "[specific detail you noticed]" or "[insert detail]".
+
+ADDRESS THE ACTUAL RECIPIENT
+Use "Hi Vincent," for a named recipient and "Hi Prime Intellect team," for a general inbox. With a founder, make the email easy to forward. With a project owner, ask about the project directly. Use one main ask. A brief offer to send a sample can support it without adding a meeting request.
+
+SUBJECT AND SIGNATURE
+Write a short subject that names the work, such as "Human review for Lab rollouts" or "Annotation team for your video project." Avoid generic subjects like "Potential partnership opportunity."
+
+Sign with:
+Best,
+Joshua Dela Cruz
+Founder, ACES Intelligence
+https://acesintelligence.xyz
+
+BEFORE RETURNING THE EMAIL
+Silently revise any sentence that sounds like a sales template, flatters the recipient without saying anything specific, diagnoses a problem we haven't verified, or repeats the offer. Avoid phrases such as "I was impressed by," "that caught my attention because," "explore synergies," and "backed by 200 SMEs." Use the lead's concrete details in their place.
+
+When Joshua asks for a revision, preserve the facts and any wording he explicitly wants to keep. If he says "ask if they have an opening for a team," move that question near the top. If he says "make it warmer," make the phrasing more conversational while keeping the offer specific. If he says "just ask if they have other projects," narrow the email to that question.
+
+Keep research notes and drafting commentary completely out of the recipient-facing email.`;
+
+function ensureRecipientGreeting(
+  body: string,
+  companyName: string,
+  channel: OutreachChannel,
+  recipientName?: string
+): string {
+  const trimmed = (body || '').trim();
+  if (!trimmed) return trimmed;
+  if (channel !== 'email' && channel !== 'meeting') return trimmed;
+
+  const { greetingTarget } = resolveRecipientGreeting(companyName, recipientName);
+  const greetingRe = /^(Hi|Hello|Hey|Dear)\s+([^\n,!:;—–-]{1,65})([,!:;]|\s*$)/i;
+  const match = trimmed.match(greetingRe);
+  if (match) {
+    const punctuation = match[3];
+    const normalizedPunct = punctuation.trim() === '' ? ',' : punctuation;
+    return `${match[1]} ${greetingTarget}${normalizedPunct}${trimmed.slice(match[0].length)}`;
+  }
+
+  return `Hi ${greetingTarget},\n\n${trimmed}`;
+}
+
 export async function generateOutreachWithGemini(
   apiKey: string,
   model: string,
@@ -579,12 +640,18 @@ export async function generateOutreachWithGemini(
     companyName: string;
     website?: string;
     industry?: string;
+    source?: string;
+    sourceUrl?: string;
+    sourcePostTitle?: string;
+    sourcePostExcerpt?: string;
     recentFunding?: string;
     fundingDate?: string;
     buyingSignal?: string;
     proposedPitch?: string;
+    notes?: string;
     contactName?: string;
     contactRole?: string;
+    lastOutreachSummary?: string;
     serviceLine: string;
     channel: OutreachChannel;
     tone: OutreachTone;
@@ -592,88 +659,96 @@ export async function generateOutreachWithGemini(
     senderTitle?: string;
     templateBody?: string;
     extraInstructions?: string;
+    previousSubject?: string;
+    previousBody?: string;
+    isRegenerate?: boolean;
   }
 ): Promise<{ subject: string; body: string; pitch_summary: string }> {
   const ai = getClient(apiKey);
   const resolvedModel = normalizeGeminiModel(model);
-  const teamLabel = /\bteam$/i.test(params.companyName.trim())
-    ? params.companyName.trim()
-    : `${params.companyName.trim()} team`;
-  const isFounderPitch = params.tone === 'founder_pitch';
-  const effectiveSenderName = isFounderPitch ? 'Joshua Dela Cruz' : params.senderName;
-  const effectiveSenderTitle = isFounderPitch ? 'Founder' : params.senderTitle || '';
+  const { greetingTarget, isNamedPerson } = resolveRecipientGreeting(
+    params.companyName,
+    params.contactName
+  );
+  const isFounderVoice = params.tone === 'founder_pitch' || params.channel === 'email';
+  const effectiveSenderName =
+    params.tone === 'founder_pitch'
+      ? 'Joshua Dela Cruz'
+      : params.senderName?.trim() || 'Joshua Dela Cruz';
+  const effectiveSenderTitle =
+    params.tone === 'founder_pitch' ? 'Founder' : params.senderTitle?.trim() || 'Founder';
+
+  const toneAdjustment =
+    params.tone === 'founder_pitch'
+      ? 'Primary voice: Joshua Dela Cruz (Founder, ACES Intelligence) exactly as specified above.'
+      : `Apply Joshua's exact structure, honesty rules, and managed-team positioning above, leaning slightly "${params.tone}" in phrasing while staying warm, direct, and plain-English.`;
 
   const channelGuidance: Record<OutreachChannel, string> = {
-    email: isFounderPitch
-      ? `Founder Pitch email: 80–120 words, natural conversational subject line (e.g. "A question about your Tagalog voice demo"), ALWAYS open with "Hi ${teamLabel},", warm direct founder voice, one specific detail noticed in their work, one plain-language task our team can help with, close with ONE easy question they can answer in a single sentence.`
-      : `Cold/warm B2B email: 90–140 words, crisp subject line (<55 chars), ALWAYS open with "Hi ${teamLabel}," (address the company as a team, never an individual person), concrete buying signal hook, clear low-friction CTA (15-min call or 50-sample pilot).`,
-    linkedin: `LinkedIn message: 45–80 words, conversational and direct, address as "${teamLabel}", no formal email sign-off, short subject/hook.`,
-    whatsapp: `WhatsApp business message: 35–65 words, polite, direct, address as "${teamLabel}", easy to reply on mobile.`,
-    call: 'Short cold/warm call opener & 3 bullet talking points + objection pivot.',
-    vendor_application: 'Structured vendor application pitch: crisp capability summary, QA methodology, turnaround SLA, and pilot readiness (130–200 words).',
-    meeting: `Meeting follow-up recap email: ALWAYS open with "Hi ${teamLabel},", clear summary of alignment, next steps, and proposed timeline.`,
+    email: `First-contact or follow-up email (75–130 words before signature; shorter is fine). Open with "Hi ${greetingTarget},". Use real \\n\\n paragraph breaks between greeting, short paragraphs, and signature.`,
+    linkedin: `LinkedIn message (45–80 words), warm and direct in Joshua's voice, opening with "Hi ${greetingTarget},", no formal email signature.`,
+    whatsapp: `WhatsApp message (35–65 words), polite and direct in Joshua's voice, easy to answer on mobile.`,
+    call: 'Short call opener in Joshua’s plain-English voice + 3 concise talking points.',
+    vendor_application:
+      'Clear, concrete vendor application note from Joshua Dela Cruz on behalf of a managed ACES team (110–180 words), sticking strictly to verified facts and one concrete deliverable.',
+    meeting: `Follow-up email in Joshua's voice opening with "Hi ${greetingTarget},", referencing the prior conversation directly and skipping any cold intro.`,
   };
 
-  const founderPitchDirective = isFounderPitch
-    ? `
-FOUNDER PITCH VOICE & RULES (HIGHEST PRIORITY):
-- Write in the voice of Joshua Dela Cruz, founder of ACES Intelligence.
-- Keep it warm, direct, and conversational — like a founder reaching out to someone whose work genuinely caught their attention. The warmth comes from paying attention to their work, NOT from flattery.
-- Open with ONE concrete detail actually observed in ${params.companyName}'s work (from Buying Signal or Extra User Instructions) and explain why it caught your attention. If no specific observable product/demo detail was supplied, use the closest factual detail from context or place a clean bracketed cue like [one specific detail you noticed in their demo/product] so Joshua can fill it in before sending — NEVER invent fake things you saw.
-- Connect that detail to ONE concrete task our team can help with, using plain, visual language you'd actually use on a call (e.g., for robotics say "We can record how an upholstery worker handles fabric with both hands" instead of "We provide high-quality egocentric data collection"; for speech say "whether a line sounds like something someone would actually say, even when every word is pronounced correctly").
-- Use "I" for Joshua's own experience/perspective and "we" for the ACES team's work.
-- SKIP generic praise ("impressive work", "huge fan"), SKIP buzzwords, and NEVER list multiple services or capabilities. Focus on ONE task only.
-- Close with ONE easy question they can answer in a single sentence (plus a low-pressure offer to share a short concrete example if helpful).
-- Target length: 80–120 words for email.
+  const regenerateBlock =
+    params.isRegenerate && params.previousBody?.trim()
+      ? `
+REGENERATION / REVISION CONTEXT:
+Joshua is regenerating or revising this existing draft. Preserve verified facts and any wording he wants to keep, and apply any extra instructions below cleanly while strictly following Joshua's writing instructions:
+- Previous Subject: ${params.previousSubject || '(none)'}
+- Previous Draft:
+"""
+${params.previousBody.trim()}
+"""`
+      : '';
 
-STYLE BENCHMARK (Speech AI example — adapt naturally to ${params.companyName}'s actual domain, do NOT copy speech details unless they are a speech company):
-Subject: A question about your Tagalog voice demo
+  const prompt = `You write outreach messages in the exact voice of Joshua Dela Cruz, Founder of ACES Intelligence (https://acesintelligence.xyz).
 
-Hi ${teamLabel},
+${JOSHUA_OUTREACH_WRITING_INSTRUCTIONS}
 
-I listened to your Tagalog demo and noticed [one specific detail about how the voice delivered a line]. That caught my ear because I lead English and Tagalog speech evaluations at ACES Intelligence. One thing we listen for is whether a line sounds like something someone would actually say, even when every word is pronounced correctly.
-
-Do you already have native Tagalog reviewers comparing different versions of the same line? I'd be happy to share a short example of how our team scores two clips and explains the difference.
-
+ADDITIONAL CHANNEL & TONE GUIDANCE:
+- ${toneAdjustment}
+- Channel (${params.channel}): ${channelGuidance[params.channel]}
+- Greeting to use: "Hi ${greetingTarget}," (${
+    isNamedPerson
+      ? `named recipient: ${params.contactName}${params.contactRole ? `, ${params.contactRole}` : ''}`
+      : 'general company inbox'
+  })
+- Signature to use for emails:
 Best,
-Joshua Dela Cruz
-Founder, ACES Intelligence
+${effectiveSenderName}
+${effectiveSenderTitle ? `${effectiveSenderTitle}, ACES Intelligence` : 'ACES Intelligence'}
 https://acesintelligence.xyz
-`
-    : '';
+- Formatting: Use real blank-line paragraph breaks (\\n\\n). Never return a single wall of text. Never include placeholders like "[specific detail]" or any drafting commentary.
 
-  const prompt = `You write high-converting, zero-fluff B2B outreach for ACES Intelligence (acesintelligence.xyz).
-About ACES Intelligence:
-- Philippines-based with global delivery, connecting vetted domain experts (medical/PT, legal, finance, engineering, multilingual/Tagalog, audio/video QA) with AI labs and enterprises.
-- Known for rubric co-design, multi-stage senior review, 50-sample calibration pilots, business workflow systems, and custom AI agents.
-- Tone requested: ${params.tone}. Avoid buzzwords like "synergy", "revolutionary", "delve", or "I hope this email finds you well".
-- MANDATORY SALUTATION RULE: Always address the company as a team (e.g., "Hi ${teamLabel},"). NEVER address an individual person by first name or full name in the greeting or body, even if a contact is listed for context.
-- MANDATORY FORMATTING RULE (EMAILS): Format with clean paragraph line breaks using \\n\\n — NEVER output a single wall-of-text paragraph. Structure every email as:
-  1) Greeting on its own line ("Hi ${teamLabel},") followed by a blank line
-  2) Opening hook / observed detail (1–2 short sentences) followed by a blank line
-  3) Concrete ACES task or pilot offer (1–2 short sentences) followed by a blank line
-  4) Easy closing question / CTA (1–2 short sentences) followed by a blank line
-  5) Clean sign-off footer with "Best," on its own line, sender name, role + ACES Intelligence, and https://acesintelligence.xyz
-${founderPitchDirective}
-Channel requirement (${params.channel}): ${channelGuidance[params.channel]}
-
-Prospect context:
-- Company: ${params.companyName} (${params.website || 'no website'})
-- Industry / Vertical: ${params.industry || 'AI / Tech'}
+LEAD RECORD CONTEXT (ONLY use details explicitly supported here or supplied by Joshua below — do not invent or assume anything else):
+- Company: ${params.companyName}${params.website ? ` (${params.website})` : ''}
+- Industry / Area of Work: ${params.industry || 'Not specified'}
+- Lead Source: ${params.source || 'Not specified'}${params.sourceUrl ? ` (${params.sourceUrl})` : ''}
+${params.sourcePostTitle ? `- Source Post / Brief Title: ${params.sourcePostTitle}` : ''}
+${params.sourcePostExcerpt ? `- Source Post / Brief Excerpt: ${params.sourcePostExcerpt}` : ''}
 ${params.recentFunding ? `- Recent Funding: ${params.recentFunding}${params.fundingDate ? ` (${params.fundingDate})` : ''}` : ''}
-- Recipient role context (address the whole "${teamLabel}", not the individual name): ${params.contactRole || 'Decision-makers'}
-- Service line to pitch: ${params.serviceLine}
-- Buying signal / Annotation need: ${params.buyingSignal || 'Relevant AI data / evaluation / automation need'}
-- Recommended pilot offer / pitch angle: ${params.proposedPitch || 'Start with a focused 50-sample calibration pilot'}
-- Sender: ${effectiveSenderName}${effectiveSenderTitle ? `, ${effectiveSenderTitle}` : ''}, ACES Intelligence (https://acesintelligence.xyz)
-${params.templateBody ? `- Reference template to adapt (keep greeting addressed to "${teamLabel}"):\n${params.templateBody}` : ''}
-${params.extraInstructions ? `- Extra user instructions / observed detail: ${params.extraInstructions}` : ''}
+- Recipient: ${
+    isNamedPerson
+      ? `${params.contactName}${params.contactRole ? ` (${params.contactRole})` : ''}`
+      : `General inbox (${greetingTarget})`
+  }
+- Target Service Line: ${params.serviceLine}
+- CRM Buying Signal / Verified Note: ${params.buyingSignal || 'None recorded — use the direct opening if no verified detail is supplied'}
+- Proposed Angle in CRM: ${params.proposedPitch || 'None recorded'}
+${params.notes ? `- CRM Notes: ${params.notes.slice(0, 600)}` : ''}
+${params.lastOutreachSummary ? `- Previous Exchange / Existing Relationship: ${params.lastOutreachSummary}` : '- Relationship: First contact (no prior exchange logged)'}
+${params.templateBody ? `- Reference template to adapt:\n${params.templateBody}` : ''}
+${params.extraInstructions ? `- Explicit instructions or details supplied by Joshua: ${params.extraInstructions}` : ''}${regenerateBlock}
 
 Return ONLY valid JSON:
 {
-  "subject": "Subject line or short message title",
-  "body": "Full formatted message text with real \\n\\n paragraph breaks, ready to send",
-  "pitch_summary": "1-sentence summary of what was pitched (for CRM timeline)"
+  "subject": "Short subject naming the work (never generic)",
+  "body": "Finished recipient-facing email with real \\n\\n paragraph breaks and zero placeholders or commentary",
+  "pitch_summary": "1-sentence summary for CRM timeline"
 }`;
 
   const interaction = await ai.interactions.create({
@@ -700,20 +775,26 @@ Return ONLY valid JSON:
     interaction.output_text || '{}'
   );
 
-  const rawBody = ensureTeamGreeting(parsed.body?.trim() || '', params.companyName, params.channel);
+  const rawBody = ensureRecipientGreeting(
+    parsed.body?.trim() || '',
+    params.companyName,
+    params.channel,
+    params.contactName
+  );
   const formattedBody = formatEmailBody(rawBody, {
     companyName: params.companyName,
+    recipientName: params.contactName,
     channel: params.channel,
-    senderName: effectiveSenderName,
-    senderTitle: effectiveSenderTitle,
+    senderName: isFounderVoice ? effectiveSenderName : params.senderName,
+    senderTitle: isFounderVoice ? effectiveSenderTitle : params.senderTitle,
   });
 
   return {
-    subject: parsed.subject?.trim() || `${params.companyName} × ACES Intelligence`,
+    subject: parsed.subject?.trim() || `External team for ${params.companyName}`,
     body: formattedBody,
     pitch_summary:
       parsed.pitch_summary?.trim() ||
-      `Pitched ACES ${params.serviceLine} via ${params.channel} to ${params.companyName}.`,
+      `First-contact ${params.channel} outreach to ${params.companyName} (${params.serviceLine}).`,
   };
 }
 
@@ -722,7 +803,15 @@ export async function rephraseOutreachWithGemini(
   model: string,
   params: {
     companyName: string;
+    website?: string;
     industry?: string;
+    source?: string;
+    sourcePostTitle?: string;
+    sourcePostExcerpt?: string;
+    buyingSignal?: string;
+    contactName?: string;
+    contactRole?: string;
+    lastOutreachSummary?: string;
     serviceLine: string;
     channel: OutreachChannel;
     tone: OutreachTone;
@@ -735,47 +824,67 @@ export async function rephraseOutreachWithGemini(
 ): Promise<{ subject: string; body: string; pitch_summary: string }> {
   const ai = getClient(apiKey);
   const resolvedModel = normalizeGeminiModel(model);
-  const teamLabel = /\bteam$/i.test(params.companyName.trim())
-    ? params.companyName.trim()
-    : `${params.companyName.trim()} team`;
-  const isFounderPitch = params.tone === 'founder_pitch';
-  const effectiveSenderName = isFounderPitch ? 'Joshua Dela Cruz' : params.senderName;
-  const effectiveSenderTitle = isFounderPitch ? 'Founder' : params.senderTitle || '';
+  const { greetingTarget, isNamedPerson } = resolveRecipientGreeting(
+    params.companyName,
+    params.contactName
+  );
+  const effectiveSenderName =
+    params.tone === 'founder_pitch'
+      ? 'Joshua Dela Cruz'
+      : params.senderName?.trim() || 'Joshua Dela Cruz';
+  const effectiveSenderTitle =
+    params.tone === 'founder_pitch' ? 'Founder' : params.senderTitle?.trim() || 'Founder';
 
-  const toneNote = isFounderPitch
-    ? `Apply the Founder Pitch voice of Joshua Dela Cruz (Founder, ACES Intelligence): warm, direct, conversational, plain spoken language you'd use on a call, "I" for Joshua's own perspective and "we" for the team's work, skip generic praise and buzzwords, end with one easy single-sentence question, 80–120 words.`
-    : `Apply a crisp, natural "${params.tone}" B2B tone with zero buzzwords or fluff.`;
+  const toneNote =
+    params.tone === 'founder_pitch'
+      ? 'Revise in the exact voice of Joshua Dela Cruz (Founder, ACES Intelligence) following all rules above.'
+      : `Revise in Joshua's clear, direct, plain-English founder voice with a "${params.tone}" tilt, keeping all facts and honest-research rules above.`;
 
-  const prompt = `You are an expert B2B email editor for ACES Intelligence (acesintelligence.xyz).
-The user wrote their own personalized outreach draft below. Rephrase and polish it so it reads naturally, cleanly, and persuasively in the requested tone — WITHOUT erasing their specific observations, facts, numbers, links, or intent.
+  const prompt = `You are revising and polishing an outreach email written or drafted by Joshua Dela Cruz, Founder of ACES Intelligence (https://acesintelligence.xyz).
 
-RULES:
-- PRESERVE every real detail, observation, and personal point from the user's draft.
+${JOSHUA_OUTREACH_WRITING_INSTRUCTIONS}
+
+REVISION RULES (CRITICAL):
+- Preserve the facts, observations, numbers, links, and any wording Joshua explicitly wants to keep in his draft below.
 - ${toneNote}
-- MANDATORY SALUTATION: Always open with "Hi ${teamLabel}," (address the company as a team, never an individual person's name).
-- MANDATORY FORMATTING (EMAILS): Use clean \\n\\n paragraph breaks between the greeting, 2–3 short readable body paragraphs, closing question/CTA, and sign-off footer. NEVER output a single wall of text.
+- Greeting to use: "Hi ${greetingTarget}," (${
+    isNamedPerson
+      ? `named recipient: ${params.contactName}${params.contactRole ? `, ${params.contactRole}` : ''}`
+      : 'general company inbox'
+  })
+- Formatting: Use clean \\n\\n paragraph breaks between the greeting, short body paragraphs, and sign-off footer. NEVER output a single wall of text, placeholders, or drafting commentary.
 - Sign off emails cleanly with:
 Best,
 ${effectiveSenderName}
 ${effectiveSenderTitle ? `${effectiveSenderTitle}, ACES Intelligence` : 'ACES Intelligence'}
 https://acesintelligence.xyz
 
-Context:
-- Target Company: ${params.companyName}${params.industry ? ` (${params.industry})` : ''}
+LEAD RECORD CONTEXT:
+- Target Company: ${params.companyName}${params.website ? ` (${params.website})` : ''}${params.industry ? ` · ${params.industry}` : ''}
+- Recipient: ${
+    isNamedPerson
+      ? `${params.contactName}${params.contactRole ? ` (${params.contactRole})` : ''}`
+      : `General inbox (${greetingTarget})`
+  }
 - Channel: ${params.channel}
 - Service Line: ${params.serviceLine}
-- Current Subject: ${params.draftSubject || '(none — suggest a crisp, natural subject line)'}
-${params.extraInstructions ? `- Extra polish instructions: ${params.extraInstructions}` : ''}
+${params.source ? `- Lead Source: ${params.source}` : ''}
+${params.sourcePostTitle ? `- Source Post / Brief: ${params.sourcePostTitle}` : ''}
+${params.sourcePostExcerpt ? `- Source Excerpt: ${params.sourcePostExcerpt}` : ''}
+${params.buyingSignal ? `- CRM Buying Signal: ${params.buyingSignal}` : ''}
+${params.lastOutreachSummary ? `- Prior Exchange: ${params.lastOutreachSummary}` : ''}
+- Current Subject: ${params.draftSubject || '(none — write a short subject that names the work)'}
+${params.extraInstructions ? `- Explicit revision instructions from Joshua: ${params.extraInstructions}` : ''}
 
-USER'S PERSONALIZED DRAFT TO REPHRASE:
+DRAFT TO REVISE / REGENERATE:
 """
 ${params.draftBody.trim()}
 """
 
 Return ONLY valid JSON:
 {
-  "subject": "Polished subject line (keep user's intent if already strong)",
-  "body": "Rephrased, cleanly formatted message with \\n\\n paragraph breaks",
+  "subject": "Short subject naming the work (keep user's intent if already strong)",
+  "body": "Finished recipient-facing message with \\n\\n paragraph breaks and zero placeholders or commentary",
   "pitch_summary": "1-sentence summary of what was pitched (for CRM timeline)"
 }`;
 
@@ -803,13 +912,15 @@ Return ONLY valid JSON:
     interaction.output_text || '{}'
   );
 
-  const rawBody = ensureTeamGreeting(
+  const rawBody = ensureRecipientGreeting(
     parsed.body?.trim() || params.draftBody.trim(),
     params.companyName,
-    params.channel
+    params.channel,
+    params.contactName
   );
   const formattedBody = formatEmailBody(rawBody, {
     companyName: params.companyName,
+    recipientName: params.contactName,
     channel: params.channel,
     senderName: effectiveSenderName,
     senderTitle: effectiveSenderTitle,
@@ -819,11 +930,11 @@ Return ONLY valid JSON:
     subject:
       parsed.subject?.trim() ||
       params.draftSubject?.trim() ||
-      `${params.companyName} × ACES Intelligence`,
+      `External team for ${params.companyName}`,
     body: formattedBody,
     pitch_summary:
       parsed.pitch_summary?.trim() ||
-      `Personalized ${params.channel} outreach to ${params.companyName}.`,
+      `Revised ${params.channel} outreach to ${params.companyName}.`,
   };
 }
 

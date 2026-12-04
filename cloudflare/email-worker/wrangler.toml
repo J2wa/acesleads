@@ -1,0 +1,12 @@
+name = "aces-inbound-mail-worker"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+# Replace with your deployed ACES Leads URL
+ACES_WEBHOOK_URL = "https://acesleads.vercel.app/api/mail/inbound"
+# Optional: set a verified Cloudflare destination address if you also want a backup copy
+# BACKUP_FORWARD_TO = "you@gmail.com"
+
+# Set ACES_MAIL_SECRET via Cloudflare Dashboard (Variables & Secrets) or:
+#   wrangler secret put ACES_MAIL_SECRET

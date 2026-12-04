@@ -309,6 +309,10 @@ export default function OutreachComposerModal({
     onToast(`Saved email footer preset for ${name}.`);
   }
 
+  const activeRecipientName = externalMode
+    ? externalContactName.trim()
+    : selectedContact?.full_name || '';
+
   function applyTemplate(tplId: string) {
     setTemplateId(tplId);
     const tpl = templates.find((t) => t.id === tplId);
@@ -318,7 +322,7 @@ export default function OutreachComposerModal({
       : `${activeCompanyName} team`;
     const vars = {
       company_name: activeCompanyName,
-      contact_name: teamAddressee,
+      contact_name: activeRecipientName || teamAddressee,
       buying_signal: company?.buying_signal || 'your recent AI initiative',
       sender_name: footerSenderName,
     };
@@ -329,6 +333,7 @@ export default function OutreachComposerModal({
     setBody(
       formatEmailBody(filled, {
         companyName: activeCompanyName,
+        recipientName: activeRecipientName,
         channel: tpl.channel,
         ...getFooterOptions(),
       })
@@ -345,6 +350,7 @@ export default function OutreachComposerModal({
       setError('Enter the external company name first.');
       return;
     }
+    const isRegenerate = Boolean(body.trim());
     setError('');
     setGenerating(true);
     try {
@@ -356,11 +362,16 @@ export default function OutreachComposerModal({
           company_name: activeCompanyName,
           website: externalMode ? externalWebsite.trim() : company?.website,
           contact_id: externalMode ? undefined : contactId || undefined,
+          contact_name: activeRecipientName || undefined,
+          contact_role: externalMode ? undefined : selectedContact?.role || undefined,
           service_line: serviceLine,
           channel,
           tone,
           template_id: templateId || undefined,
           extra_instructions: extraInstructions.trim() || undefined,
+          previous_subject: isRegenerate ? subject.trim() || undefined : undefined,
+          previous_body: isRegenerate ? body.trim() : undefined,
+          is_regenerate: isRegenerate,
         }),
       });
       const json = await res.json();
@@ -371,12 +382,17 @@ export default function OutreachComposerModal({
       setSubject(json.generated.subject || '');
       const formatted = formatEmailBody(json.generated.body || '', {
         companyName: activeCompanyName,
+        recipientName: activeRecipientName,
         channel,
         ...getFooterOptions(),
       });
       setBody(formatted);
       setPitchSummary(json.generated.pitch_summary || '');
-      onToast(`Drafted formatted ${channel} pitch with Gemini (${json.model})`);
+      onToast(
+        isRegenerate
+          ? `Regenerated ${channel} draft in Joshua's voice (${json.model})`
+          : `Drafted ${channel} pitch in Joshua's voice (${json.model})`
+      );
     } catch {
       setError('Network error while contacting Gemini.');
     } finally {
@@ -398,6 +414,9 @@ export default function OutreachComposerModal({
         body: JSON.stringify({
           company_id: externalMode ? undefined : company?.id,
           company_name: activeCompanyName,
+          contact_id: externalMode ? undefined : contactId || undefined,
+          contact_name: activeRecipientName || undefined,
+          contact_role: externalMode ? undefined : selectedContact?.role || undefined,
           draft_subject: subject.trim() || undefined,
           draft_body: body,
           service_line: serviceLine,
@@ -414,12 +433,13 @@ export default function OutreachComposerModal({
       if (json.generated.subject) setSubject(json.generated.subject);
       const formatted = formatEmailBody(json.generated.body || body, {
         companyName: activeCompanyName,
+        recipientName: activeRecipientName,
         channel,
         ...getFooterOptions(),
       });
       setBody(formatted);
       if (json.generated.pitch_summary) setPitchSummary(json.generated.pitch_summary);
-      onToast(`Rephrased & formatted your draft with Gemini (${json.model})`);
+      onToast(`Revised & formatted your draft in Joshua's voice (${json.model})`);
     } catch {
       setError('Network error while rephrasing draft.');
     } finally {
@@ -432,6 +452,7 @@ export default function OutreachComposerModal({
     setBody(
       formatEmailBody(body, {
         companyName: activeCompanyName,
+        recipientName: activeRecipientName,
         channel,
         ...getFooterOptions(),
       })
@@ -445,6 +466,7 @@ export default function OutreachComposerModal({
     if (isEmail && includeLogoFooter) {
       const formatted = formatEmailBody(body, {
         companyName: activeCompanyName,
+        recipientName: activeRecipientName,
         channel,
         ...footerOpts,
       });
@@ -475,6 +497,7 @@ export default function OutreachComposerModal({
     const footerOpts = getFooterOptions();
     const formatted = formatEmailBody(body, {
       companyName: activeCompanyName,
+      recipientName: activeRecipientName,
       channel,
       ...footerOpts,
     });
@@ -820,6 +843,7 @@ export default function OutreachComposerModal({
                   const formatted = body.trim()
                     ? formatEmailBody(body, {
                         companyName: company.name,
+                        recipientName: activeRecipientName,
                         channel: 'email',
                         ...getFooterOptions(),
                       })
@@ -931,9 +955,9 @@ export default function OutreachComposerModal({
                   className="input"
                   style={{ flex: 1, minWidth: 200 }}
                   placeholder={
-                    tone === 'founder_pitch'
-                      ? 'One specific detail you noticed in their work (e.g. Tagalog demo delivery, robotics video)'
-                      : 'Optional Gemini angle (e.g. emphasize 50-sample pilot & Manila QA leads)'
+                    body.trim()
+                      ? 'Revision instruction (e.g. "ask if they have an opening for a team", "make it warmer", "just ask if they have other projects")'
+                      : 'Optional verified detail or note for Joshua (e.g. "saw their video annotator post", approved pilot details)'
                   }
                   value={extraInstructions}
                   onChange={(e) => setExtraInstructions(e.target.value)}
@@ -944,7 +968,14 @@ export default function OutreachComposerModal({
                   disabled={generating || rephrasing}
                   onClick={handleGenerateGemini}
                 >
-                  <Sparkles size={14} /> {generating ? 'Generating…' : 'Generate with Gemini'}
+                  <Sparkles size={14} />{' '}
+                  {generating
+                    ? body.trim()
+                      ? 'Regenerating…'
+                      : 'Generating…'
+                    : body.trim()
+                      ? 'Regenerate with Gemini'
+                      : 'Generate with Gemini'}
                 </button>
                 <button
                   type="button"

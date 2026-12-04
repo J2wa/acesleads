@@ -206,6 +206,7 @@ export interface WorkspaceSettings {
   meta_access_token?: string;
   meta_ig_business_id?: string;
   firecrawl_api_key?: string;
+  inbound_mail_secret?: string;
   stale_stage_days: number;
   allowed_domain: string;
   updated_by: string | null;
@@ -215,7 +216,11 @@ export interface WorkspaceSettings {
 export interface SafeWorkspaceSettings
   extends Omit<
     WorkspaceSettings,
-    'gemini_api_key' | 'apify_api_key' | 'meta_access_token' | 'firecrawl_api_key'
+    | 'gemini_api_key'
+    | 'apify_api_key'
+    | 'meta_access_token'
+    | 'firecrawl_api_key'
+    | 'inbound_mail_secret'
   > {
   has_gemini_key: boolean;
   gemini_key_source: 'workspace' | 'env' | 'none';
@@ -230,6 +235,9 @@ export interface SafeWorkspaceSettings
   has_firecrawl_key: boolean;
   firecrawl_key_source: 'workspace' | 'env' | 'none';
   firecrawl_key_preview: string;
+  has_inbound_mail_secret: boolean;
+  inbound_mail_secret_source: 'workspace' | 'env' | 'none';
+  inbound_mail_secret_preview: string;
   shared_keys_persisted: boolean;
 }
 
@@ -243,6 +251,7 @@ export interface WorkspacePayload {
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
   partners: PartnerRecord[];
+  inboundEmails: InboundEmail[];
   templates: OutreachTemplate[];
   discoveryAlerts: DiscoveryAlert[];
   discoveryMatches: DiscoveryMatch[];
@@ -692,4 +701,39 @@ export interface PartnerRecord {
   created_at: string;
   updated_at: string;
 }
+
+export type InboundEmailStatus = 'unread' | 'read' | 'archived';
+
+export interface InboundEmailAttachment {
+  filename: string;
+  content_type: string;
+  size: number;
+}
+
+export interface InboundEmail {
+  id: string;
+  from_email: string;
+  from_name: string;
+  to_email: string;
+  cc: string[];
+  reply_to: string;
+  subject: string;
+  text_body: string;
+  html_body: string;
+  snippet: string;
+  message_id: string;
+  in_reply_to: string;
+  references_header: string;
+  attachments: InboundEmailAttachment[];
+  status: InboundEmailStatus;
+  starred: boolean;
+  company_id: string | null;
+  contact_id: string | null;
+  outreach_log_id: string | null;
+  assigned_to: string | null;
+  source: 'cloudflare_worker' | 'test_simulator' | 'manual';
+  received_at: string;
+  created_at: string;
+}
+
 

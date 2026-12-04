@@ -107,10 +107,59 @@ export function buildPlainTextFooter(info: EmailFooterInfo): string {
   return lines.join('\n');
 }
 
+const GENERIC_CONTACT_LABELS =
+  /^(general|unspecified|team|contact|contact form|inquiry|inquiries|partnerships?|sales|info|hello|hi|support|admin|press|careers|recruiting|vendors?|operations|ops|office|company contact|external contact)$/i;
+
+export function resolveRecipientGreeting(
+  companyName: string,
+  recipientName?: string
+): { greetingTarget: string; isNamedPerson: boolean } {
+  const cleanCompany = (companyName || '').trim();
+  const teamLabel = cleanCompany
+    ? /\bteam$/i.test(cleanCompany)
+      ? cleanCompany
+      : `${cleanCompany} team`
+    : 'team';
+
+  const rawPerson = (recipientName || '').trim();
+  if (!rawPerson) {
+    return { greetingTarget: teamLabel, isNamedPerson: false };
+  }
+
+  // Strip parenthetical roles like "Alex Rivera (CTO)" or "Jane Doe (from notes)"
+  const cleanedPerson = rawPerson.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+  const lower = cleanedPerson.toLowerCase();
+  const lowerCompany = cleanCompany.toLowerCase();
+
+  if (
+    !cleanedPerson ||
+    cleanedPerson.includes('@') ||
+    GENERIC_CONTACT_LABELS.test(cleanedPerson) ||
+    /\b(team|inbox|contact|form|support|partnerships?|sales|hello|info|portal)\b/i.test(lower) ||
+    (lowerCompany && lower === lowerCompany)
+  ) {
+    return { greetingTarget: teamLabel, isNamedPerson: false };
+  }
+
+  // Extract first name (e.g. "Vincent Tan" -> "Vincent", "Dr. Maria Santos" -> "Maria")
+  const tokens = cleanedPerson
+    .replace(/^(mr\.?|ms\.?|mrs\.?|dr\.?|prof\.?)\s+/i, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  const firstName = tokens[0]?.replace(/[^a-zA-ZÀ-ÿ'-]/g, '') || '';
+
+  if (firstName.length >= 2 && !GENERIC_CONTACT_LABELS.test(firstName)) {
+    return { greetingTarget: firstName, isNamedPerson: true };
+  }
+
+  return { greetingTarget: teamLabel, isNamedPerson: false };
+}
+
 export function formatEmailBody(
   rawBody: string,
   options: {
     companyName: string;
+    recipientName?: string;
     channel: OutreachChannel;
     senderName: string;
     senderTitle?: string;
@@ -124,26 +173,21 @@ export function formatEmailBody(
   if (!normalized) return '';
 
   const isEmailChannel = options.channel === 'email' || options.channel === 'meeting';
-  const cleanCompany = options.companyName.trim();
-  const teamLabel = cleanCompany
-    ? /\bteam$/i.test(cleanCompany)
-      ? cleanCompany
-      : `${cleanCompany} team`
-    : 'team';
+  const { greetingTarget } = resolveRecipientGreeting(options.companyName, options.recipientName);
 
   if (!isEmailChannel) {
     return normalized.replace(/\n{3,}/g, '\n\n');
   }
 
-  // 1) Separate any inline greeting from the first sentence ("Hi Acme team, Your work..." -> "Hi Acme team,\n\nYour work...")
+  // 1) Separate any inline greeting from the first sentence ("Hi Vincent, I saw..." -> "Hi Vincent,\n\nI saw...")
   let working = normalized;
-  let greetingLine = `Hi ${teamLabel},`;
+  let greetingLine = `Hi ${greetingTarget},`;
 
   const inlineGreeting = working.match(
     /^(Hi|Hello|Hey|Dear)\s+([^\n,!:;—–-]{1,65})([,!:;])\s*([\s\S]*)$/i
   );
   if (inlineGreeting) {
-    greetingLine = `${inlineGreeting[1]} ${teamLabel},`;
+    greetingLine = `${inlineGreeting[1]} ${greetingTarget},`;
     working = (inlineGreeting[4] || '').trim();
   }
 

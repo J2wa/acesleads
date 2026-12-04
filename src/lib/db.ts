@@ -20,6 +20,7 @@ import type {
   CsvImportRecord,
   DiscoveryAlert,
   DiscoveryMatch,
+  InboundEmail,
   Opportunity,
   OutreachLog,
   OutreachTemplate,
@@ -83,6 +84,10 @@ export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettin
   const meta = resolveKeyInfo(settings.meta_access_token, process.env.META_ACCESS_TOKEN);
   const apify = resolveKeyInfo(settings.apify_api_key, process.env.APIFY_API_TOKEN);
   const firecrawl = resolveKeyInfo(settings.firecrawl_api_key, process.env.FIRECRAWL_API_KEY);
+  const inboundSecret = resolveKeyInfo(
+    settings.inbound_mail_secret,
+    process.env.INBOUND_MAIL_SECRET
+  );
 
   return {
     id: settings.id,
@@ -104,6 +109,9 @@ export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettin
     has_firecrawl_key: firecrawl.has,
     firecrawl_key_source: firecrawl.source,
     firecrawl_key_preview: firecrawl.preview,
+    has_inbound_mail_secret: inboundSecret.has,
+    inbound_mail_secret_source: inboundSecret.source,
+    inbound_mail_secret_preview: inboundSecret.preview,
     shared_keys_persisted: hasSupabaseServiceRole(),
   };
 }
@@ -1216,18 +1224,19 @@ export const db = {
 
   // ---------------- CSV IMPORTS ----------------
   async listCsvImports(): Promise<CsvImportRecord[]> {
+    const internalNames = ['__aces_partner_record__', '__aces_inbound_email__', '__aces_mail_config__'];
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
         .from('csv_imports')
         .select('*')
-        .neq('filename', '__aces_partner_record__')
+        .not('filename', 'in', `(${internalNames.map((n) => `"${n}"`).join(',')})`)
         .order('created_at', { ascending: false })
         .limit(25);
       if (error) throw new Error(error.message);
       return (data || []) as CsvImportRecord[];
     }
-    return readLocalDb().csv_imports.filter((r) => r.filename !== '__aces_partner_record__');
+    return readLocalDb().csv_imports.filter((r) => !internalNames.includes(r.filename));
   },
 
   async createCsvImportRecord(
@@ -1442,6 +1451,234 @@ export const db = {
     writeLocalDb(store);
   },
 
+  // ---------------- SHARED INBOUND EMAILS (Cloudflare Email Routing) ----------------
+  async listInboundEmails(): Promise<InboundEmail[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('inbound_emails')
+        .select('*')
+        .order('received_at', { ascending: false })
+        .limit(200);
+      if (!primary.error) {
+        return ((primary.data || []) as InboundEmail[]).map((e) => ({
+          ...e,
+          cc: Array.isArray(e.cc) ? e.cc : [],
+          attachments: Array.isArray(e.attachments) ? e.attachments : [],
+        }));
+      }
+      // Graceful fallback when migration 006 has not been applied yet
+      const fallback = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('filename', '__aces_inbound_email__')
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (fallback.error) throw new Error(fallback.error.message);
+      return (fallback.data || [])
+        .map((row) => {
+          const rec = (row as { id: string; created_at: string; summary?: Record<string, unknown> })
+            .summary as Partial<InboundEmail> | undefined;
+          if (!rec || !rec.from_email) return null;
+          return {
+            id: (row as { id: string }).id,
+            from_email: rec.from_email,
+            from_name: rec.from_name || '',
+            to_email: rec.to_email || '',
+            cc: Array.isArray(rec.cc) ? rec.cc : [],
+            reply_to: rec.reply_to || '',
+            subject: rec.subject || '(No Subject)',
+            text_body: rec.text_body || '',
+            html_body: rec.html_body || '',
+            snippet: rec.snippet || '',
+            message_id: rec.message_id || '',
+            in_reply_to: rec.in_reply_to || '',
+            references_header: rec.references_header || '',
+            attachments: Array.isArray(rec.attachments) ? rec.attachments : [],
+            status: rec.status || 'unread',
+            starred: Boolean(rec.starred),
+            company_id: rec.company_id ?? null,
+            contact_id: rec.contact_id ?? null,
+            outreach_log_id: rec.outreach_log_id ?? null,
+            assigned_to: rec.assigned_to ?? null,
+            source: rec.source || 'cloudflare_worker',
+            received_at: rec.received_at || (row as { created_at: string }).created_at,
+            created_at: rec.created_at || (row as { created_at: string }).created_at,
+          } satisfies InboundEmail;
+        })
+        .filter((x): x is InboundEmail => Boolean(x))
+        .sort((a, b) => b.received_at.localeCompare(a.received_at));
+    }
+    return (readLocalDb().inbound_emails || []).sort((a, b) =>
+      b.received_at.localeCompare(a.received_at)
+    );
+  },
+
+  async findInboundEmailByMessageId(messageId: string): Promise<InboundEmail | null> {
+    const clean = (messageId || '').trim();
+    if (!clean) return null;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('inbound_emails')
+        .select('*')
+        .eq('message_id', clean)
+        .maybeSingle();
+      if (!primary.error) {
+        return (primary.data as InboundEmail | null) || null;
+      }
+      const all = await this.listInboundEmails();
+      return all.find((e) => e.message_id === clean) || null;
+    }
+    return (readLocalDb().inbound_emails || []).find((e) => e.message_id === clean) || null;
+  },
+
+  async createInboundEmail(input: Omit<InboundEmail, 'id' | 'created_at'>): Promise<InboundEmail> {
+    const now = new Date().toISOString();
+    const receivedAt = input.received_at || now;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('inbound_emails')
+        .insert({ ...input, received_at: receivedAt })
+        .select('*')
+        .single();
+      if (!primary.error) {
+        const rec = primary.data as InboundEmail;
+        return {
+          ...rec,
+          cc: Array.isArray(rec.cc) ? rec.cc : [],
+          attachments: Array.isArray(rec.attachments) ? rec.attachments : [],
+        };
+      }
+      const summaryPayload = {
+        ...input,
+        received_at: receivedAt,
+        created_at: now,
+      };
+      const fallback = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_inbound_email__',
+          imported_by: input.assigned_to || null,
+          total_rows: 1,
+          created_count: 1,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: summaryPayload,
+        })
+        .select('*')
+        .single();
+      if (fallback.error) throw new Error(fallback.error.message);
+      return {
+        ...input,
+        id: (fallback.data as { id: string }).id,
+        received_at: receivedAt,
+        created_at: now,
+      };
+    }
+    const store = readLocalDb();
+    const created: InboundEmail = {
+      ...input,
+      id: genId(),
+      received_at: receivedAt,
+      created_at: now,
+    };
+    store.inbound_emails = [created, ...(store.inbound_emails || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateInboundEmail(id: string, patch: Partial<InboundEmail>): Promise<InboundEmail> {
+    const cleanPatch = { ...patch };
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('inbound_emails')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (!primary.error) {
+        const rec = primary.data as InboundEmail;
+        return {
+          ...rec,
+          cc: Array.isArray(rec.cc) ? rec.cc : [],
+          attachments: Array.isArray(rec.attachments) ? rec.attachments : [],
+        };
+      }
+      const { data: existing, error: fetchErr } = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('id', id)
+        .eq('filename', '__aces_inbound_email__')
+        .single();
+      if (fetchErr || !existing) throw new Error(fetchErr?.message || 'Inbound email not found');
+      const prev = ((existing as { summary?: Record<string, unknown> }).summary ||
+        {}) as Partial<InboundEmail>;
+      const merged: InboundEmail = {
+        id,
+        from_email: prev.from_email || '',
+        from_name: prev.from_name || '',
+        to_email: prev.to_email || '',
+        cc: Array.isArray(prev.cc) ? prev.cc : [],
+        reply_to: prev.reply_to || '',
+        subject: prev.subject || '(No Subject)',
+        text_body: prev.text_body || '',
+        html_body: prev.html_body || '',
+        snippet: prev.snippet || '',
+        message_id: prev.message_id || '',
+        in_reply_to: prev.in_reply_to || '',
+        references_header: prev.references_header || '',
+        attachments: Array.isArray(prev.attachments) ? prev.attachments : [],
+        status: prev.status || 'unread',
+        starred: Boolean(prev.starred),
+        company_id: prev.company_id ?? null,
+        contact_id: prev.contact_id ?? null,
+        outreach_log_id: prev.outreach_log_id ?? null,
+        assigned_to: prev.assigned_to ?? null,
+        source: prev.source || 'cloudflare_worker',
+        received_at: prev.received_at || (existing as { created_at: string }).created_at,
+        created_at: prev.created_at || (existing as { created_at: string }).created_at,
+        ...cleanPatch,
+      };
+      const { error: updErr } = await sb
+        .from('csv_imports')
+        .update({ summary: merged })
+        .eq('id', id);
+      if (updErr) throw new Error(updErr.message);
+      return merged;
+    }
+    const store = readLocalDb();
+    const list = store.inbound_emails || [];
+    const idx = list.findIndex((e) => e.id === id);
+    if (idx < 0) throw new Error('Inbound email not found');
+    list[idx] = { ...list[idx], ...cleanPatch };
+    store.inbound_emails = list;
+    writeLocalDb(store);
+    return list[idx];
+  },
+
+  async deleteInboundEmail(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('inbound_emails').delete().eq('id', id);
+      if (!primary.error) return;
+      const fallback = await sb
+        .from('csv_imports')
+        .delete()
+        .eq('id', id)
+        .eq('filename', '__aces_inbound_email__');
+      if (fallback.error) throw new Error(fallback.error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.inbound_emails = (store.inbound_emails || []).filter((e) => e.id !== id);
+    writeLocalDb(store);
+  },
+
   // ---------------- WORKSPACE SETTINGS ----------------
   async getSettings(): Promise<WorkspaceSettings> {
     const sb = getSupabaseAdmin();
@@ -1451,16 +1688,35 @@ export const db = {
         .select('*')
         .eq('id', 1)
         .maybeSingle();
-      if (data) return data as WorkspaceSettings;
-      return {
-        id: 1,
-        gemini_api_key: '',
-        gemini_model: normalizeGeminiModel(process.env.GEMINI_MODEL),
-        stale_stage_days: 10,
-        allowed_domain: process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
-        updated_by: null,
-        updated_at: new Date().toISOString(),
-      };
+      const base: WorkspaceSettings = data
+        ? (data as WorkspaceSettings)
+        : {
+            id: 1,
+            gemini_api_key: '',
+            gemini_model: normalizeGeminiModel(process.env.GEMINI_MODEL),
+            stale_stage_days: 10,
+            allowed_domain: process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
+            updated_by: null,
+            updated_at: new Date().toISOString(),
+          };
+      // If inbound_mail_secret column isn't migrated yet, read from fallback mail config row
+      if (!base.inbound_mail_secret) {
+        const { data: cfg } = await sb
+          .from('csv_imports')
+          .select('summary')
+          .eq('filename', '__aces_mail_config__')
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        const fallbackSecret = (
+          (cfg as { summary?: { inbound_mail_secret?: string } } | null)?.summary
+            ?.inbound_mail_secret || ''
+        ).trim();
+        if (fallbackSecret) {
+          base.inbound_mail_secret = fallbackSecret;
+        }
+      }
+      return base;
     }
     return readLocalDb().workspace_settings;
   },
@@ -1475,6 +1731,7 @@ export const db = {
         | 'meta_access_token'
         | 'meta_ig_business_id'
         | 'firecrawl_api_key'
+        | 'inbound_mail_secret'
         | 'stale_stage_days'
         | 'allowed_domain'
         | 'updated_by'
@@ -1504,6 +1761,10 @@ export const db = {
           patch.firecrawl_api_key !== undefined
             ? patch.firecrawl_api_key
             : current.firecrawl_api_key || '',
+        inbound_mail_secret:
+          patch.inbound_mail_secret !== undefined
+            ? patch.inbound_mail_secret
+            : current.inbound_mail_secret || '',
         stale_stage_days: patch.stale_stage_days ?? current.stale_stage_days ?? 10,
         allowed_domain: (patch.allowed_domain || current.allowed_domain || 'acesintelligence.xyz').toLowerCase(),
         updated_by: patch.updated_by ?? current.updated_by,
@@ -1516,8 +1777,25 @@ export const db = {
         .single();
       if (!error) return data as WorkspaceSettings;
 
-      // Graceful fallback if social API columns (migration 003) are not yet applied in Supabase
+      // Graceful fallback if optional migration columns (003/006) are not yet applied in Supabase
       if (/column|schema cache/i.test(error.message)) {
+        if (patch.inbound_mail_secret !== undefined) {
+          await sb.from('csv_imports').delete().eq('filename', '__aces_mail_config__');
+          if (patch.inbound_mail_secret.trim()) {
+            await sb.from('csv_imports').insert({
+              filename: '__aces_mail_config__',
+              imported_by: patch.updated_by ?? current.updated_by ?? null,
+              total_rows: 1,
+              created_count: 1,
+              duplicate_count: 0,
+              error_count: 0,
+              summary: {
+                inbound_mail_secret: patch.inbound_mail_secret.trim(),
+                updated_at: now,
+              },
+            });
+          }
+        }
         const coreMerged = {
           id: 1,
           gemini_api_key: merged.gemini_api_key,
@@ -1533,7 +1811,10 @@ export const db = {
           .select('*')
           .single();
         if (retry.error) throw new Error(retry.error.message);
-        return retry.data as WorkspaceSettings;
+        return {
+          ...(retry.data as WorkspaceSettings),
+          inbound_mail_secret: merged.inbound_mail_secret,
+        };
       }
       throw new Error(error.message);
     }
@@ -1546,6 +1827,14 @@ export const db = {
     };
     writeLocalDb(store);
     return store.workspace_settings;
+  },
+
+  async getEffectiveInboundMailSecret(): Promise<string> {
+    const settings = await this.getSettings();
+    return (
+      (settings.inbound_mail_secret || '').trim() ||
+      (process.env.INBOUND_MAIL_SECRET || '').trim()
+    );
   },
 
   async getEffectiveGeminiConfig(): Promise<{ apiKey: string; model: string }> {

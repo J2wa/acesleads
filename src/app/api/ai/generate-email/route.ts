@@ -25,6 +25,9 @@ export async function POST(req: NextRequest) {
       tone?: OutreachTone;
       template_id?: string;
       extra_instructions?: string;
+      previous_subject?: string;
+      previous_body?: string;
+      is_regenerate?: boolean;
     };
 
     const { apiKey, model } = await db.getEffectiveGeminiConfig();
@@ -38,22 +41,40 @@ export async function POST(req: NextRequest) {
     let companyName = body.company_name || '';
     let website = body.website || '';
     let industry = body.industry || '';
+    let source = '';
+    let sourceUrl = '';
+    let sourcePostTitle = '';
+    let sourcePostExcerpt = '';
     let recentFunding = '';
     let fundingDate = '';
     let buyingSignal = body.buying_signal || '';
     let proposedPitch = body.proposed_pitch || '';
+    let notes = '';
+    let lastOutreachSummary = '';
 
     if (body.company_id) {
-      const companies = await db.listCompanies();
+      const [companies, outreachLogs] = await Promise.all([
+        db.listCompanies(),
+        db.listOutreachLogs(),
+      ]);
       const found = companies.find((c) => c.id === body.company_id);
       if (found) {
         companyName = companyName || found.name;
         website = website || found.website;
         industry = industry || found.industry;
+        source = found.source || '';
+        sourceUrl = found.source_url || '';
+        sourcePostTitle = found.source_post_title || '';
+        sourcePostExcerpt = found.source_post_excerpt || '';
         recentFunding = found.recent_funding || '';
         fundingDate = found.funding_date || '';
         buyingSignal = buyingSignal || found.buying_signal;
         proposedPitch = proposedPitch || found.proposed_pitch;
+        notes = found.notes || '';
+      }
+      const lastLog = outreachLogs.find((l) => l.company_id === body.company_id);
+      if (lastLog) {
+        lastOutreachSummary = `[${lastLog.sent_at.slice(0, 10)} via ${lastLog.channel}] Subject: ${lastLog.subject || '(none)'} · Summary: ${lastLog.pitch_summary}${lastLog.outcome ? ` · Outcome/Reply: ${lastLog.outcome}` : ''}`;
       }
     }
 
@@ -86,12 +107,18 @@ export async function POST(req: NextRequest) {
       companyName,
       website,
       industry,
+      source,
+      sourceUrl,
+      sourcePostTitle,
+      sourcePostExcerpt,
       recentFunding,
       fundingDate,
       buyingSignal,
       proposedPitch,
+      notes,
       contactName,
       contactRole,
+      lastOutreachSummary,
       serviceLine: serviceLabel,
       channel: body.channel || 'email',
       tone: body.tone || 'founder_pitch',
@@ -99,6 +126,9 @@ export async function POST(req: NextRequest) {
       senderTitle: user.title,
       templateBody,
       extraInstructions: body.extra_instructions,
+      previousSubject: body.previous_subject,
+      previousBody: body.previous_body,
+      isRegenerate: Boolean(body.is_regenerate),
     });
 
     return jsonOk({ generated, model });
