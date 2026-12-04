@@ -325,7 +325,7 @@ Return ONLY valid JSON matching this exact schema:
   "draft_outreach": {
     "channel": "email" | "whatsapp" | "linkedin",
     "subject": "Crisp subject line (<55 chars) or opener title",
-    "body": "Ready-to-send personalized message referencing the scraped ${platform} evidence, zero fluff, clear low-friction CTA",
+    "body": "Ready-to-send personalized message referencing the scraped ${platform} evidence, zero fluff, clear low-friction CTA. ALWAYS open by addressing the company as a team (e.g. 'Hi <Company> team,') — NEVER address an individual person by name.",
     "pitch_summary": "1-sentence summary for CRM timeline"
   },
   "contacts": [
@@ -423,7 +423,11 @@ ${site.text.slice(0, 7500)}`;
   const draft_outreach = {
     channel: draftChannel,
     subject: rawDraft?.subject?.trim() || fallback.draft_outreach.subject,
-    body: rawDraft?.body?.trim() || fallback.draft_outreach.body,
+    body: ensureTeamGreeting(
+      rawDraft?.body?.trim() || fallback.draft_outreach.body,
+      companyName,
+      draftChannel
+    ),
     pitch_summary: rawDraft?.pitch_summary?.trim() || fallback.draft_outreach.pitch_summary,
   };
 
@@ -468,6 +472,38 @@ ${site.text.slice(0, 7500)}`;
   };
 }
 
+function ensureTeamGreeting(
+  body: string,
+  companyName: string,
+  channel: OutreachChannel
+): string {
+  const trimmed = body.trim();
+  const cleanCompany = companyName.trim();
+  if (!trimmed || !cleanCompany) return trimmed;
+  if (channel === 'call' || channel === 'vendor_application') return trimmed;
+
+  const teamLabel = /\bteam$/i.test(cleanCompany) ? cleanCompany : `${cleanCompany} team`;
+  const greetingRe = /^(Hi|Hello|Hey|Dear)\s+([^\n,!:;—–-]{1,60})([,!:;]|(?:\s+[—–-]\s+))/i;
+  const match = trimmed.match(greetingRe);
+  if (match) {
+    const addressee = match[2].trim();
+    const punctuation = match[3];
+    if (
+      addressee.toLowerCase().includes(cleanCompany.toLowerCase()) &&
+      /\bteam\b/i.test(addressee)
+    ) {
+      return trimmed;
+    }
+    const normalizedPunct = punctuation.trim() === '' ? ',' : punctuation;
+    return `${match[1]} ${teamLabel}${normalizedPunct}${trimmed.slice(match[0].length)}`;
+  }
+
+  if (channel === 'email' || channel === 'meeting') {
+    return `Hi ${teamLabel},\n\n${trimmed}`;
+  }
+  return trimmed;
+}
+
 export async function generateOutreachWithGemini(
   apiKey: string,
   model: string,
@@ -490,14 +526,17 @@ export async function generateOutreachWithGemini(
   }
 ): Promise<{ subject: string; body: string; pitch_summary: string }> {
   const ai = getClient(apiKey);
+  const teamLabel = /\bteam$/i.test(params.companyName.trim())
+    ? params.companyName.trim()
+    : `${params.companyName.trim()} team`;
 
   const channelGuidance: Record<OutreachChannel, string> = {
-    email: 'Cold/warm B2B email: 90–140 words, crisp subject line (<55 chars), concrete buying signal hook, clear low-friction CTA (15-min call or 50-sample pilot).',
-    linkedin: 'LinkedIn message: 45–80 words, conversational and direct, no formal email sign-off, short subject/hook.',
-    whatsapp: 'WhatsApp business message: 35–65 words, polite, direct, easy to reply on mobile.',
+    email: `Cold/warm B2B email: 90–140 words, crisp subject line (<55 chars), ALWAYS open with "Hi ${teamLabel}," (address the company as a team, never an individual person), concrete buying signal hook, clear low-friction CTA (15-min call or 50-sample pilot).`,
+    linkedin: `LinkedIn message: 45–80 words, conversational and direct, address as "${teamLabel}", no formal email sign-off, short subject/hook.`,
+    whatsapp: `WhatsApp business message: 35–65 words, polite, direct, address as "${teamLabel}", easy to reply on mobile.`,
     call: 'Short cold/warm call opener & 3 bullet talking points + objection pivot.',
     vendor_application: 'Structured vendor application pitch: crisp capability summary, QA methodology, turnaround SLA, and pilot readiness (130–200 words).',
-    meeting: 'Meeting follow-up recap email: clear summary of alignment, next steps, and proposed timeline.',
+    meeting: `Meeting follow-up recap email: ALWAYS open with "Hi ${teamLabel},", clear summary of alignment, next steps, and proposed timeline.`,
   };
 
   const prompt = `You write high-converting, zero-fluff B2B outreach for ACES Intelligence (acesintelligence.xyz).
@@ -505,6 +544,7 @@ About ACES Intelligence:
 - Philippines-based with global delivery, connecting vetted domain experts (medical/PT, legal, finance, engineering, multilingual/Tagalog, audio/video QA) with AI labs and enterprises.
 - Known for rubric co-design, multi-stage senior review, 50-sample calibration pilots, business workflow systems, and custom AI agents.
 - Tone requested: ${params.tone}. Avoid buzzwords like "synergy", "revolutionary", "delve", or "I hope this email finds you well".
+- MANDATORY SALUTATION RULE: Always address the company as a team (e.g., "Hi ${teamLabel},"). NEVER address an individual person by first name or full name in the greeting or body, even if a contact is listed for context.
 
 Channel requirement (${params.channel}): ${channelGuidance[params.channel]}
 
@@ -512,12 +552,12 @@ Prospect context:
 - Company: ${params.companyName} (${params.website || 'no website'})
 - Industry / Vertical: ${params.industry || 'AI / Tech'}
 ${params.recentFunding ? `- Recent Funding: ${params.recentFunding}${params.fundingDate ? ` (${params.fundingDate})` : ''}` : ''}
-- Contact: ${params.contactName || 'Team'} (${params.contactRole || 'Decision-maker'})
+- Recipient role context (address the whole "${teamLabel}", not the individual name): ${params.contactRole || 'Decision-makers'}
 - Service line to pitch: ${params.serviceLine}
 - Buying signal / Annotation need: ${params.buyingSignal || 'Relevant AI data / evaluation / automation need'}
 - Recommended pilot offer / pitch angle: ${params.proposedPitch || 'Start with a focused 50-sample calibration pilot'}
 - Sender: ${params.senderName}, ACES Intelligence
-${params.templateBody ? `- Reference template to adapt:\n${params.templateBody}` : ''}
+${params.templateBody ? `- Reference template to adapt (keep greeting addressed to "${teamLabel}"):\n${params.templateBody}` : ''}
 ${params.extraInstructions ? `- Extra user instructions: ${params.extraInstructions}` : ''}
 
 Return ONLY valid JSON:
@@ -541,7 +581,7 @@ Return ONLY valid JSON:
 
   return {
     subject: parsed.subject?.trim() || `${params.companyName} × ACES Intelligence`,
-    body: parsed.body?.trim() || '',
+    body: ensureTeamGreeting(parsed.body?.trim() || '', params.companyName, params.channel),
     pitch_summary:
       parsed.pitch_summary?.trim() ||
       `Pitched ACES ${params.serviceLine} via ${params.channel} to ${params.companyName}.`,

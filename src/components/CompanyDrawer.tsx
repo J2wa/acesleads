@@ -16,6 +16,7 @@ import LeadScorePanel from './LeadScorePanel';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   addDaysIsoDate,
+  buildGmailComposeUrl,
   CHANNEL_LABEL_MAP,
   FIT_TIERS,
   formatCurrency,
@@ -738,7 +739,9 @@ export default function CompanyDrawer({
                       >
                         {ct.email && (
                           <a
-                            href={`mailto:${ct.email}`}
+                            href={buildGmailComposeUrl({ to: ct.email })}
+                            target="_blank"
+                            rel="noreferrer"
                             className="mono"
                             style={{ color: 'var(--blue)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
                           >

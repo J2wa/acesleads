@@ -325,3 +325,16 @@ export function fillTemplateVars(
     return vars[key] || `[${key}]`;
   });
 }
+
+export function buildGmailComposeUrl(params: {
+  to?: string | null;
+  subject?: string | null;
+  body?: string | null;
+}): string {
+  const parts = ['view=cm', 'fs=1'];
+  if (params.to?.trim()) parts.push(`to=${encodeURIComponent(params.to.trim())}`);
+  if (params.subject?.trim()) parts.push(`su=${encodeURIComponent(params.subject.trim())}`);
+  if (params.body) parts.push(`body=${encodeURIComponent(params.body)}`);
+  return `https://mail.google.com/mail/?${parts.join('&')}`;
+}
+

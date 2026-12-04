@@ -5,6 +5,7 @@ import { Copy, ExternalLink, Send, Sparkles, X } from 'lucide-react';
 import AcesLoader from './AcesLoader';
 import {
   addDaysIsoDate,
+  buildGmailComposeUrl,
   fillTemplateVars,
   OUTREACH_CHANNELS,
   REPLY_STATUSES,
@@ -112,9 +113,12 @@ export default function OutreachComposerModal({
     setTemplateId(tplId);
     const tpl = templates.find((t) => t.id === tplId);
     if (!tpl || !company) return;
+    const teamAddressee = /\bteam$/i.test(company.name.trim())
+      ? company.name.trim()
+      : `${company.name.trim()} team`;
     const vars = {
       company_name: company.name,
-      contact_name: selectedContact?.full_name?.split(' ')[0] || 'there',
+      contact_name: teamAddressee,
       buying_signal: company.buying_signal || 'your recent AI initiative',
       sender_name: currentUser.full_name,
     };
@@ -168,9 +172,9 @@ export default function OutreachComposerModal({
     onToast('Copied message to clipboard.');
   }
 
-  function handleOpenMailto() {
+  function handleOpenGmail() {
     const to = selectedContact?.email || '';
-    const href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const href = buildGmailComposeUrl({ to, subject, body });
     window.open(href, '_blank', 'noopener,noreferrer');
   }
 
@@ -447,14 +451,14 @@ export default function OutreachComposerModal({
                   >
                     <Copy size={13} /> Copy
                   </button>
-                  {channel === 'email' && (
+                  {(channel === 'email' || channel === 'meeting') && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={!body}
-                      onClick={handleOpenMailto}
+                      onClick={handleOpenGmail}
                     >
-                      <ExternalLink size={13} /> Open Email Client
+                      <ExternalLink size={13} /> Open in Gmail
                     </button>
                   )}
                 </div>

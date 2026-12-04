@@ -16,21 +16,21 @@ values
     'annotation_data',
     'email',
     'Tagalog & SEA speech annotation pilot for {{company_name}}',
-    E'Hi {{contact_name}},\n\nNoticed {{buying_signal}}. ACES Intelligence runs vetted Philippines-based speech, transcription, and multilingual QA teams with senior linguistic adjudication.\n\nWe can start with a focused 50-sample calibration pilot within 5 business days so your team can benchmark WER, diarization accuracy, and rubric consistency before scaling.\n\nOpen to a 15-minute scoping call this week?\n\nBest,\n{{sender_name}}\nACES Intelligence · acesintelligence.xyz'
+    E'Hi {{company_name}} team,\n\nNoticed {{buying_signal}}. ACES Intelligence runs vetted Philippines-based speech, transcription, and multilingual QA teams with senior linguistic adjudication.\n\nWe can start with a focused 50-sample calibration pilot within 5 business days so your team can benchmark WER, diarization accuracy, and rubric consistency before scaling.\n\nOpen to a 15-minute scoping call this week?\n\nBest,\n{{sender_name}}\nACES Intelligence · acesintelligence.xyz'
   ),
   (
     'Domain Expert RLHF & VLM Evaluation Intro',
     'model_evaluation',
     'email',
     'Credentialed domain reviewers for {{company_name}} model evals',
-    E'Hi {{contact_name}},\n\nSaw {{buying_signal}} and wanted to share how ACES Intelligence supports frontier and vertical AI teams.\n\nWe match clinical, legal, finance, and engineering professionals with rubric co-design and multi-stage senior QA—built specifically for high-stakes RLHF and VLM reasoning benchmarks.\n\nHappy to share sample rubrics or run a 50-sample pilot. Worth a quick look?\n\nBest,\n{{sender_name}}\nACES Intelligence'
+    E'Hi {{company_name}} team,\n\nSaw {{buying_signal}} and wanted to share how ACES Intelligence supports frontier and vertical AI teams.\n\nWe match clinical, legal, finance, and engineering professionals with rubric co-design and multi-stage senior QA—built specifically for high-stakes RLHF and VLM reasoning benchmarks.\n\nHappy to share sample rubrics or run a 50-sample pilot. Worth a quick look?\n\nBest,\n{{sender_name}}\nACES Intelligence'
   ),
   (
     'LinkedIn Note — Digital Employee / AI Agents',
     'ai_agents',
     'linkedin',
     'AI ops agent for {{company_name}}',
-    E'Hi {{contact_name}} — noticed {{buying_signal}}. At ACES Intelligence we build custom AI agents that handle inbox triage, research, and daily reporting with human-in-the-loop approval rules. Would love to share a quick workflow demo tailored to {{company_name}}.'
+    E'Hi {{company_name}} team — noticed {{buying_signal}}. At ACES Intelligence we build custom AI agents that handle inbox triage, research, and daily reporting with human-in-the-loop approval rules. Would love to share a quick workflow demo tailored to {{company_name}}.'
   ),
   (
     'Vendor Application — Egocentric Video & Robotics Data',
