@@ -2286,3 +2286,309 @@ textarea {
 .email-footer-link:hover {
   text-decoration: underline;
 }
+
+/* ---------- Contact Emails, Forms & AI Contact Finder ---------- */
+.contact-reach-box {
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: #f8faff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.contact-reach-missing {
+  border-color: rgba(184, 115, 10, 0.35);
+  background: linear-gradient(180deg, rgba(254, 246, 231, 0.72) 0%, #ffffff 100%);
+}
+
+.contact-reach-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.contact-reach-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.contact-reach-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.contact-reach-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.reach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  text-decoration: none;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.reach-chip-email {
+  padding: 2px 6px 2px 8px;
+}
+
+.reach-chip-active {
+  border-color: var(--blue);
+  background: var(--blue-tint);
+}
+
+.reach-chip-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  padding: 2px 2px;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.reach-chip-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.reach-chip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.reach-chip-icon:hover {
+  background: var(--paper);
+  color: var(--blue);
+}
+
+.reach-chip-form {
+  cursor: pointer;
+  border-color: rgba(21, 72, 237, 0.3);
+  background: var(--blue-tint);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.reach-chip-form:hover {
+  background: rgba(21, 72, 237, 0.14);
+}
+
+.reach-chip-link {
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.reach-chip-link:hover {
+  border-color: var(--blue);
+}
+
+.contact-ai-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-2);
+}
+
+.contact-ai-rec {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  background: var(--blue-tint);
+  border: 1px solid rgba(21, 72, 237, 0.2);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.contact-ai-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contact-ai-group-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.contact-ai-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+
+/* ---------- Email Tracking & Modifiable Footer Editor ---------- */
+.email-tracking-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 13px;
+  border-radius: var(--r-sm);
+  background: #f6f8fd;
+  border: 1px solid var(--line);
+}
+
+.email-footer-editor {
+  padding: 12px;
+  border-radius: var(--r-xs);
+  background: var(--surface);
+  border: 1px dashed var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.email-footer-extra {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* ---------- Partners Segment ---------- */
+.partner-card {
+  overflow: hidden;
+}
+
+.partner-card-head {
+  padding: 16px 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+
+.partner-next-bar {
+  padding: 11px 18px;
+  background: #f5f8ff;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.partner-next-overdue {
+  background: #fdf1f3;
+  border-bottom-color: rgba(200, 45, 70, 0.25);
+}
+
+.partner-next-today {
+  background: #fef8ea;
+  border-bottom-color: rgba(184, 115, 10, 0.25);
+}
+
+.partner-sections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 820px) {
+  .partner-sections {
+    grid-template-columns: 1fr;
+  }
+}
+
+.partner-subpanel {
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.partner-subpanel + .partner-subpanel {
+  border-left: 1px solid var(--line);
+}
+
+@media (max-width: 820px) {
+  .partner-subpanel + .partner-subpanel {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+.partner-subpanel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.partner-subpanel-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.partner-inline-form {
+  padding: 10px;
+  border-radius: var(--r-xs);
+  background: var(--blue-tint);
+  border: 1px solid var(--line-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.partner-item-row {
+  padding: 9px 11px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--line);
+  background: #fafbfe;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+

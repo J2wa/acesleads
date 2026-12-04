@@ -1,8 +1,22 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Copy, ExternalLink, RefreshCw, Send, Sparkles, Wand2, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Globe,
+  Mail,
+  Pencil,
+  RefreshCw,
+  Send,
+  Sparkles,
+  UserPlus,
+  Wand2,
+  X,
+} from 'lucide-react';
 import AcesLoader from './AcesLoader';
+import ContactFinderPanel from './ContactFinderPanel';
 import {
   addDaysIsoDate,
   buildGmailComposeUrl,
@@ -11,6 +25,7 @@ import {
   REPLY_STATUSES,
   ROLE_LABELS,
   SERVICE_LINES,
+  todayIsoDate,
 } from '@/lib/constants';
 import {
   ACES_WEBSITE_DISPLAY,
@@ -30,6 +45,40 @@ import type {
   TeamMember,
 } from '@/lib/types';
 
+interface SavedFooterPreset {
+  id: string;
+  label: string;
+  senderName: string;
+  senderTitle: string;
+  senderCompany: string;
+  websiteUrl: string;
+  extraLine: string;
+}
+
+const LAST_FROM_EMAIL_KEY = 'aces_last_sent_from_email';
+const CUSTOM_FOOTERS_KEY = 'aces_custom_email_footers';
+
+function loadLastFromEmail(fallback: string): string {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    return window.localStorage.getItem(LAST_FROM_EMAIL_KEY) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadSavedFooterPresets(): SavedFooterPreset[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_FOOTERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SavedFooterPreset[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface OutreachComposerModalProps {
   open: boolean;
   onClose: () => void;
@@ -42,6 +91,7 @@ interface OutreachComposerModalProps {
   hasGeminiKey: boolean;
   initialCompanyId?: string;
   initialOpportunityId?: string;
+  initialExternalMode?: boolean;
   initialDraft?: {
     channel?: OutreachChannel;
     subject?: string;
@@ -50,6 +100,9 @@ interface OutreachComposerModalProps {
     serviceLine?: TemplateServiceLine;
   };
   onSaveOutreach: (payload: Record<string, unknown>) => Promise<void>;
+  onCreateContact?: (payload: Partial<Contact>) => Promise<Contact | void>;
+  onUpdateContact?: (id: string, patch: Partial<Contact>) => Promise<Contact | void>;
+  onUpdateCompany?: (id: string, patch: Partial<Company>) => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -65,8 +118,12 @@ export default function OutreachComposerModal({
   hasGeminiKey,
   initialCompanyId,
   initialOpportunityId,
+  initialExternalMode = false,
   initialDraft,
   onSaveOutreach,
+  onCreateContact,
+  onUpdateContact,
+  onUpdateCompany,
   onToast,
 }: OutreachComposerModalProps) {
   const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
@@ -76,6 +133,21 @@ export default function OutreachComposerModal({
     defaultContacts.find((c) => c.is_primary) || defaultContacts[0];
   const defaultCompany = companies.find((c) => c.id === defaultCompanyId);
 
+  // External outreach (outside website) tracking mode
+  const [externalMode, setExternalMode] = useState(initialExternalMode);
+  const [externalCompanyName, setExternalCompanyName] = useState('');
+  const [externalWebsite, setExternalWebsite] = useState('');
+  const [externalContactName, setExternalContactName] = useState('');
+  const [recipientEmail, setRecipientEmail] = useState('');
+  const [externalSource, setExternalSource] = useState('Personal Gmail');
+  const [sentDate, setSentDate] = useState(todayIsoDate());
+
+  // Email sender tracking ("What email address we used to send")
+  const [sentFromEmail, setSentFromEmail] = useState(() =>
+    loadLastFromEmail(currentUser.email || '')
+  );
+
+  // Standard CRM linking
   const [companyId, setCompanyId] = useState(defaultCompanyId);
   const [opportunityId, setOpportunityId] = useState(initialOpportunityId || '');
   const [contactId, setContactId] = useState(defaultPrimaryContact?.id || '');
@@ -90,7 +162,20 @@ export default function OutreachComposerModal({
   const [subject, setSubject] = useState(initialDraft?.subject || '');
   const [body, setBody] = useState(initialDraft?.body || '');
   const [pitchSummary, setPitchSummary] = useState(initialDraft?.pitchSummary || '');
+
+  // Modifiable email footer for Joshua, teammates, or any other person
   const [includeLogoFooter, setIncludeLogoFooter] = useState(true);
+  const [editingFooter, setEditingFooter] = useState(false);
+  const [footerPresetId, setFooterPresetId] = useState('founder');
+  const [footerSenderName, setFooterSenderName] = useState('Joshua Dela Cruz');
+  const [footerSenderTitle, setFooterSenderTitle] = useState('Founder');
+  const [footerSenderCompany, setFooterSenderCompany] = useState('ACES Intelligence');
+  const [footerWebsiteUrl, setFooterWebsiteUrl] = useState(ACES_WEBSITE_URL);
+  const [footerExtraLine, setFooterExtraLine] = useState('');
+  const [customPresets, setCustomPresets] = useState<SavedFooterPreset[]>(() =>
+    loadSavedFooterPresets()
+  );
+
   const [replied, setReplied] = useState(false);
   const [replyStatus, setReplyStatus] = useState<ReplyStatus>('awaiting');
   const [outcome, setOutcome] = useState('');
@@ -102,6 +187,7 @@ export default function OutreachComposerModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const activeTeam = useMemo(() => team.filter((m) => m.active), [team]);
   const company = useMemo(() => companies.find((c) => c.id === companyId), [companies, companyId]);
   const companyContacts = useMemo(
     () => contacts.filter((c) => c.company_id === companyId),
@@ -116,28 +202,122 @@ export default function OutreachComposerModal({
     [companyContacts, contactId]
   );
 
+  const senderEmailSuggestions = useMemo(() => {
+    const set = new Set<string>();
+    if (currentUser.email) set.add(currentUser.email.toLowerCase());
+    for (const m of activeTeam) {
+      if (m.email) set.add(m.email.toLowerCase());
+    }
+    set.add('joshua@acesintelligence.xyz');
+    set.add('partnerships@acesintelligence.xyz');
+    set.add('hello@acesintelligence.xyz');
+    return Array.from(set);
+  }, [activeTeam, currentUser.email]);
+
   if (!open) return null;
 
-  const footerSenderName =
-    tone === 'founder_pitch' ? 'Joshua Dela Cruz' : currentUser.full_name;
-  const footerSenderTitle =
-    tone === 'founder_pitch' ? 'Founder' : currentUser.title || '';
+  const activeCompanyName = externalMode
+    ? externalCompanyName.trim() || 'Prospect'
+    : company?.name || 'Prospect';
+
   const logoAbsoluteUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/aces-email-logo.png`
       : 'https://leads.acesintelligence.xyz/aces-email-logo.png';
 
+  const footerWebsiteDisplay = (footerWebsiteUrl || '')
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '');
+
+  function getFooterOptions() {
+    return {
+      senderName: footerSenderName.trim() || currentUser.full_name,
+      senderTitle: footerSenderTitle.trim(),
+      senderCompany: footerSenderCompany.trim() || 'ACES Intelligence',
+      websiteUrl: footerWebsiteUrl.trim(),
+      extraLine: footerExtraLine.trim(),
+      includeFooter: includeLogoFooter,
+    };
+  }
+
+  function applyFooterPreset(presetKey: string) {
+    setFooterPresetId(presetKey);
+    if (presetKey === 'founder') {
+      setFooterSenderName('Joshua Dela Cruz');
+      setFooterSenderTitle('Founder');
+      setFooterSenderCompany('ACES Intelligence');
+      setFooterWebsiteUrl(ACES_WEBSITE_URL);
+      setFooterExtraLine('');
+      return;
+    }
+    if (presetKey === 'custom') {
+      setEditingFooter(true);
+      return;
+    }
+    if (presetKey.startsWith('team:')) {
+      const tmId = presetKey.slice(5);
+      const tm = activeTeam.find((m) => m.id === tmId);
+      if (tm) {
+        setFooterSenderName(tm.full_name);
+        setFooterSenderTitle(tm.title || ROLE_LABELS[tm.role]);
+        setFooterSenderCompany('ACES Intelligence');
+        setFooterWebsiteUrl(ACES_WEBSITE_URL);
+        setFooterExtraLine(tm.email || '');
+        if (tm.email) setSentFromEmail(tm.email);
+      }
+      return;
+    }
+    if (presetKey.startsWith('saved:')) {
+      const id = presetKey.slice(6);
+      const found = customPresets.find((p) => p.id === id);
+      if (found) {
+        setFooterSenderName(found.senderName);
+        setFooterSenderTitle(found.senderTitle);
+        setFooterSenderCompany(found.senderCompany);
+        setFooterWebsiteUrl(found.websiteUrl);
+        setFooterExtraLine(found.extraLine);
+      }
+    }
+  }
+
+  function handleSaveCustomFooterPreset() {
+    const name = footerSenderName.trim();
+    if (!name) {
+      onToast('Enter a sender name before saving a footer preset.', true);
+      return;
+    }
+    const preset: SavedFooterPreset = {
+      id: `custom-${Date.now()}`,
+      label: `${name}${footerSenderTitle.trim() ? ` (${footerSenderTitle.trim()})` : ''}`,
+      senderName: name,
+      senderTitle: footerSenderTitle.trim(),
+      senderCompany: footerSenderCompany.trim() || 'ACES Intelligence',
+      websiteUrl: footerWebsiteUrl.trim(),
+      extraLine: footerExtraLine.trim(),
+    };
+    const next = [preset, ...customPresets.filter((p) => p.senderName !== name)].slice(0, 12);
+    setCustomPresets(next);
+    setFooterPresetId(`saved:${preset.id}`);
+    try {
+      window.localStorage.setItem(CUSTOM_FOOTERS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage failure
+    }
+    onToast(`Saved email footer preset for ${name}.`);
+  }
+
   function applyTemplate(tplId: string) {
     setTemplateId(tplId);
     const tpl = templates.find((t) => t.id === tplId);
-    if (!tpl || !company) return;
-    const teamAddressee = /\bteam$/i.test(company.name.trim())
-      ? company.name.trim()
-      : `${company.name.trim()} team`;
+    if (!tpl) return;
+    const teamAddressee = /\bteam$/i.test(activeCompanyName)
+      ? activeCompanyName
+      : `${activeCompanyName} team`;
     const vars = {
-      company_name: company.name,
+      company_name: activeCompanyName,
       contact_name: teamAddressee,
-      buying_signal: company.buying_signal || 'your recent AI initiative',
+      buying_signal: company?.buying_signal || 'your recent AI initiative',
       sender_name: footerSenderName,
     };
     setChannel(tpl.channel);
@@ -146,19 +326,21 @@ export default function OutreachComposerModal({
     const filled = fillTemplateVars(tpl.body_template, vars);
     setBody(
       formatEmailBody(filled, {
-        companyName: company.name,
+        companyName: activeCompanyName,
         channel: tpl.channel,
-        senderName: footerSenderName,
-        senderTitle: footerSenderTitle,
-        includeFooter: includeLogoFooter,
+        ...getFooterOptions(),
       })
     );
-    setPitchSummary(`Used template "${tpl.name}" for ${company.name}`);
+    setPitchSummary(`Used template "${tpl.name}" for ${activeCompanyName}`);
   }
 
   async function handleGenerateGemini() {
-    if (!company) {
+    if (!externalMode && !company) {
       setError('Select a company first.');
+      return;
+    }
+    if (externalMode && !externalCompanyName.trim()) {
+      setError('Enter the external company name first.');
       return;
     }
     setError('');
@@ -168,8 +350,10 @@ export default function OutreachComposerModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          company_id: company.id,
-          contact_id: contactId || undefined,
+          company_id: externalMode ? undefined : company?.id,
+          company_name: activeCompanyName,
+          website: externalMode ? externalWebsite.trim() : company?.website,
+          contact_id: externalMode ? undefined : contactId || undefined,
           service_line: serviceLine,
           channel,
           tone,
@@ -183,7 +367,12 @@ export default function OutreachComposerModal({
         return;
       }
       setSubject(json.generated.subject || '');
-      setBody(json.generated.body || '');
+      const formatted = formatEmailBody(json.generated.body || '', {
+        companyName: activeCompanyName,
+        channel,
+        ...getFooterOptions(),
+      });
+      setBody(formatted);
       setPitchSummary(json.generated.pitch_summary || '');
       onToast(`Drafted formatted ${channel} pitch with Gemini (${json.model})`);
     } catch {
@@ -205,8 +394,8 @@ export default function OutreachComposerModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          company_id: company?.id,
-          company_name: company?.name,
+          company_id: externalMode ? undefined : company?.id,
+          company_name: activeCompanyName,
           draft_subject: subject.trim() || undefined,
           draft_body: body,
           service_line: serviceLine,
@@ -221,7 +410,12 @@ export default function OutreachComposerModal({
         return;
       }
       if (json.generated.subject) setSubject(json.generated.subject);
-      setBody(json.generated.body || body);
+      const formatted = formatEmailBody(json.generated.body || body, {
+        companyName: activeCompanyName,
+        channel,
+        ...getFooterOptions(),
+      });
+      setBody(formatted);
       if (json.generated.pitch_summary) setPitchSummary(json.generated.pitch_summary);
       onToast(`Rephrased & formatted your draft with Gemini (${json.model})`);
     } catch {
@@ -235,36 +429,36 @@ export default function OutreachComposerModal({
     if (!body.trim()) return;
     setBody(
       formatEmailBody(body, {
-        companyName: company?.name || 'Prospect',
+        companyName: activeCompanyName,
         channel,
-        senderName: footerSenderName,
-        senderTitle: footerSenderTitle,
-        includeFooter: includeLogoFooter,
+        ...getFooterOptions(),
       })
     );
-    onToast('Formatted line breaks and ACES Intelligence footer.');
+    onToast('Formatted line breaks and updated email footer.');
   }
 
   async function handleCopy() {
     const isEmail = channel === 'email' || channel === 'meeting';
+    const footerOpts = getFooterOptions();
     if (isEmail && includeLogoFooter) {
       const formatted = formatEmailBody(body, {
-        companyName: company?.name || 'Prospect',
+        companyName: activeCompanyName,
         channel,
-        senderName: footerSenderName,
-        senderTitle: footerSenderTitle,
-        includeFooter: true,
+        ...footerOpts,
       });
       const { richCopied } = await copyRichEmailToClipboard({
         plainBody: formatted,
-        senderName: footerSenderName,
-        senderTitle: footerSenderTitle,
+        senderName: footerOpts.senderName,
+        senderTitle: footerOpts.senderTitle,
+        senderCompany: footerOpts.senderCompany,
+        websiteUrl: footerOpts.websiteUrl,
+        extraLine: footerOpts.extraLine,
         logoUrl: logoAbsoluteUrl,
         includeLogoFooter: true,
       });
       onToast(
         richCopied
-          ? 'Copied rich email with ACES logo & website footer — paste directly into Gmail!'
+          ? `Copied rich email with ${footerOpts.senderName}'s logo footer — paste directly into Gmail!`
           : 'Copied formatted email to clipboard.'
       );
       return;
@@ -275,13 +469,12 @@ export default function OutreachComposerModal({
   }
 
   async function handleOpenGmail() {
-    const to = selectedContact?.email || '';
+    const to = externalMode ? recipientEmail.trim() : selectedContact?.email || '';
+    const footerOpts = getFooterOptions();
     const formatted = formatEmailBody(body, {
-      companyName: company?.name || 'Prospect',
+      companyName: activeCompanyName,
       channel,
-      senderName: footerSenderName,
-      senderTitle: footerSenderTitle,
-      includeFooter: includeLogoFooter,
+      ...footerOpts,
     });
     if (formatted && formatted !== body) {
       setBody(formatted);
@@ -290,14 +483,17 @@ export default function OutreachComposerModal({
       try {
         const { richCopied } = await copyRichEmailToClipboard({
           plainBody: formatted,
-          senderName: footerSenderName,
-          senderTitle: footerSenderTitle,
+          senderName: footerOpts.senderName,
+          senderTitle: footerOpts.senderTitle,
+          senderCompany: footerOpts.senderCompany,
+          websiteUrl: footerOpts.websiteUrl,
+          extraLine: footerOpts.extraLine,
           logoUrl: logoAbsoluteUrl,
           includeLogoFooter: true,
         });
         if (richCopied) {
           onToast(
-            'Opened Gmail & copied rich logo signature — press Ctrl/Cmd+V in Gmail to include the ACES logo!'
+            'Opened Gmail & copied rich logo signature — press Ctrl/Cmd+V in Gmail to include the logo!'
           );
         }
       } catch {
@@ -310,30 +506,63 @@ export default function OutreachComposerModal({
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!companyId) {
-      setError('Company is required.');
+    if (!externalMode && !companyId) {
+      setError('Select a CRM company or switch to External Outreach mode.');
       return;
     }
+    if (externalMode && !externalCompanyName.trim()) {
+      setError('Enter the external company or lead name to track this outreach.');
+      return;
+    }
+
+    if (sentFromEmail.trim()) {
+      try {
+        window.localStorage.setItem(LAST_FROM_EMAIL_KEY, sentFromEmail.trim().toLowerCase());
+      } catch {
+        // ignore
+      }
+    }
+
     setSaving(true);
     setError('');
     try {
+      const sentIso = sentDate
+        ? new Date(`${sentDate}T12:00:00`).toISOString()
+        : new Date().toISOString();
+
       await onSaveOutreach({
-        company_id: companyId,
-        opportunity_id: opportunityId || null,
-        contact_id: contactId || null,
+        company_id: externalMode ? undefined : companyId,
+        external_company_name: externalMode ? externalCompanyName.trim() : undefined,
+        external_website: externalMode ? externalWebsite.trim() : undefined,
+        external_contact_name: externalMode ? externalContactName.trim() : undefined,
+        opportunity_id: externalMode ? null : opportunityId || null,
+        contact_id: externalMode ? null : contactId || null,
         logged_by: canAssign ? assignedToId || null : currentUser.id,
         channel,
         subject: subject.trim(),
         body: body.trim(),
         pitch_summary:
-          pitchSummary.trim() || subject.trim() || `Outreach via ${channel}`,
+          pitchSummary.trim() ||
+          subject.trim() ||
+          `${externalMode ? 'External outreach' : 'Outreach'} via ${channel}`,
         template_id: templateId || null,
         replied,
-        reply_status: replied ? (replyStatus === 'awaiting' ? 'positive' : replyStatus) : replyStatus,
+        reply_status: replied
+          ? replyStatus === 'awaiting'
+            ? 'positive'
+            : replyStatus
+          : replyStatus,
         outcome: outcome.trim(),
-        advance_opportunity_stage: advanceStage,
-        next_action: opportunityId ? nextAction.trim() : undefined,
-        next_action_date: opportunityId ? nextActionDate : undefined,
+        sent_at: externalMode ? sentIso : undefined,
+        sent_from_email: sentFromEmail.trim().toLowerCase(),
+        recipient_email: externalMode
+          ? recipientEmail.trim().toLowerCase()
+          : (selectedContact?.email || '').trim().toLowerCase(),
+        is_external: externalMode,
+        external_source: externalMode ? externalSource.trim() : '',
+        advance_opportunity_stage: externalMode ? false : advanceStage,
+        next_action: !externalMode && opportunityId ? nextAction.trim() : undefined,
+        next_action_date: !externalMode && opportunityId ? nextActionDate : undefined,
       });
       onClose();
     } catch (err) {
@@ -349,10 +578,13 @@ export default function OutreachComposerModal({
         <div className="modal-head">
           <div>
             <p className="kicker">
-              <Sparkles size={13} /> GEMINI AI OUTREACH &amp; LOGGING
+              <Sparkles size={13} />{' '}
+              {externalMode ? 'EXTERNAL OUTREACH TRACKING' : 'GEMINI AI OUTREACH & LOGGING'}
             </p>
             <h3 style={{ margin: '4px 0 0', fontSize: 19, color: 'var(--ink)' }}>
-              Draft &amp; record outreach
+              {externalMode
+                ? 'Log outreach sent outside the website'
+                : 'Draft & record outreach'}
             </h3>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
@@ -363,7 +595,42 @@ export default function OutreachComposerModal({
         <form onSubmit={handleSave}>
           <div className="modal-body">
             {error && <div className="banner banner-danger">{error}</div>}
-            {!hasGeminiKey && (
+
+            {/* Mode Switcher: CRM Company vs External Outreach (Outside Website) */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div className="tabs">
+                <button
+                  type="button"
+                  className={`tab-btn ${!externalMode ? 'active' : ''}`}
+                  onClick={() => setExternalMode(false)}
+                >
+                  CRM Company
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${externalMode ? 'active' : ''}`}
+                  onClick={() => setExternalMode(true)}
+                >
+                  <Globe size={13} style={{ marginRight: 4, verticalAlign: '-2px' }} />
+                  External Outreach (Outside Website)
+                </button>
+              </div>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {externalMode
+                  ? 'Logs outreach sent outside the app & auto-tracks the company in CRM.'
+                  : 'Select a company in your pipeline to draft & log.'}
+              </span>
+            </div>
+
+            {!hasGeminiKey && !externalMode && (
               <div className="banner banner-warn">
                 <span>
                   Gemini API key is not set yet. You can still use saved templates &amp; log
@@ -373,80 +640,210 @@ export default function OutreachComposerModal({
               </div>
             )}
 
-            <div className="form-grid">
-              <div className="field">
-                <label>Company *</label>
-                <select
-                  className="select"
-                  value={companyId}
-                  onChange={(e) => {
-                    const nextCid = e.target.value;
-                    setCompanyId(nextCid);
-                    setOpportunityId('');
-                    const cContacts = contacts.filter((c) => c.company_id === nextCid);
-                    setContactId(cContacts[0]?.id || '');
-                  }}
-                >
-                  {companies.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+            {externalMode ? (
+              <div className="form-grid">
+                <div className="field">
+                  <label>External Company / Lead Name *</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder="e.g. Nova Robotics Labs"
+                    value={externalCompanyName}
+                    onChange={(e) => setExternalCompanyName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Company Website (optional)</label>
+                  <input
+                    className="input"
+                    placeholder="https://novarobotics.ai"
+                    value={externalWebsite}
+                    onChange={(e) => setExternalWebsite(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Contact Person (optional)</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. Alex Rivera (CTO)"
+                    value={externalContactName}
+                    onChange={(e) => setExternalContactName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Recipient Email (optional)</label>
+                  <input
+                    type="email"
+                    className="input"
+                    placeholder="alex@novarobotics.ai"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label>Where was outreach sent? (External Source)</label>
+                  <select
+                    className="select"
+                    value={externalSource}
+                    onChange={(e) => setExternalSource(e.target.value)}
+                  >
+                    <option value="Personal Gmail">Personal / Work Gmail</option>
+                    <option value="LinkedIn App">LinkedIn DM / InMail</option>
+                    <option value="Company Contact Form">Company Website Contact Form</option>
+                    <option value="WhatsApp / Telegram">WhatsApp / Telegram</option>
+                    <option value="Event / Warm Intro">Event / Warm Referral</option>
+                    <option value="Other External">Other External Platform</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Date Sent</label>
+                  <input
+                    type="date"
+                    className="input"
+                    value={sentDate}
+                    onChange={(e) => setSentDate(e.target.value)}
+                  />
+                </div>
               </div>
+            ) : (
+              <div className="form-grid">
+                <div className="field">
+                  <label>Company *</label>
+                  <select
+                    className="select"
+                    value={companyId}
+                    onChange={(e) => {
+                      const nextCid = e.target.value;
+                      setCompanyId(nextCid);
+                      setOpportunityId('');
+                      const cContacts = contacts.filter((c) => c.company_id === nextCid);
+                      setContactId(cContacts[0]?.id || '');
+                    }}
+                  >
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="field">
-                <label>Contact</label>
-                <select
-                  className="select"
-                  value={contactId}
-                  onChange={(e) => setContactId(e.target.value)}
-                >
-                  <option value="">General / Unspecified</option>
-                  {companyContacts.map((ct) => (
-                    <option key={ct.id} value={ct.id}>
-                      {ct.full_name} {ct.email ? `(${ct.email})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div className="field">
+                  <label>Contact</label>
+                  <select
+                    className="select"
+                    value={contactId}
+                    onChange={(e) => setContactId(e.target.value)}
+                  >
+                    <option value="">General / Unspecified</option>
+                    {companyContacts.map((ct) => (
+                      <option key={ct.id} value={ct.id}>
+                        {ct.full_name} {ct.email ? `(${ct.email})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="field">
-                <label>Linked Opportunity</label>
-                <select
-                  className="select"
-                  value={opportunityId}
-                  onChange={(e) => setOpportunityId(e.target.value)}
-                >
-                  <option value="">None / General account touch</option>
-                  {companyOpps.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                <div className="field">
+                  <label>Linked Opportunity</label>
+                  <select
+                    className="select"
+                    value={opportunityId}
+                    onChange={(e) => setOpportunityId(e.target.value)}
+                  >
+                    <option value="">None / General account touch</option>
+                    {companyOpps.map((o) => (
+                      <option key={o.id} value={o.id}>
+                        {o.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div className="field">
-                <label>Assigned To (Employee / Manager / Admin)</label>
-                <select
-                  className="select"
-                  disabled={!canAssign}
-                  value={assignedToId}
-                  onChange={(e) => setAssignedToId(e.target.value)}
-                >
-                  {team
-                    .filter((m) => m.active)
-                    .map((m) => (
+                <div className="field">
+                  <label>Assigned To (Employee / Manager / Admin)</label>
+                  <select
+                    className="select"
+                    disabled={!canAssign}
+                    value={assignedToId}
+                    onChange={(e) => setAssignedToId(e.target.value)}
+                  >
+                    {activeTeam.map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.full_name} ({ROLE_LABELS[m.role]})
                       </option>
                     ))}
-                </select>
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* Email Tracking: Which email address we used to send the outreach */}
+            <div className="email-tracking-bar">
+              <div className="field" style={{ flex: 1, minWidth: 230 }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Mail size={12} /> Sent From Email (Outreach Tracking)
+                </label>
+                <input
+                  type="email"
+                  list="aces-sender-email-list"
+                  className="input"
+                  placeholder="e.g. joshua@acesintelligence.xyz or partnerships@acesintelligence.xyz"
+                  value={sentFromEmail}
+                  onChange={(e) => setSentFromEmail(e.target.value)}
+                />
+                <datalist id="aces-sender-email-list">
+                  {senderEmailSuggestions.map((em) => (
+                    <option key={em} value={em} />
+                  ))}
+                </datalist>
+              </div>
+              <div className="muted" style={{ fontSize: 11.5, maxWidth: 270, lineHeight: 1.4 }}>
+                Tracks which inbox was used to send this outreach so your team knows where replies
+                will land.
               </div>
             </div>
 
-            {company?.buying_signal && (
+            {!externalMode && company && (
+              <ContactFinderPanel
+                key={company.id}
+                company={company}
+                companyContacts={companyContacts}
+                selectedContactId={contactId}
+                hasGeminiKey={hasGeminiKey}
+                compact
+                onSelectContactId={(id) => setContactId(id)}
+                onSelectChannel={(ch) => setChannel(ch)}
+                onOpenContactFormWithDraft={async (url) => {
+                  const formatted = body.trim()
+                    ? formatEmailBody(body, {
+                        companyName: company.name,
+                        channel: 'email',
+                        ...getFooterOptions(),
+                      })
+                    : '';
+                  if (formatted) {
+                    try {
+                      await navigator.clipboard.writeText(
+                        subject.trim() ? `Subject: ${subject.trim()}\n\n${formatted}` : formatted
+                      );
+                      onToast(
+                        'Copied your drafted pitch and opened their contact form — paste it right in!'
+                      );
+                    } catch {
+                      onToast('Opened contact form in a new tab.');
+                    }
+                  }
+                  window.open(url, '_blank', 'noopener,noreferrer');
+                }}
+                onCreateContact={onCreateContact}
+                onUpdateContact={onUpdateContact}
+                onUpdateCompany={onUpdateCompany}
+                onToast={onToast}
+              />
+            )}
+
+            {!externalMode && company?.buying_signal && (
               <div className="banner" style={{ padding: '10px 13px', fontSize: 12.5 }}>
                 <span>
                   <strong>Buying Signal:</strong> {company.buying_signal}
@@ -572,12 +969,12 @@ export default function OutreachComposerModal({
                         ? [
                             'Preserving every specific detail from your draft…',
                             'Matching tone & polishing sentence clarity…',
-                            'Formatting paragraph breaks & ACES footer…',
+                            'Formatting paragraph breaks & email footer…',
                           ]
                         : [
                             'Reading company buying signal & ACES service fit…',
                             'Matching tone & pilot offer angle…',
-                            'Formatting line breaks, subject & ACES footer…',
+                            'Formatting line breaks, subject & email footer…',
                           ]
                     }
                   />
@@ -621,7 +1018,7 @@ export default function OutreachComposerModal({
                     className="btn btn-ghost btn-sm"
                     disabled={!body.trim()}
                     onClick={handleFormatLocally}
-                    title="Clean up line breaks and apply the ACES Intelligence footer"
+                    title="Clean up line breaks and apply the active email footer"
                   >
                     <RefreshCw size={13} /> Format
                   </button>
@@ -632,7 +1029,7 @@ export default function OutreachComposerModal({
                     onClick={handleCopy}
                     title={
                       (channel === 'email' || channel === 'meeting') && includeLogoFooter
-                        ? 'Copies rich HTML email with ACES logo & website link for pasting directly into Gmail'
+                        ? 'Copies rich HTML email with logo & website footer for pasting directly into Gmail'
                         : 'Copy message to clipboard'
                     }
                   >
@@ -663,6 +1060,7 @@ export default function OutreachComposerModal({
               />
             </div>
 
+            {/* Modifiable Branded Email Footer (for Joshua, teammates, or any other person) */}
             {(channel === 'email' || channel === 'meeting') && (
               <div className="email-footer-preview">
                 <div className="email-footer-head">
@@ -672,40 +1070,179 @@ export default function OutreachComposerModal({
                       checked={includeLogoFooter}
                       onChange={(e) => setIncludeLogoFooter(e.target.checked)}
                     />
-                    <span>Include ACES logo &amp; website footer</span>
+                    <span>Include logo &amp; website footer</span>
                   </label>
-                  <span className="muted" style={{ fontSize: 11.5 }}>
-                    <strong>Copy Rich (Logo)</strong> &amp; <strong>Open in Gmail</strong> copy the
-                    HTML logo signature — press <code>Ctrl/Cmd+V</code> in Gmail to embed the logo.
-                  </span>
-                </div>
-                {includeLogoFooter && (
-                  <div className="email-footer-sig">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src="/aces-email-logo.png"
-                      alt="ACES Intelligence"
-                      width={54}
-                      height={42}
-                      className="email-footer-logo"
-                    />
-                    <div className="email-footer-meta">
-                      <div className="email-footer-name">{footerSenderName}</div>
-                      <div className="email-footer-title">
-                        {footerSenderTitle
-                          ? `${footerSenderTitle}, ACES Intelligence`
-                          : 'ACES Intelligence'}
-                      </div>
-                      <a
-                        href={ACES_WEBSITE_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="email-footer-link"
+
+                  {includeLogoFooter && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <select
+                        aria-label="Footer sender persona"
+                        className="select"
+                        style={{ width: 220, padding: '4px 8px', fontSize: 12 }}
+                        value={footerPresetId}
+                        onChange={(e) => applyFooterPreset(e.target.value)}
                       >
-                        {ACES_WEBSITE_DISPLAY}
-                      </a>
+                        <option value="founder">Founder · Joshua Dela Cruz</option>
+                        <optgroup label="ACES Team Members">
+                          {activeTeam.map((tm) => (
+                            <option key={tm.id} value={`team:${tm.id}`}>
+                              {tm.full_name} ({tm.title || ROLE_LABELS[tm.role]})
+                            </option>
+                          ))}
+                        </optgroup>
+                        {customPresets.length > 0 && (
+                          <optgroup label="Saved Custom Footers">
+                            {customPresets.map((p) => (
+                              <option key={p.id} value={`saved:${p.id}`}>
+                                {p.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        <option value="custom">+ Custom / Other Person…</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => setEditingFooter((v) => !v)}
+                      >
+                        <Pencil size={12} /> {editingFooter ? 'Done Editing' : 'Modify Footer'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {includeLogoFooter && editingFooter && (
+                  <div className="email-footer-editor">
+                    <div className="form-grid">
+                      <div className="field">
+                        <label>Sender Name</label>
+                        <input
+                          className="input"
+                          placeholder="e.g. Maria Santos"
+                          value={footerSenderName}
+                          onChange={(e) => {
+                            setFooterSenderName(e.target.value);
+                            setFooterPresetId('custom');
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Role / Title</label>
+                        <input
+                          className="input"
+                          placeholder="e.g. Partnerships Lead"
+                          value={footerSenderTitle}
+                          onChange={(e) => {
+                            setFooterSenderTitle(e.target.value);
+                            setFooterPresetId('custom');
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Company / Organization</label>
+                        <input
+                          className="input"
+                          placeholder="ACES Intelligence"
+                          value={footerSenderCompany}
+                          onChange={(e) => {
+                            setFooterSenderCompany(e.target.value);
+                            setFooterPresetId('custom');
+                          }}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Website URL</label>
+                        <input
+                          className="input"
+                          placeholder="https://acesintelligence.xyz"
+                          value={footerWebsiteUrl}
+                          onChange={(e) => {
+                            setFooterWebsiteUrl(e.target.value);
+                            setFooterPresetId('custom');
+                          }}
+                        />
+                      </div>
+                      <div className="field col-span-2">
+                        <label>Extra Line (optional — email, phone, or calendar link)</label>
+                        <input
+                          className="input"
+                          placeholder="e.g. maria@acesintelligence.xyz · +63 917 000 0000"
+                          value={footerExtraLine}
+                          onChange={(e) => {
+                            setFooterExtraLine(e.target.value);
+                            setFooterPresetId('custom');
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={handleSaveCustomFooterPreset}
+                      >
+                        <UserPlus size={12} /> Save as Reusable Preset
+                      </button>
+                      {body.trim() && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={handleFormatLocally}
+                        >
+                          <Check size={12} /> Apply Footer to Message
+                        </button>
+                      )}
                     </div>
                   </div>
+                )}
+
+                {includeLogoFooter && (
+                  <>
+                    <div className="email-footer-sig">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/aces-email-logo.png"
+                        alt={footerSenderCompany || 'ACES Intelligence'}
+                        width={54}
+                        height={42}
+                        className="email-footer-logo"
+                      />
+                      <div className="email-footer-meta">
+                        <div className="email-footer-name">
+                          {footerSenderName || 'ACES Intelligence Team'}
+                        </div>
+                        <div className="email-footer-title">
+                          {footerSenderTitle
+                            ? `${footerSenderTitle}, ${footerSenderCompany || 'ACES Intelligence'}`
+                            : footerSenderCompany || 'ACES Intelligence'}
+                        </div>
+                        {footerWebsiteDisplay && (
+                          <a
+                            href={
+                              /^https?:\/\//i.test(footerWebsiteUrl)
+                                ? footerWebsiteUrl
+                                : `https://${footerWebsiteUrl}`
+                            }
+                            target="_blank"
+                            rel="noreferrer"
+                            className="email-footer-link"
+                          >
+                            {footerWebsiteDisplay || ACES_WEBSITE_DISPLAY}
+                          </a>
+                        )}
+                        {footerExtraLine.trim() && (
+                          <div className="email-footer-extra">{footerExtraLine.trim()}</div>
+                        )}
+                      </div>
+                    </div>
+                    <span className="muted" style={{ fontSize: 11.5 }}>
+                      <strong>Copy Rich (Logo)</strong> &amp; <strong>Open in Gmail</strong> copy
+                      the HTML logo signature — press <code>Ctrl/Cmd+V</code> in Gmail to embed the
+                      logo.
+                    </span>
+                  </>
                 )}
               </div>
             )}
@@ -753,7 +1290,7 @@ export default function OutreachComposerModal({
               </div>
             </div>
 
-            {opportunityId && (
+            {!externalMode && opportunityId && (
               <div
                 style={{
                   padding: 12,
@@ -771,11 +1308,11 @@ export default function OutreachComposerModal({
                     checked={advanceStage}
                     onChange={(e) => setAdvanceStage(e.target.checked)}
                   />
-                  Move linked opportunity from New/Qualified → Contacted automatically
+                  Automatically advance linked opportunity to &ldquo;Contacted&rdquo; (if currently New/Qualified)
                 </label>
                 <div className="form-grid">
                   <div className="field">
-                    <label>Update Opportunity Next Action</label>
+                    <label>Next Follow-Up Action</label>
                     <input
                       className="input"
                       value={nextAction}
@@ -783,7 +1320,7 @@ export default function OutreachComposerModal({
                     />
                   </div>
                   <div className="field">
-                    <label>Follow-up Date</label>
+                    <label>Next Follow-Up Date</label>
                     <input
                       type="date"
                       className="input"
@@ -801,7 +1338,12 @@ export default function OutreachComposerModal({
               Cancel
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              <Send size={14} /> {saving ? 'Logging…' : 'Log to Outreach History'}
+              <Send size={14} />{' '}
+              {saving
+                ? 'Saving…'
+                : externalMode
+                  ? 'Save External Outreach Log'
+                  : 'Save Outreach Log'}
             </button>
           </div>
         </form>

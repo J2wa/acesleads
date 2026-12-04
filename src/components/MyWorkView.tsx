@@ -8,9 +8,12 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  Globe,
+  Mail,
   PauseCircle,
   PlayCircle,
   RefreshCw,
+  Search,
   Send,
   ShieldCheck,
   Sparkles,
@@ -30,6 +33,7 @@ import {
   STAGE_LABEL_MAP,
   todayIsoDate,
 } from '@/lib/constants';
+import { extractCompanyReachOptions } from '@/lib/contact-utils';
 import {
   copyRichEmailToClipboard,
   extractFooterSenderFromBody,
@@ -45,6 +49,7 @@ import type {
   Company,
   CompanyDrawerToolTab,
   CompanyOfferFitCheck,
+  Contact,
   FollowUpSequence,
   Opportunity,
   TeamMember,
@@ -54,6 +59,7 @@ interface MyWorkViewProps {
   currentUser: TeamMember;
   team: TeamMember[];
   companies: Company[];
+  contacts: Contact[];
   opportunities: Opportunity[];
   staleStageDays: number;
   hasGeminiKey: boolean;
@@ -68,6 +74,7 @@ export default function MyWorkView({
   currentUser,
   team,
   companies,
+  contacts,
   opportunities,
   staleStageDays,
   hasGeminiKey,
@@ -246,6 +253,8 @@ export default function MyWorkView({
 
   function renderOppRow(opp: Opportunity, tone: 'danger' | 'blue' | 'warn' | 'muted' = 'blue') {
     const company = companyMap.get(opp.company_id);
+    const companyContacts = contacts.filter((c) => c.company_id === opp.company_id);
+    const reach = extractCompanyReachOptions(company, companyContacts);
     const staleDays = daysBetween(opp.stage_entered_at);
     const isEditing = editingNextId === opp.id;
     const isSnoozing = snoozingId === opp.id;
@@ -360,6 +369,57 @@ export default function MyWorkView({
                 <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
                   Missing next action — schedule a dated next step now
                 </span>
+              )}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                flexWrap: 'wrap',
+                marginTop: 6,
+              }}
+            >
+              {reach.contactEmails.slice(0, 2).map((em) => (
+                <a
+                  key={em.email}
+                  href={buildGmailComposeUrl({ to: em.email })}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="reach-chip reach-chip-link"
+                  style={{ fontSize: 11.5, padding: '2px 8px' }}
+                  title={`Email ${em.name} (${em.email})`}
+                >
+                  <Mail size={11} />
+                  <span className="mono">{em.email}</span>
+                </a>
+              ))}
+              {reach.contactForms.slice(0, 2).map((form) => (
+                <a
+                  key={form.url}
+                  href={form.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="reach-chip reach-chip-form"
+                  style={{ fontSize: 11.5, padding: '2px 8px' }}
+                  title={`Open ${form.url}`}
+                >
+                  <Globe size={11} />
+                  <span>{form.label}</span>
+                  <ExternalLink size={10} />
+                </a>
+              ))}
+              {!reach.hasEmailOrForm && (
+                <button
+                  type="button"
+                  onClick={() => onOpenComposer(opp.company_id, opp.id)}
+                  className="pill pill-warn"
+                  style={{ cursor: 'pointer', border: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  title="No contact email or form saved yet — click to open Outreach Composer and run AI Contact Search"
+                >
+                  <Search size={10} /> No email / form yet · Find with AI
+                </button>
               )}
             </div>
           </div>

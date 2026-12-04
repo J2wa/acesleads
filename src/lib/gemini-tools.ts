@@ -10,11 +10,15 @@ import {
 import { GEMINI_DECISION_MODEL } from './gemini-decisions';
 import type {
   Company,
+  CompanyContactSearchResult,
   CompanyOfferFitCheck,
   Contact,
   DeepResearchPollResult,
   FitCheckVerdict,
   FollowUpTouch,
+  FoundContactEmail,
+  FoundContactForm,
+  FoundOutreachOption,
   Opportunity,
   OpportunityStage,
   OutreachLog,
@@ -951,3 +955,218 @@ Return ONLY valid JSON:
   };
 }
 
+// ============================================================================
+// TOOL 10: AI Contact Email, Contact Form & Outreach Options Finder
+// Live Google Search (gemini-4-hydrogen) via GA Interactions API
+// ============================================================================
+export async function findCompanyContactsWithGemini(
+  apiKey: string,
+  model: string,
+  params: {
+    company: Company;
+    existingContacts: Contact[];
+    targetPerson?: string;
+  }
+): Promise<CompanyContactSearchResult> {
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
+  const resolvedModel = normalizeGeminiModel(model || DEFAULT_GEMINI_MODEL);
+  const { company, existingContacts, targetPerson } = params;
+
+  const existingSummary =
+    existingContacts.length > 0
+      ? existingContacts
+          .map(
+            (c) =>
+              `- ${c.full_name}${c.role ? ` (${c.role})` : ''}: email=${c.email || 'MISSING'}, linkedin=${c.linkedin_url || 'none'}`
+          )
+          .join('\n')
+      : 'None recorded yet';
+
+  const targetBlock = targetPerson
+    ? `\nPRIORITY TARGET PERSON: Search specifically for publicly available work email, LinkedIn profile, or outreach channel for "${targetPerson}" at "${company.name}", in addition to the company's official contact emails & contact form.`
+    : '';
+
+  const prompt = `You are a B2B sales contact researcher for ACES Intelligence (acesintelligence.xyz).
+Use Google Search to find REAL, PUBLICLY AVAILABLE ways to contact "${company.name}".
+
+COMPANY RECORD:
+- Name: ${company.name}
+- Website: ${company.website || 'unknown'}
+- Domain: ${company.domain || 'unknown'}
+- Industry: ${company.industry || 'unknown'}
+- Region: ${company.region || 'unknown'}
+- Existing CRM Contacts:
+${existingSummary}${targetBlock}
+
+WHAT TO SEARCH FOR:
+1. Official public email addresses on ${company.domain || company.name}'s website, press kit, docs, careers, blog, or partner pages (e.g. partnerships@, hello@, contact@, sales@, founders@, info@, ai@, press@, or publicly published executive/founder emails).
+2. Official Contact Form / Inquiry / Demo / Partner / Vendor application URLs (e.g. https://${company.domain || 'company.com'}/contact, /contact-us, /demo, Typeform/HubSpot inquiry pages).
+3. Key decision-makers (Founders, CEO, CTO, Head of AI/ML/Data, Partnerships) and alternative outreach options (verified LinkedIn company/person URLs, X/Twitter handles, WhatsApp/phone if public, vendor/partner portals).
+
+STRICT ACCURACY RULES:
+- NEVER fabricate or guess a private personal email address and mark it verified.
+- Only include emails actually found publicly in search results or official company pages. If you only find a standard company inbox pattern (like hello@domain or contact@domain) without direct confirmation on a page, label its confidence as "likely_pattern" — otherwise use "verified" (explicitly found on a page for a person/team) or "general_inbox" (official public company inbox found on site).
+- Only include real URLs returned by search or on the company's actual website. Do NOT invent broken URLs.
+- Deduplicate all results and keep each list concise (max 5 emails, max 4 contact forms, max 6 outreach options).
+
+Return ONLY valid JSON:
+{
+  "emails": [
+    {
+      "email": "partnerships@example.com",
+      "label": "Partnerships / B2B Inquiries",
+      "person_name": "Optional person name or team inbox name",
+      "role": "Optional role or inbox purpose",
+      "confidence": "verified",
+      "source_url": "https://example.com/contact"
+    }
+  ],
+  "contact_forms": [
+    {
+      "url": "https://example.com/contact",
+      "label": "Official Contact Form",
+      "notes": "General & enterprise partnership inquiry form"
+    }
+  ],
+  "outreach_options": [
+    {
+      "channel": "linkedin",
+      "label": "LinkedIn · Jane Doe (Head of AI)",
+      "value": "https://www.linkedin.com/in/janedoe",
+      "person_name": "Jane Doe",
+      "role": "Head of AI",
+      "notes": "Active decision-maker for data & evaluation"
+    }
+  ],
+  "recommended_route": "1 crisp sentence recommending the best way to reach ${company.name} right now."
+}`;
+
+  let rawText = '';
+  let citations: Array<{ title: string; url: string }> = [];
+  let grounded = false;
+
+  try {
+    const groundedInteraction = await ai.interactions.create({
+      model: resolvedModel,
+      input: prompt,
+      tools: [{ type: 'google_search' }],
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+    rawText = groundedInteraction.output_text || '';
+    citations = extractInteractionCitations(groundedInteraction);
+    grounded = true;
+  } catch {
+    const fallbackInteraction = await ai.interactions.create({
+      model: resolvedModel,
+      input: prompt,
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+    rawText = fallbackInteraction.output_text || '';
+    grounded = false;
+  }
+
+  let parsed: {
+    emails?: Array<Partial<FoundContactEmail>>;
+    contact_forms?: Array<Partial<FoundContactForm>>;
+    outreach_options?: Array<Partial<FoundOutreachOption>>;
+    recommended_route?: string;
+  } = {};
+
+  try {
+    parsed = extractJsonBlock(rawText);
+  } catch {
+    parsed = {};
+  }
+
+  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  const seenEmails = new Set<string>();
+  const emails: FoundContactEmail[] = [];
+  for (const item of Array.isArray(parsed.emails) ? parsed.emails : []) {
+    const em = String(item?.email || '').trim().toLowerCase();
+    if (!em || !emailRegex.test(em) || seenEmails.has(em)) continue;
+    seenEmails.add(em);
+    const conf =
+      item?.confidence === 'verified' ||
+      item?.confidence === 'general_inbox' ||
+      item?.confidence === 'likely_pattern'
+        ? item.confidence
+        : 'general_inbox';
+    emails.push({
+      email: em,
+      label: String(item?.label || 'Company Contact').trim(),
+      person_name: item?.person_name ? String(item.person_name).trim() : undefined,
+      role: item?.role ? String(item.role).trim() : undefined,
+      confidence: conf,
+      source_url:
+        item?.source_url && /^https?:\/\//i.test(String(item.source_url).trim())
+          ? String(item.source_url).trim()
+          : undefined,
+    });
+    if (emails.length >= 5) break;
+  }
+
+  const seenForms = new Set<string>();
+  const contact_forms: FoundContactForm[] = [];
+  for (const item of Array.isArray(parsed.contact_forms) ? parsed.contact_forms : []) {
+    const url = String(item?.url || '').trim();
+    if (!url || !/^https?:\/\//i.test(url) || seenForms.has(url.toLowerCase())) continue;
+    seenForms.add(url.toLowerCase());
+    contact_forms.push({
+      url,
+      label: String(item?.label || 'Contact Form').trim(),
+      notes: item?.notes ? String(item.notes).trim() : undefined,
+    });
+    if (contact_forms.length >= 4) break;
+  }
+
+  const validChannels = new Set<FoundOutreachOption['channel']>([
+    'linkedin',
+    'whatsapp',
+    'phone',
+    'vendor_application',
+    'social',
+    'website',
+  ]);
+  const seenOptions = new Set<string>();
+  const outreach_options: FoundOutreachOption[] = [];
+  for (const item of Array.isArray(parsed.outreach_options) ? parsed.outreach_options : []) {
+    const value = String(item?.value || '').trim();
+    if (!value || seenOptions.has(value.toLowerCase())) continue;
+    seenOptions.add(value.toLowerCase());
+    const channel = validChannels.has(item?.channel as FoundOutreachOption['channel'])
+      ? (item.channel as FoundOutreachOption['channel'])
+      : 'website';
+    outreach_options.push({
+      channel,
+      label: String(item?.label || channel).trim(),
+      value,
+      person_name: item?.person_name ? String(item.person_name).trim() : undefined,
+      role: item?.role ? String(item.role).trim() : undefined,
+      notes: item?.notes ? String(item.notes).trim() : undefined,
+    });
+    if (outreach_options.length >= 6) break;
+  }
+
+  const recommended_route =
+    parsed.recommended_route?.trim() ||
+    (emails.length > 0
+      ? `Email ${emails[0].email} directly using your Founder Pitch.`
+      : contact_forms.length > 0
+        ? `Submit your tailored pitch through their official contact form (${contact_forms[0].label}).`
+        : outreach_options.length > 0
+          ? `Reach out via ${outreach_options[0].label}.`
+          : `Check ${company.website || company.name}'s official website or LinkedIn page for direct team contacts.`);
+
+  return {
+    company_name: company.name,
+    emails,
+    contact_forms,
+    outreach_options,
+    recommended_route,
+    citations,
+    grounded,
+    model: resolvedModel,
+  };
+}

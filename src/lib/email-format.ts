@@ -6,9 +6,25 @@ export const ACES_WEBSITE_DISPLAY = 'acesintelligence.xyz';
 export interface EmailFooterInfo {
   senderName: string;
   senderTitle?: string;
+  senderCompany?: string;
   companyName?: string;
   websiteUrl?: string;
   websiteDisplay?: string;
+  extraLine?: string;
+}
+
+function deriveWebsiteDisplay(websiteUrl?: string, explicitDisplay?: string): string {
+  if (explicitDisplay?.trim()) return explicitDisplay.trim();
+  const raw = (websiteUrl || '').trim();
+  if (!raw) return ACES_WEBSITE_DISPLAY;
+  return raw.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+}
+
+function normalizeWebsiteUrl(websiteUrl?: string): string {
+  const raw = (websiteUrl || '').trim();
+  if (!raw) return ACES_WEBSITE_URL;
+  if (/^https?:\/\//i.test(raw)) return raw;
+  return `https://${raw}`;
 }
 
 function escapeHtml(text: string): string {
@@ -22,8 +38,8 @@ function escapeHtml(text: string): string {
 
 function stripExistingSignOff(text: string): string {
   const lines = text.split('\n');
-  // Look from the bottom for a standard closing line within the last 7 lines
-  const searchStart = Math.max(0, lines.length - 8);
+  // Look from the bottom for a standard closing line within the last 8 lines
+  const searchStart = Math.max(0, lines.length - 9);
   for (let i = searchStart; i < lines.length; i++) {
     const trimmed = lines[i].trim();
     if (
@@ -80,11 +96,15 @@ function splitWallOfTextIntoParagraphs(text: string): string {
 
 export function buildPlainTextFooter(info: EmailFooterInfo): string {
   const name = info.senderName.trim() || 'ACES Intelligence Team';
+  const org = info.senderCompany?.trim() || 'ACES Intelligence';
   const titleLine = info.senderTitle?.trim()
-    ? `${info.senderTitle.trim()}, ACES Intelligence`
-    : 'ACES Intelligence';
-  const website = info.websiteUrl || ACES_WEBSITE_URL;
-  return `Best,\n${name}\n${titleLine}\n${website}`;
+    ? `${info.senderTitle.trim()}, ${org}`
+    : org;
+  const website = info.websiteUrl !== undefined ? (info.websiteUrl.trim() ? normalizeWebsiteUrl(info.websiteUrl) : '') : ACES_WEBSITE_URL;
+  const lines = ['Best,', name, titleLine];
+  if (website) lines.push(website);
+  if (info.extraLine?.trim()) lines.push(info.extraLine.trim());
+  return lines.join('\n');
 }
 
 export function formatEmailBody(
@@ -94,6 +114,9 @@ export function formatEmailBody(
     channel: OutreachChannel;
     senderName: string;
     senderTitle?: string;
+    senderCompany?: string;
+    websiteUrl?: string;
+    extraLine?: string;
     includeFooter?: boolean;
   }
 ): string {
@@ -130,7 +153,7 @@ export function formatEmailBody(
     ''
   );
 
-  // 3) Strip multi-line sign-off if present so we can re-attach a clean uniform ACES footer
+  // 3) Strip multi-line sign-off if present so we can re-attach a clean uniform footer
   const coreContent = stripExistingSignOff(working).replace(/\n{3,}/g, '\n\n');
 
   // 4) Break any single-block wall of text into readable paragraphs
@@ -147,6 +170,9 @@ export function formatEmailBody(
   const footer = buildPlainTextFooter({
     senderName: options.senderName,
     senderTitle: options.senderTitle,
+    senderCompany: options.senderCompany,
+    websiteUrl: options.websiteUrl,
+    extraLine: options.extraLine,
   });
 
   return `${greetingLine}\n\n${formattedCore}\n\n${footer}`.trim();
@@ -157,6 +183,10 @@ export function buildRichEmailHtml(
   options: {
     senderName: string;
     senderTitle?: string;
+    senderCompany?: string;
+    websiteUrl?: string;
+    websiteDisplay?: string;
+    extraLine?: string;
     logoUrl: string;
     includeLogoFooter?: boolean;
   }
@@ -185,26 +215,43 @@ export function buildRichEmailHtml(
   }
 
   const name = escapeHtml(options.senderName.trim() || 'ACES Intelligence Team');
+  const org = options.senderCompany?.trim() || 'ACES Intelligence';
   const titleText = options.senderTitle?.trim()
-    ? `${escapeHtml(options.senderTitle.trim())}, ACES Intelligence`
-    : 'ACES Intelligence';
+    ? `${escapeHtml(options.senderTitle.trim())}, ${escapeHtml(org)}`
+    : escapeHtml(org);
   const safeLogoUrl = escapeHtml(options.logoUrl);
+  const resolvedWebsiteUrl =
+    options.websiteUrl !== undefined
+      ? options.websiteUrl.trim()
+        ? normalizeWebsiteUrl(options.websiteUrl)
+        : ''
+      : ACES_WEBSITE_URL;
+  const resolvedWebsiteDisplay = deriveWebsiteDisplay(resolvedWebsiteUrl, options.websiteDisplay);
+  const extraLineHtml = options.extraLine?.trim()
+    ? `<div style="font-size:12px;color:#5a6680;line-height:1.4;margin-top:2px;">${escapeHtml(
+        options.extraLine.trim()
+      )}</div>`
+    : '';
+  const websiteHtml = resolvedWebsiteUrl
+    ? `<div style="font-size:12.5px;line-height:1.4;margin-top:3px;">
+        <a href="${escapeHtml(resolvedWebsiteUrl)}" target="_blank" style="color:#1548ed;font-weight:600;text-decoration:none;">${escapeHtml(resolvedWebsiteDisplay)}</a>
+      </div>`
+    : '';
 
   const footerHtml = `
 <p style="margin:16px 0 12px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#101e40;">Best,</p>
 <table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border-top:1px solid #e3e9f5;padding-top:12px;margin-top:4px;">
   <tr>
     <td style="padding:12px 14px 4px 0;vertical-align:middle;">
-      <a href="${ACES_WEBSITE_URL}" target="_blank" style="text-decoration:none;">
-        <img src="${safeLogoUrl}" alt="ACES Intelligence" width="54" height="42" style="display:block;border:0;width:54px;height:42px;" />
+      <a href="${escapeHtml(resolvedWebsiteUrl || ACES_WEBSITE_URL)}" target="_blank" style="text-decoration:none;">
+        <img src="${safeLogoUrl}" alt="${escapeHtml(org)}" width="54" height="42" style="display:block;border:0;width:54px;height:42px;" />
       </a>
     </td>
     <td style="padding:12px 0 4px 12px;border-left:2px solid #1548ed;vertical-align:middle;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
       <div style="font-size:14px;font-weight:700;color:#0a1430;line-height:1.3;">${name}</div>
       <div style="font-size:12.5px;color:#5a6680;line-height:1.4;margin-top:2px;">${titleText}</div>
-      <div style="font-size:12.5px;line-height:1.4;margin-top:3px;">
-        <a href="${ACES_WEBSITE_URL}" target="_blank" style="color:#1548ed;font-weight:600;text-decoration:none;">${ACES_WEBSITE_DISPLAY}</a>
-      </div>
+      ${websiteHtml}
+      ${extraLineHtml}
     </td>
   </tr>
 </table>`.trim();
@@ -216,12 +263,20 @@ export async function copyRichEmailToClipboard(params: {
   plainBody: string;
   senderName: string;
   senderTitle?: string;
+  senderCompany?: string;
+  websiteUrl?: string;
+  websiteDisplay?: string;
+  extraLine?: string;
   logoUrl: string;
   includeLogoFooter?: boolean;
 }): Promise<{ richCopied: boolean }> {
   const html = buildRichEmailHtml(params.plainBody, {
     senderName: params.senderName,
     senderTitle: params.senderTitle,
+    senderCompany: params.senderCompany,
+    websiteUrl: params.websiteUrl,
+    websiteDisplay: params.websiteDisplay,
+    extraLine: params.extraLine,
     logoUrl: params.logoUrl,
     includeLogoFooter: params.includeLogoFooter,
   });

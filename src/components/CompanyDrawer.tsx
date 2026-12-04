@@ -37,6 +37,7 @@ import {
   SERVICE_LINES,
   STAGE_LABEL_MAP,
 } from '@/lib/constants';
+import ContactFinderPanel from './ContactFinderPanel';
 import type {
   Company,
   CompanyDrawerToolTab,
@@ -63,7 +64,8 @@ interface CompanyDrawerProps {
   hasGeminiKey: boolean;
   onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
   onDeleteCompany: (id: string) => Promise<void>;
-  onCreateContact: (payload: Partial<Contact>) => Promise<void>;
+  onCreateContact: (payload: Partial<Contact>) => Promise<Contact | void>;
+  onUpdateContact?: (id: string, patch: Partial<Contact>) => Promise<Contact | void>;
   onDeleteContact: (id: string) => Promise<void>;
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
@@ -95,6 +97,7 @@ export default function CompanyDrawer({
   onUpdateCompany,
   onDeleteCompany,
   onCreateContact,
+  onUpdateContact,
   onDeleteContact,
   onCreateOpportunity,
   onUpdateOpportunity,
@@ -791,6 +794,19 @@ export default function CompanyDrawer({
               </button>
             </div>
 
+            <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+              <ContactFinderPanel
+                key={company.id}
+                company={company}
+                companyContacts={companyContacts}
+                hasGeminiKey={hasGeminiKey}
+                onCreateContact={onCreateContact}
+                onUpdateContact={onUpdateContact}
+                onUpdateCompany={onUpdateCompany}
+                onToast={onToast}
+              />
+            </div>
+
             {showAddContact && (
               <form
                 onSubmit={handleAddContact}
@@ -1151,11 +1167,21 @@ export default function CompanyDrawer({
                           flexWrap: 'wrap',
                         }}
                       >
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                           <span className="pill pill-blue">{CHANNEL_LABEL_MAP[log.channel]}</span>
+                          {log.is_external && (
+                            <span className="pill pill-warn">
+                              External{log.external_source ? ` · ${log.external_source}` : ''}
+                            </span>
+                          )}
                           <strong style={{ fontSize: 13 }}>
                             {teamMap.get(log.logged_by || '')?.full_name || 'ACES Team'}
                           </strong>
+                          {log.sent_from_email && (
+                            <span className="pill mono" style={{ fontSize: 11 }}>
+                              From: {log.sent_from_email}
+                            </span>
+                          )}
                           {log.replied && <span className="pill pill-ok">Replied</span>}
                         </div>
                         <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>

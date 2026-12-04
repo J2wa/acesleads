@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Check, MailCheck, Search, Sparkles, UserCheck, X } from 'lucide-react';
+import { Check, Globe, Mail, MailCheck, Search, Sparkles, UserCheck, X } from 'lucide-react';
 import ReplyClassifierTool from './ReplyClassifierTool';
 import {
   CHANNEL_LABEL_MAP,
@@ -41,6 +41,7 @@ interface OutreachViewProps {
       serviceLine?: TemplateServiceLine;
     }
   ) => void;
+  onOpenExternalOutreach?: () => void;
   onUpdateOutreach: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
   onUpdateOpportunity?: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onBatchAssignOutreach: (ids: string[], ownerId: string | null) => Promise<void>;
@@ -57,6 +58,7 @@ export default function OutreachView({
   hasGeminiKey,
   onOpenCompany,
   onOpenComposer,
+  onOpenExternalOutreach,
   onUpdateOutreach,
   onUpdateOpportunity,
   onBatchAssignOutreach,
@@ -66,6 +68,8 @@ export default function OutreachView({
   const [channelFilter, setChannelFilter] = useState('all');
   const [replyFilter, setReplyFilter] = useState('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
+  const [fromEmailFilter, setFromEmailFilter] = useState('all');
+  const [externalOnly, setExternalOnly] = useState(false);
   const [editingOutcomeId, setEditingOutcomeId] = useState<string | null>(null);
   const [outcomeDraft, setOutcomeDraft] = useState('');
   const [showReplyTool, setShowReplyTool] = useState(false);
@@ -81,6 +85,14 @@ export default function OutreachView({
   const companyMap = useMemo(() => new Map(companies.map((c) => [c.id, c])), [companies]);
   const contactMap = useMemo(() => new Map(contacts.map((c) => [c.id, c])), [contacts]);
 
+  const usedSenderEmails = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of outreachLogs) {
+      if (l.sent_from_email?.trim()) set.add(l.sent_from_email.trim().toLowerCase());
+    }
+    return Array.from(set).sort();
+  }, [outreachLogs]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return outreachLogs.filter((l) => {
@@ -88,15 +100,29 @@ export default function OutreachView({
       if (replyFilter === 'replied' && !l.replied) return false;
       if (replyFilter === 'awaiting' && l.replied) return false;
       if (ownerFilter !== 'all' && (l.logged_by || '') !== ownerFilter) return false;
+      if (fromEmailFilter !== 'all' && (l.sent_from_email || '').toLowerCase() !== fromEmailFilter) {
+        return false;
+      }
+      if (externalOnly && !l.is_external) return false;
       if (q) {
         const companyName = companyMap.get(l.company_id)?.name.toLowerCase() || '';
         const contactName = l.contact_id ? contactMap.get(l.contact_id)?.full_name.toLowerCase() || '' : '';
-        const hay = `${companyName} ${contactName} ${l.subject} ${l.pitch_summary} ${l.outcome}`.toLowerCase();
+        const hay = `${companyName} ${contactName} ${l.subject} ${l.pitch_summary} ${l.outcome} ${l.sent_from_email || ''} ${l.recipient_email || ''} ${l.external_source || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [outreachLogs, channelFilter, replyFilter, ownerFilter, search, companyMap, contactMap]);
+  }, [
+    outreachLogs,
+    channelFilter,
+    replyFilter,
+    ownerFilter,
+    fromEmailFilter,
+    externalOnly,
+    search,
+    companyMap,
+    contactMap,
+  ]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allFilteredSelected =
@@ -161,6 +187,16 @@ export default function OutreachView({
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {onOpenExternalOutreach && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onOpenExternalOutreach}
+              title="Record outreach sent outside the website (Gmail, LinkedIn, WhatsApp, Contact Form, Events)"
+            >
+              <Globe size={15} /> Log External Outreach
+            </button>
+          )}
           <button
             type="button"
             className={`btn ${showReplyTool ? 'btn-primary' : 'btn-secondary'}`}
@@ -224,7 +260,7 @@ export default function OutreachView({
           <Search size={14} />
           <input
             className="input"
-            placeholder="Search company, contact, subject, outcome…"
+            placeholder="Search company, contact, sender email, subject, outcome…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -262,6 +298,38 @@ export default function OutreachView({
             </option>
           ))}
         </select>
+        {usedSenderEmails.length > 0 && (
+          <select
+            className="select"
+            value={fromEmailFilter}
+            onChange={(e) => setFromEmailFilter(e.target.value)}
+          >
+            <option value="all">All sender emails</option>
+            {usedSenderEmails.map((em) => (
+              <option key={em} value={em}>
+                From: {em}
+              </option>
+            ))}
+          </select>
+        )}
+        <label
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 12.5,
+            fontWeight: 600,
+            color: 'var(--muted)',
+            cursor: 'pointer',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={externalOnly}
+            onChange={(e) => setExternalOnly(e.target.checked)}
+          />
+          External only
+        </label>
         {canAssign && filtered.length > 0 && (
           <label
             style={{
@@ -372,6 +440,11 @@ export default function OutreachView({
                       />
                     )}
                     <span className="pill pill-blue">{CHANNEL_LABEL_MAP[log.channel]}</span>
+                    {log.is_external && (
+                      <span className="pill pill-warn" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Globe size={11} /> External{log.external_source ? ` · ${log.external_source}` : ''}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => onOpenCompany(log.company_id)}
@@ -387,9 +460,22 @@ export default function OutreachView({
                     >
                       {company?.name || 'Unknown Company'}
                     </button>
-                    {contact && (
+                    {contact ? (
                       <span style={{ fontSize: 13, color: 'var(--muted)' }}>
                         → {contact.full_name} {contact.email ? `(${contact.email})` : ''}
+                      </span>
+                    ) : log.recipient_email ? (
+                      <span className="mono" style={{ fontSize: 12, color: 'var(--muted)' }}>
+                        → {log.recipient_email}
+                      </span>
+                    ) : null}
+                    {log.sent_from_email && (
+                      <span
+                        className="pill mono"
+                        style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        title="Email address used to send this outreach"
+                      >
+                        <Mail size={10} /> From: {log.sent_from_email}
                       </span>
                     )}
                     {canAssign ? (

@@ -8,6 +8,7 @@ import type {
   Opportunity,
   OutreachLog,
   OutreachTemplate,
+  PartnerRecord,
   TeamMember,
   WorkspaceSettings,
 } from './types';
@@ -19,6 +20,7 @@ export interface LocalDbSchema {
   opportunities: Opportunity[];
   outreach_logs: OutreachLog[];
   outreach_templates: OutreachTemplate[];
+  partners?: PartnerRecord[];
   discovery_alerts: DiscoveryAlert[];
   discovery_matches: DiscoveryMatch[];
   csv_imports: CsvImportRecord[];

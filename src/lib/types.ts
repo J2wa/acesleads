@@ -140,6 +140,10 @@ export interface OutreachLog {
   outcome: string;
   sent_at: string;
   created_at: string;
+  sent_from_email?: string;
+  recipient_email?: string;
+  is_external?: boolean;
+  external_source?: string;
 }
 
 export interface OutreachTemplate {
@@ -236,6 +240,7 @@ export interface WorkspacePayload {
   contacts: Contact[];
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
+  partners: PartnerRecord[];
   templates: OutreachTemplate[];
   discoveryAlerts: DiscoveryAlert[];
   discoveryMatches: DiscoveryMatch[];
@@ -601,5 +606,82 @@ export interface CompanyOfferFitCheck {
   };
 }
 
+export interface FoundContactEmail {
+  email: string;
+  label: string;
+  person_name?: string;
+  role?: string;
+  confidence: 'verified' | 'general_inbox' | 'likely_pattern';
+  source_url?: string;
+}
 
+export interface FoundContactForm {
+  url: string;
+  label: string;
+  notes?: string;
+}
+
+export interface FoundOutreachOption {
+  channel: 'linkedin' | 'whatsapp' | 'phone' | 'vendor_application' | 'social' | 'website';
+  label: string;
+  value: string;
+  person_name?: string;
+  role?: string;
+  notes?: string;
+}
+
+export interface CompanyContactSearchResult {
+  company_name: string;
+  emails: FoundContactEmail[];
+  contact_forms: FoundContactForm[];
+  outreach_options: FoundOutreachOption[];
+  recommended_route: string;
+  citations: Array<{ title: string; url: string }>;
+  grounded: boolean;
+  model: string;
+}
+
+export type PartnerStatus = 'active' | 'onboarding' | 'negotiating' | 'paused' | 'completed';
+export type ContractStatus = 'draft' | 'pending_signature' | 'active' | 'completed' | 'expired';
+export type PartnerJobStatus = 'scoping' | 'in_progress' | 'ongoing' | 'delivered' | 'paused';
+
+export interface PartnerContract {
+  id: string;
+  title: string;
+  status: ContractStatus;
+  start_date: string;
+  end_date: string;
+  contract_url: string;
+  notes: string;
+}
+
+export interface PartnerJob {
+  id: string;
+  title: string;
+  service_line: ServiceLine;
+  status: PartnerJobStatus;
+  agreed_rate: string;
+  scope_notes: string;
+}
+
+export interface PartnerRecord {
+  id: string;
+  company_id: string | null;
+  partner_name: string;
+  contact_name: string;
+  contact_email: string;
+  website: string;
+  status: PartnerStatus;
+  agreed_rate: string;
+  billing_cycle: string;
+  contracts: PartnerContract[];
+  jobs: PartnerJob[];
+  next_action: string;
+  next_action_date: string | null;
+  owner_id: string | null;
+  notes: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
 

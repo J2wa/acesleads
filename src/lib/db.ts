@@ -5,6 +5,10 @@ import { normalizeDomain, normalizeEmail, todayIsoDate } from './constants';
 import { normalizeGeminiModel } from './gemini';
 import { createSeedData, type LocalDbSchema } from './seed-data';
 import {
+  embedOutreachMetaInBody,
+  hydrateOutreachLog,
+} from './outreach-meta';
+import {
   embedSourceEvidenceInNotes,
   hydrateCompanySourceEvidence,
   stripSourceEvidenceFromNotes,
@@ -19,6 +23,7 @@ import type {
   Opportunity,
   OutreachLog,
   OutreachTemplate,
+  PartnerRecord,
   Role,
   SafeWorkspaceSettings,
   TeamMember,
@@ -851,31 +856,55 @@ export const db = {
         .select('*')
         .order('sent_at', { ascending: false });
       if (error) throw new Error(error.message);
-      return (data || []) as OutreachLog[];
+      return ((data || []) as OutreachLog[]).map((l) => hydrateOutreachLog(l));
     }
-    return readLocalDb().outreach_logs.sort((a, b) => b.sent_at.localeCompare(a.sent_at));
+    return readLocalDb()
+      .outreach_logs.map((l) => hydrateOutreachLog(l))
+      .sort((a, b) => b.sent_at.localeCompare(a.sent_at));
   },
 
   async createOutreachLog(input: Omit<OutreachLog, 'id' | 'created_at'>): Promise<OutreachLog> {
     const now = new Date().toISOString();
     const sentAt = input.sent_at || now;
+    const bodyWithMeta = embedOutreachMetaInBody(input.body || '', {
+      sent_from_email: input.sent_from_email,
+      recipient_email: input.recipient_email,
+      is_external: input.is_external,
+      external_source: input.external_source,
+    });
     const sb = getSupabaseAdmin();
     if (sb) {
+      const dbRow = {
+        company_id: input.company_id,
+        opportunity_id: input.opportunity_id,
+        contact_id: input.contact_id,
+        logged_by: input.logged_by,
+        channel: input.channel,
+        subject: input.subject,
+        body: bodyWithMeta,
+        pitch_summary: input.pitch_summary,
+        template_id: input.template_id,
+        replied: input.replied,
+        reply_status: input.reply_status,
+        outcome: input.outcome,
+        sent_at: sentAt,
+      };
       const { data, error } = await sb
         .from('outreach_logs')
-        .insert({ ...input, sent_at: sentAt })
+        .insert(dbRow)
         .select('*')
         .single();
       if (error) throw new Error(error.message);
-      return data as OutreachLog;
+      return hydrateOutreachLog(data as OutreachLog);
     }
     const store = readLocalDb();
-    const created: OutreachLog = {
+    const created: OutreachLog = hydrateOutreachLog({
       ...input,
+      body: bodyWithMeta,
       id: genId(),
       sent_at: sentAt,
       created_at: now,
-    };
+    });
     store.outreach_logs.unshift(created);
     writeLocalDb(store);
     return created;
@@ -885,21 +914,61 @@ export const db = {
     const cleanPatch = { ...patch };
     delete cleanPatch.id;
     delete cleanPatch.created_at;
+
+    const hasMetaChange =
+      cleanPatch.sent_from_email !== undefined ||
+      cleanPatch.recipient_email !== undefined ||
+      cleanPatch.is_external !== undefined ||
+      cleanPatch.external_source !== undefined;
+
     const sb = getSupabaseAdmin();
     if (sb) {
+      const dbPatch: Record<string, unknown> = { ...cleanPatch };
+      delete dbPatch.sent_from_email;
+      delete dbPatch.recipient_email;
+      delete dbPatch.is_external;
+      delete dbPatch.external_source;
+
+      if (hasMetaChange || cleanPatch.body !== undefined) {
+        const { data: existing } = await sb
+          .from('outreach_logs')
+          .select('*')
+          .eq('id', id)
+          .maybeSingle();
+        const prev = existing ? hydrateOutreachLog(existing as OutreachLog) : null;
+        const nextBody = cleanPatch.body !== undefined ? cleanPatch.body : prev?.body || '';
+        dbPatch.body = embedOutreachMetaInBody(nextBody, {
+          sent_from_email:
+            cleanPatch.sent_from_email !== undefined
+              ? cleanPatch.sent_from_email
+              : prev?.sent_from_email,
+          recipient_email:
+            cleanPatch.recipient_email !== undefined
+              ? cleanPatch.recipient_email
+              : prev?.recipient_email,
+          is_external:
+            cleanPatch.is_external !== undefined ? cleanPatch.is_external : prev?.is_external,
+          external_source:
+            cleanPatch.external_source !== undefined
+              ? cleanPatch.external_source
+              : prev?.external_source,
+        });
+      }
+
       const { data, error } = await sb
         .from('outreach_logs')
-        .update(cleanPatch)
+        .update(dbPatch)
         .eq('id', id)
         .select('*')
         .single();
       if (error) throw new Error(error.message);
-      return data as OutreachLog;
+      return hydrateOutreachLog(data as OutreachLog);
     }
     const store = readLocalDb();
     const idx = store.outreach_logs.findIndex((l) => l.id === id);
     if (idx < 0) throw new Error('Outreach log not found');
-    store.outreach_logs[idx] = { ...store.outreach_logs[idx], ...cleanPatch };
+    const prev = hydrateOutreachLog(store.outreach_logs[idx]);
+    store.outreach_logs[idx] = hydrateOutreachLog({ ...prev, ...cleanPatch });
     writeLocalDb(store);
     return store.outreach_logs[idx];
   },
@@ -1140,12 +1209,13 @@ export const db = {
       const { data, error } = await sb
         .from('csv_imports')
         .select('*')
+        .neq('filename', '__aces_partner_record__')
         .order('created_at', { ascending: false })
         .limit(25);
       if (error) throw new Error(error.message);
       return (data || []) as CsvImportRecord[];
     }
-    return readLocalDb().csv_imports;
+    return readLocalDb().csv_imports.filter((r) => r.filename !== '__aces_partner_record__');
   },
 
   async createCsvImportRecord(
@@ -1171,6 +1241,193 @@ export const db = {
     store.csv_imports.unshift(created);
     writeLocalDb(store);
     return created;
+  },
+
+  // ---------------- PARTNERS (Contracts, Jobs, Rates & Next Actions) ----------------
+  async listPartners(): Promise<PartnerRecord[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('partners')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (!primary.error) {
+        return ((primary.data || []) as PartnerRecord[]).map((p) => ({
+          ...p,
+          contracts: Array.isArray(p.contracts) ? p.contracts : [],
+          jobs: Array.isArray(p.jobs) ? p.jobs : [],
+        }));
+      }
+      // Graceful fallback when migration 005 has not been applied yet: read from csv_imports JSONB rows
+      const fallback = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('filename', '__aces_partner_record__')
+        .order('created_at', { ascending: false });
+      if (fallback.error) throw new Error(fallback.error.message);
+      return (fallback.data || [])
+        .map((row) => {
+          const rec = (row as { id: string; created_at: string; summary?: Record<string, unknown> })
+            .summary as Partial<PartnerRecord> | undefined;
+          if (!rec || !rec.partner_name) return null;
+          return {
+            id: (row as { id: string }).id,
+            company_id: rec.company_id ?? null,
+            partner_name: rec.partner_name,
+            contact_name: rec.contact_name || '',
+            contact_email: rec.contact_email || '',
+            website: rec.website || '',
+            status: rec.status || 'active',
+            agreed_rate: rec.agreed_rate || '',
+            billing_cycle: rec.billing_cycle || '',
+            contracts: Array.isArray(rec.contracts) ? rec.contracts : [],
+            jobs: Array.isArray(rec.jobs) ? rec.jobs : [],
+            next_action: rec.next_action || '',
+            next_action_date: rec.next_action_date ?? null,
+            owner_id: rec.owner_id ?? null,
+            notes: rec.notes || '',
+            created_by: rec.created_by ?? null,
+            created_at: rec.created_at || (row as { created_at: string }).created_at,
+            updated_at: rec.updated_at || (row as { created_at: string }).created_at,
+          } satisfies PartnerRecord;
+        })
+        .filter((x): x is PartnerRecord => Boolean(x))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    }
+    return (readLocalDb().partners || []).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async createPartner(
+    input: Omit<PartnerRecord, 'id' | 'created_at' | 'updated_at'>
+  ): Promise<PartnerRecord> {
+    const now = new Date().toISOString();
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('partners').insert(input).select('*').single();
+      if (!primary.error) {
+        return primary.data as PartnerRecord;
+      }
+      const summaryPayload = {
+        ...input,
+        created_at: now,
+        updated_at: now,
+      };
+      const fallback = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_partner_record__',
+          imported_by: input.created_by || input.owner_id || null,
+          total_rows: input.jobs.length,
+          created_count: input.contracts.length,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: summaryPayload,
+        })
+        .select('*')
+        .single();
+      if (fallback.error) throw new Error(fallback.error.message);
+      return {
+        ...input,
+        id: (fallback.data as { id: string }).id,
+        created_at: now,
+        updated_at: now,
+      };
+    }
+    const store = readLocalDb();
+    const created: PartnerRecord = {
+      ...input,
+      id: genId(),
+      created_at: now,
+      updated_at: now,
+    };
+    store.partners = [created, ...(store.partners || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updatePartner(id: string, patch: Partial<PartnerRecord>): Promise<PartnerRecord> {
+    const now = new Date().toISOString();
+    const cleanPatch = { ...patch };
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('partners')
+        .update({ ...cleanPatch, updated_at: now })
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (!primary.error) {
+        return primary.data as PartnerRecord;
+      }
+      const { data: existing, error: fetchErr } = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('id', id)
+        .eq('filename', '__aces_partner_record__')
+        .single();
+      if (fetchErr || !existing) throw new Error(fetchErr?.message || 'Partner not found');
+      const prev = ((existing as { summary?: Record<string, unknown> }).summary ||
+        {}) as Partial<PartnerRecord>;
+      const merged: PartnerRecord = {
+        id,
+        company_id: prev.company_id ?? null,
+        partner_name: prev.partner_name || 'Partner',
+        contact_name: prev.contact_name || '',
+        contact_email: prev.contact_email || '',
+        website: prev.website || '',
+        status: prev.status || 'active',
+        agreed_rate: prev.agreed_rate || '',
+        billing_cycle: prev.billing_cycle || '',
+        contracts: Array.isArray(prev.contracts) ? prev.contracts : [],
+        jobs: Array.isArray(prev.jobs) ? prev.jobs : [],
+        next_action: prev.next_action || '',
+        next_action_date: prev.next_action_date ?? null,
+        owner_id: prev.owner_id ?? null,
+        notes: prev.notes || '',
+        created_by: prev.created_by ?? null,
+        created_at: prev.created_at || (existing as { created_at: string }).created_at,
+        ...cleanPatch,
+        updated_at: now,
+      };
+      const { error: updErr } = await sb
+        .from('csv_imports')
+        .update({
+          total_rows: merged.jobs.length,
+          created_count: merged.contracts.length,
+          summary: merged,
+        })
+        .eq('id', id);
+      if (updErr) throw new Error(updErr.message);
+      return merged;
+    }
+    const store = readLocalDb();
+    const list = store.partners || [];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx < 0) throw new Error('Partner not found');
+    list[idx] = { ...list[idx], ...cleanPatch, updated_at: now };
+    store.partners = list;
+    writeLocalDb(store);
+    return list[idx];
+  },
+
+  async deletePartner(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('partners').delete().eq('id', id);
+      if (!primary.error) return;
+      const fallback = await sb
+        .from('csv_imports')
+        .delete()
+        .eq('id', id)
+        .eq('filename', '__aces_partner_record__');
+      if (fallback.error) throw new Error(fallback.error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.partners = (store.partners || []).filter((p) => p.id !== id);
+    writeLocalDb(store);
   },
 
   // ---------------- WORKSPACE SETTINGS ----------------

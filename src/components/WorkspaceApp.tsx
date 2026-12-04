@@ -7,6 +7,7 @@ import {
   Building2,
   CheckSquare,
   FileText,
+  Handshake,
   Kanban,
   LogOut,
   Mail,
@@ -25,6 +26,7 @@ import type {
   CompanyDrawerToolTab,
   Contact,
   Opportunity,
+  PartnerRecord,
   Role,
   WorkspacePayload,
 } from '@/lib/types';
@@ -37,6 +39,7 @@ import DiscoveryView from './DiscoveryView';
 import MyWorkView from './MyWorkView';
 import OutreachComposerModal from './OutreachComposerModal';
 import OutreachView from './OutreachView';
+import PartnersView from './PartnersView';
 import PipelineView from './PipelineView';
 import SettingsView from './SettingsView';
 import TemplatesView from './TemplatesView';
@@ -47,6 +50,7 @@ type NavTab =
   | 'pipeline'
   | 'companies'
   | 'outreach'
+  | 'partners'
   | 'discovery'
   | 'templates'
   | 'settings';
@@ -57,6 +61,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   pipeline: 'Opportunity Pipeline',
   companies: 'Companies & Intake',
   outreach: 'Outreach History',
+  partners: 'Partners & Contracts',
   discovery: 'AI Lead Hunter & Discovery',
   templates: 'Templates & Insights',
   settings: 'Team & Settings',
@@ -75,6 +80,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     open: boolean;
     companyId?: string;
     opportunityId?: string;
+    externalMode?: boolean;
     initialDraft?: {
       channel?: 'email' | 'linkedin' | 'whatsapp' | 'call' | 'vendor_application' | 'meeting';
       subject?: string;
@@ -279,6 +285,17 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             </span>
             <span className="nav-count">{data.outreachLogs.length}</span>
           </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'partners' ? 'active' : ''}`}
+            onClick={() => navTo('partners')}
+          >
+            <span className="nav-item-left">
+              <Handshake size={16} /> Partners
+            </span>
+            <span className="nav-count">{data.partners.length}</span>
+          </button>
         </nav>
 
         <div className="nav-group-label">Intelligence &amp; Ops</div>
@@ -427,6 +444,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               currentUser={data.currentUser}
               team={data.team}
               companies={data.companies}
+              contacts={data.contacts}
               opportunities={data.opportunities}
               staleStageDays={data.settings.stale_stage_days}
               hasGeminiKey={data.settings.has_gemini_key}
@@ -598,6 +616,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               hasGeminiKey={data.settings.has_gemini_key}
               onOpenCompany={openCompanyDrawer}
               onOpenComposer={openComposer}
+              onOpenExternalOutreach={() =>
+                setComposerState({ open: true, externalMode: true })
+              }
               onUpdateOutreach={async (id, patch) => {
                 await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
                 showToast('Outreach updated.');
@@ -617,6 +638,29 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 );
               }}
               onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'partners' && (
+            <PartnersView
+              currentUser={data.currentUser}
+              team={data.team}
+              companies={data.companies}
+              contacts={data.contacts}
+              partners={data.partners}
+              onOpenCompany={openCompanyDrawer}
+              onCreatePartner={async (payload: Partial<PartnerRecord>) => {
+                await apiMutate('/api/partners', 'POST', payload);
+                showToast('Partner added.');
+              }}
+              onUpdatePartner={async (id: string, patch: Partial<PartnerRecord>) => {
+                await apiMutate(`/api/partners/${id}`, 'PATCH', patch);
+                showToast('Partner updated.');
+              }}
+              onDeletePartner={async (id: string) => {
+                await apiMutate(`/api/partners/${id}`, 'DELETE');
+                showToast('Partner removed.');
+              }}
             />
           )}
 
@@ -698,8 +742,14 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           showToast('Deleted company record.');
         }}
         onCreateContact={async (payload: Partial<Contact>) => {
-          await apiMutate('/api/contacts', 'POST', payload);
+          const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
           showToast('Contact added.');
+          return res.contact;
+        }}
+        onUpdateContact={async (id: string, patch: Partial<Contact>) => {
+          const res = await apiMutate<{ contact: Contact }>(`/api/contacts/${id}`, 'PATCH', patch);
+          showToast('Contact updated.');
+          return res.contact;
         }}
         onDeleteContact={async (id: string) => {
           await apiMutate(`/api/contacts/${id}`, 'DELETE');
@@ -736,7 +786,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
       {/* Reusable Gemini AI Outreach Composer Modal */}
       <OutreachComposerModal
-        key={`${composerState.open ? 'open' : 'closed'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}-${composerState.initialDraft?.subject || ''}`}
+        key={`${composerState.open ? 'open' : 'closed'}-${composerState.externalMode ? 'ext' : 'crm'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}-${composerState.initialDraft?.subject || ''}`}
         open={composerState.open}
         onClose={() => setComposerState({ open: false })}
         currentUser={data.currentUser}
@@ -748,10 +798,25 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         hasGeminiKey={data.settings.has_gemini_key}
         initialCompanyId={composerState.companyId}
         initialOpportunityId={composerState.opportunityId}
+        initialExternalMode={Boolean(composerState.externalMode)}
         initialDraft={composerState.initialDraft}
         onSaveOutreach={async (payload) => {
           await apiMutate('/api/outreach', 'POST', payload);
           showToast('Outreach logged to shared timeline.');
+        }}
+        onCreateContact={async (payload: Partial<Contact>) => {
+          const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
+          showToast('Contact saved to company.');
+          return res.contact;
+        }}
+        onUpdateContact={async (id: string, patch: Partial<Contact>) => {
+          const res = await apiMutate<{ contact: Contact }>(`/api/contacts/${id}`, 'PATCH', patch);
+          showToast('Contact updated.');
+          return res.contact;
+        }}
+        onUpdateCompany={async (id: string, patch: Partial<Company>) => {
+          await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
+          showToast('Saved contact form to company.');
         }}
         onToast={showToast}
       />
