@@ -2133,5 +2133,81 @@ textarea {
   color: var(--muted);
 }
 
+/* ---------- My Work Fit Check & Offer Research Tool Card ---------- */
+.fitcheck-card {
+  padding: 14px 16px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-2);
+  background: var(--paper);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fitcheck-go {
+  border-color: rgba(15, 157, 107, 0.35);
+  background: linear-gradient(180deg, rgba(234, 247, 241, 0.72) 0%, #ffffff 65%);
+}
+
+.fitcheck-review {
+  border-color: rgba(184, 115, 10, 0.35);
+  background: linear-gradient(180deg, rgba(254, 246, 231, 0.72) 0%, #ffffff 65%);
+}
+
+.fitcheck-skip {
+  border-color: rgba(200, 45, 70, 0.35);
+  background: linear-gradient(180deg, rgba(253, 236, 238, 0.75) 0%, #ffffff 65%);
+}
+
+.fitcheck-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fitcheck-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@media (max-width: 720px) {
+  .fitcheck-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fitcheck-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fitcheck-pilot-box {
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r-xs);
+  background: var(--blue-tint);
+  border: 1px solid rgba(21, 72, 237, 0.2);
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.fitcheck-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+
 
 

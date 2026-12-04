@@ -568,4 +568,31 @@ export interface DeepResearchPollResult {
   error?: string;
 }
 
+export type FitCheckVerdict = 'approach' | 'review' | 'skip';
+
+export interface CompanyOfferFitCheck {
+  model: string;
+  decision_model: string;
+  checked_at: string;
+  verdict: FitCheckVerdict;
+  can_aces_help_probability: number; // 0.01..0.99 from gemini-decision-1
+  verdict_confidence: number;
+  recommended_service_line: ServiceLine | 'none';
+  service_line_confidence: number;
+  verdict_headline: string;
+  honest_assessment: string;
+  company_summary: string;
+  what_they_need: string[];
+  what_we_can_offer: string[];
+  recommended_pilot_offer: string;
+  why_not_to_approach: string;
+  citations: Array<{ title: string; url: string }>;
+  grounded: boolean;
+  usage: {
+    decision_input_tokens: number;
+    decision_output_tokens: number;
+  };
+}
+
+
 

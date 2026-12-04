@@ -429,8 +429,13 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               companies={data.companies}
               opportunities={data.opportunities}
               staleStageDays={data.settings.stale_stage_days}
+              hasGeminiKey={data.settings.has_gemini_key}
               onOpenCompany={openCompanyDrawer}
               onOpenComposer={openComposer}
+              onUpdateCompany={async (id, patch) => {
+                await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
+                showToast('Saved company record.');
+              }}
               onUpdateOpportunity={async (id, patch) => {
                 await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
                 showToast('Updated opportunity.');

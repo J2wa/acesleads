@@ -9,8 +9,10 @@ import {
 import { GEMINI_DECISION_MODEL } from './gemini-decisions';
 import type {
   Company,
+  CompanyOfferFitCheck,
   Contact,
   DeepResearchPollResult,
+  FitCheckVerdict,
   FollowUpTouch,
   Opportunity,
   OpportunityStage,
@@ -664,3 +666,272 @@ Return ONLY valid JSON:
         : 3,
   };
 }
+
+// ============================================================================
+// TOOL 9 (My Work): Pre-Flight Fit Check & Offer Research
+// Fast live Google Search (gemini-4-hydrogen) + Calibrated Go/Skip Gate (gemini-decision-1)
+// ============================================================================
+function extractInteractionCitations(
+  interaction: unknown
+): Array<{ title: string; url: string }> {
+  const seen = new Set<string>();
+  const citations: Array<{ title: string; url: string }> = [];
+  const resp = interaction as {
+    steps?: Array<{
+      type?: string;
+      content?: Array<{
+        annotations?: Array<{ type?: string; title?: string; url?: string }>;
+      }>;
+    }>;
+  };
+  for (const step of resp?.steps || []) {
+    if (step?.type !== 'model_output') continue;
+    for (const part of step.content || []) {
+      for (const ann of part.annotations || []) {
+        if (ann?.type === 'url_citation' && ann.url && !seen.has(ann.url)) {
+          seen.add(ann.url);
+          citations.push({ title: ann.title || ann.url, url: ann.url });
+        }
+      }
+    }
+  }
+  return citations.slice(0, 5);
+}
+
+export async function runOfferFitCheckWithGemini(
+  apiKey: string,
+  model: string,
+  ctx: CompanyCrmContext
+): Promise<CompanyOfferFitCheck> {
+  const cleanKey = apiKey.trim();
+  const resolvedModel = normalizeGeminiModel(model || DEFAULT_GEMINI_MODEL);
+  const genClient = new GoogleGenAI({ apiKey: cleanKey });
+  const decisionClient = new GoogleGenAI({ apiKey: cleanKey, apiVersion: 'v1beta' });
+
+  const dossier = buildCompactAccountDossier(ctx);
+  const researchPrompt = `You are a brutally honest B2B pre-sales qualification researcher for ACES Intelligence (acesintelligence.xyz).
+Your #1 job is to PREVENT the sales rep from wasting time approaching companies that ACES Intelligence CANNOT concretely help.
+
+ACES Intelligence ONLY offers these 4 concrete service lines:
+1. "annotation_data": Multimodal AI data annotation & collection (speech/audio, Tagalog & Southeast Asia multilingual, video, egocentric robotics capture, audio/music QA, SFT datasets).
+2. "model_evaluation": Human-in-the-loop model evaluation, RLHF, VLM/LLM reasoning benchmarks, rubric co-design, and domain-expert review (medical/PT, legal, finance, engineering, education).
+3. "business_systems": Custom internal web business systems, QA dashboards, CRM/ops tooling, and workflow automation.
+4. "ai_agents": Custom AI agents / digital employees for inbox triage, research, reporting, and follow-up automation.
+
+Research "${ctx.company.name}" (${ctx.company.website || ctx.company.domain || 'website unknown'}) using Google Search and the CRM context below.
+STRICT HONESTY RULES:
+- Do NOT stretch, flatter, or fabricate a need.
+- If "${ctx.company.name}" is a direct competitor (another data-labeling vendor), an inactive/unrelated business, or has NO realistic, concrete need for any of ACES's 4 services, be direct and explain why we should SKIP them.
+- If there IS a genuine need, pinpoint what they specifically need right now and the exact concrete pilot or service ACES can offer.
+
+CRM CONTEXT:
+${dossier}
+
+Return ONLY valid JSON:
+{
+  "company_summary": "1-2 factual sentences describing what this company actually builds or does right now.",
+  "honest_assessment": "2 direct sentences answering whether ACES truly has something concrete and valuable to offer them — or why we should skip.",
+  "what_they_need": ["2-3 concrete current operational, data, evaluation, or AI needs found in live research or CRM"],
+  "what_we_can_offer": ["2-3 specific ACES deliverables matched to those needs — or an empty array [] if ACES has no credible offer"],
+  "recommended_pilot_offer": "One crisp, concrete pilot/offer sentence (e.g. '50-sample domain eval calibration pilot in 5 days') — or empty string if no credible offer",
+  "why_not_to_approach": "If weak fit, competitor, or no clear ACES angle, state clearly why not to approach; else empty string"
+}`;
+
+  let researchText = '';
+  let citations: Array<{ title: string; url: string }> = [];
+  let grounded = false;
+
+  try {
+    const groundedInteraction = await genClient.interactions.create({
+      model: resolvedModel,
+      input: researchPrompt,
+      tools: [{ type: 'google_search' }],
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+    researchText = groundedInteraction.output_text || '';
+    citations = extractInteractionCitations(groundedInteraction);
+    grounded = true;
+  } catch {
+    const fallbackInteraction = await genClient.interactions.create({
+      model: resolvedModel,
+      input: researchPrompt,
+      generation_config: { thinking_level: 'low' },
+      store: false,
+    });
+    researchText = fallbackInteraction.output_text || '';
+    grounded = false;
+  }
+
+  let researchParsed: {
+    company_summary?: string;
+    honest_assessment?: string;
+    what_they_need?: string[];
+    what_we_can_offer?: string[];
+    recommended_pilot_offer?: string;
+    why_not_to_approach?: string;
+  } = {};
+
+  try {
+    researchParsed = extractJsonBlock(researchText);
+  } catch {
+    researchParsed = {
+      company_summary: researchText.slice(0, 320),
+      honest_assessment: researchText.slice(0, 400),
+    };
+  }
+
+  // Pass 2: Calibrated Go / Review / Skip Gate via Decisions API (gemini-decision-1, 0 output tokens)
+  const decisionInput = JSON.stringify(
+    {
+      company: {
+        name: ctx.company.name,
+        website: ctx.company.website,
+        industry: ctx.company.industry,
+        buying_signal: ctx.company.buying_signal,
+      },
+      live_research: researchParsed,
+    },
+    null,
+    2
+  );
+
+  const decisionRes = await decisionClient.decisions.create({
+    model: GEMINI_DECISION_MODEL,
+    input: decisionInput,
+    questions: {
+      can_aces_help: {
+        type: 'noul',
+        instructions:
+          'Based on `company` and `live_research`, does ACES Intelligence (multimodal data annotation, domain-expert model evaluation/RLHF, internal business web systems, or custom AI agents) have a concrete, credible, high-value service to offer this company right now?',
+        criteria: {
+          true_description:
+            'There is clear, specific evidence of a real need that directly matches one of ACES Intelligence’s 4 service lines and the company is not a direct data-annotation competitor.',
+          false_description:
+            'The need is vague/speculative, the company is a direct competitor, or ACES has no strong differentiated offer for them.',
+        },
+      },
+      approach_verdict: {
+        type: 'choice',
+        instructions:
+          'Should the ACES Intelligence rep approach this company, review further first, or skip them to avoid wasting outreach?',
+        criteria: {
+          approach:
+            'Strong, specific need matching an ACES service line with a clear pilot or workflow offer ready to pitch now.',
+          review:
+            'Possible angle exists, but evidence is incomplete or uncertain — rep should verify before investing effort.',
+          skip:
+            'Do not approach: weak fit, no concrete ACES offer, direct competitor, or irrelevant business model.',
+        },
+      },
+      best_service_line: {
+        type: 'choice',
+        instructions:
+          'Which single ACES Intelligence service line is the strongest concrete offer for this company, or pick "none" if ACES has no credible fit?',
+        criteria: {
+          annotation_data:
+            'Multimodal data annotation & collection (speech, Tagalog/SEA multilingual, video, robotics capture, audio QA, SFT datasets).',
+          model_evaluation:
+            'Human model evaluation, RLHF, VLM/LLM reasoning benchmarks, rubric co-design, or domain-expert review.',
+          business_systems:
+            'Custom internal web applications, QA dashboards, CRM/ops tooling, or workflow automation.',
+          ai_agents:
+            'Custom AI agents / digital employees for inbox triage, research, reporting, or ops automation.',
+          none: 'No strong, concrete ACES service line matches what this company actually needs.',
+        },
+      },
+    },
+  });
+
+  const answers = decisionRes.answers || {};
+  const helpAns = answers.can_aces_help;
+  const canHelpProb = helpAns?.type === 'noul' ? clampProb(helpAns.noul) : 0.5;
+
+  const verdictAns = answers.approach_verdict;
+  const rawVerdict: FitCheckVerdict =
+    verdictAns?.type === 'choice' &&
+    (verdictAns.choice === 'approach' ||
+      verdictAns.choice === 'review' ||
+      verdictAns.choice === 'skip')
+      ? verdictAns.choice
+      : 'review';
+  const verdictConfidence = verdictAns?.type === 'choice' ? clampProb(verdictAns.confidence) : 0;
+
+  const serviceAns = answers.best_service_line;
+  const validLines: Array<ServiceLine | 'none'> = [
+    'annotation_data',
+    'model_evaluation',
+    'business_systems',
+    'ai_agents',
+    'none',
+  ];
+  const recommendedServiceLine: ServiceLine | 'none' =
+    serviceAns?.type === 'choice' && validLines.includes(serviceAns.choice as ServiceLine | 'none')
+      ? (serviceAns.choice as ServiceLine | 'none')
+      : 'none';
+  const serviceLineConfidence =
+    serviceAns?.type === 'choice' ? clampProb(serviceAns.confidence) : 0;
+
+  const whatWeCanOffer = Array.isArray(researchParsed.what_we_can_offer)
+    ? researchParsed.what_we_can_offer.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
+    : [];
+
+  // Strict code-level safety gate: protect rep from pitching weak/empty-offer companies
+  let verdict: FitCheckVerdict = rawVerdict;
+  if (
+    canHelpProb < 0.48 ||
+    recommendedServiceLine === 'none' ||
+    rawVerdict === 'skip' ||
+    whatWeCanOffer.length === 0
+  ) {
+    verdict = 'skip';
+  } else if (canHelpProb >= 0.7 && rawVerdict === 'approach') {
+    verdict = 'approach';
+  } else {
+    verdict = 'review';
+  }
+
+  const verdictHeadline =
+    verdict === 'approach'
+      ? `Approach — Strong ACES Fit (${Math.round(canHelpProb * 100)}%)`
+      : verdict === 'skip'
+        ? `Skip — Do Not Approach (${Math.round(canHelpProb * 100)}% fit)`
+        : `Review First — Uncertain Fit (${Math.round(canHelpProb * 100)}%)`;
+
+  return {
+    model: resolvedModel,
+    decision_model: GEMINI_DECISION_MODEL,
+    checked_at: new Date().toISOString(),
+    verdict,
+    can_aces_help_probability: canHelpProb,
+    verdict_confidence: verdictConfidence,
+    recommended_service_line: recommendedServiceLine,
+    service_line_confidence: serviceLineConfidence,
+    verdict_headline: verdictHeadline,
+    honest_assessment:
+      researchParsed.honest_assessment?.trim() ||
+      (verdict === 'skip'
+        ? 'No strong, concrete ACES Intelligence offer was found for this company.'
+        : 'Potential ACES service alignment identified — review details below.'),
+    company_summary:
+      researchParsed.company_summary?.trim() ||
+      `${ctx.company.name} (${ctx.company.industry || 'company'}).`,
+    what_they_need: Array.isArray(researchParsed.what_they_need)
+      ? researchParsed.what_they_need.map((x) => String(x).trim()).filter(Boolean).slice(0, 4)
+      : [],
+    what_we_can_offer: whatWeCanOffer,
+    recommended_pilot_offer: researchParsed.recommended_pilot_offer?.trim() || '',
+    why_not_to_approach:
+      researchParsed.why_not_to_approach?.trim() ||
+      (verdict === 'skip'
+        ? 'Calibrated fit check indicates ACES does not have a strong, concrete offer for this company right now.'
+        : ''),
+    citations,
+    grounded,
+    usage: {
+      decision_input_tokens: decisionRes.usage?.total_input_tokens ?? 0,
+      decision_output_tokens: decisionRes.usage?.total_output_tokens ?? 0,
+    },
+  };
+}
+

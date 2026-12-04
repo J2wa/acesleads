@@ -3,15 +3,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   CalendarClock,
   CheckCircle2,
   Clock,
   ExternalLink,
   PauseCircle,
   PlayCircle,
+  RefreshCw,
   Send,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
+import MyWorkFitCheckCard from './MyWorkFitCheckCard';
 import {
   ACTIVE_STAGES,
   addDaysIsoDate,
@@ -34,6 +38,7 @@ import {
 import type {
   Company,
   CompanyDrawerToolTab,
+  CompanyOfferFitCheck,
   FollowUpSequence,
   Opportunity,
   TeamMember,
@@ -45,8 +50,10 @@ interface MyWorkViewProps {
   companies: Company[];
   opportunities: Opportunity[];
   staleStageDays: number;
+  hasGeminiKey: boolean;
   onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
+  onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onToast?: (msg: string, isError?: boolean) => void;
 }
@@ -57,12 +64,19 @@ export default function MyWorkView({
   companies,
   opportunities,
   staleStageDays,
+  hasGeminiKey,
   onOpenCompany,
   onOpenComposer,
+  onUpdateCompany,
   onUpdateOpportunity,
   onToast,
 }: MyWorkViewProps) {
   const [sequences, setSequences] = useState<FollowUpSequence[]>([]);
+  const [fitChecksByCompany, setFitChecksByCompany] = useState<
+    Record<string, CompanyOfferFitCheck>
+  >({});
+  const [openFitOppId, setOpenFitOppId] = useState<string | null>(null);
+  const [checkingOppId, setCheckingOppId] = useState<string | null>(null);
   useEffect(() => {
     const sync = () => setSequences(loadFollowUpSequences());
     sync();
@@ -178,11 +192,60 @@ export default function MyWorkView({
     }
   }
 
+  async function handleRunFitCheck(opp: Opportunity, forceRefresh = false) {
+    const existing = fitChecksByCompany[opp.company_id];
+    if (existing && !forceRefresh) {
+      setOpenFitOppId((cur) => (cur === opp.id ? null : opp.id));
+      return;
+    }
+    if (!hasGeminiKey) {
+      onToast?.('Add a Gemini API key in Team & Settings to run Fit Check.', true);
+      return;
+    }
+    setCheckingOppId(opp.id);
+    setOpenFitOppId(opp.id);
+    try {
+      const res = await fetch('/api/ai/fit-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company_id: opp.company_id }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        fitCheck?: CompanyOfferFitCheck;
+        error?: string;
+      };
+      if (!res.ok || !json.fitCheck) {
+        throw new Error(json.error || `Fit Check failed (HTTP ${res.status}).`);
+      }
+      setFitChecksByCompany((prev) => ({ ...prev, [opp.company_id]: json.fitCheck! }));
+      const coName = companyMap.get(opp.company_id)?.name || 'company';
+      const pctStr = `${Math.round(json.fitCheck.can_aces_help_probability * 100)}%`;
+      onToast?.(
+        json.fitCheck.verdict === 'skip'
+          ? `Fit Check: SKIP ${coName} (${pctStr} fit — no strong ACES offer)`
+          : json.fitCheck.verdict === 'approach'
+            ? `Fit Check: GO on ${coName} (${pctStr} fit)`
+            : `Fit Check: Review ${coName} (${pctStr} fit)`
+      );
+    } catch (err) {
+      setOpenFitOppId((cur) => (cur === opp.id ? null : cur));
+      onToast?.(
+        err instanceof Error ? err.message : 'Could not run Fit Check & Offer Research.',
+        true
+      );
+    } finally {
+      setCheckingOppId(null);
+    }
+  }
+
   function renderOppRow(opp: Opportunity, tone: 'danger' | 'blue' | 'warn' | 'muted' = 'blue') {
     const company = companyMap.get(opp.company_id);
     const staleDays = daysBetween(opp.stage_entered_at);
     const isEditing = editingNextId === opp.id;
     const isSnoozing = snoozingId === opp.id;
+    const fitCheck = fitChecksByCompany[opp.company_id];
+    const isCheckingFit = checkingOppId === opp.id;
+    const isFitOpen = openFitOppId === opp.id && Boolean(fitCheck);
 
     return (
       <div
@@ -226,6 +289,35 @@ export default function MyWorkView({
               <span className="pill pill-blue">
                 {SERVICE_LINE_MAP[opp.service_line]?.shortLabel}
               </span>
+              {fitCheck && (
+                <button
+                  type="button"
+                  onClick={() => setOpenFitOppId((cur) => (cur === opp.id ? null : opp.id))}
+                  className={`pill ${
+                    fitCheck.verdict === 'approach'
+                      ? 'pill-ok'
+                      : fitCheck.verdict === 'skip'
+                        ? 'pill-danger'
+                        : 'pill-warn'
+                  }`}
+                  style={{ cursor: 'pointer', border: 0 }}
+                  title="Click to toggle Fit Check & Offer Research card"
+                >
+                  {fitCheck.verdict === 'approach' ? (
+                    <ShieldCheck size={11} />
+                  ) : fitCheck.verdict === 'skip' ? (
+                    <Ban size={11} />
+                  ) : (
+                    <AlertTriangle size={11} />
+                  )}{' '}
+                  {fitCheck.verdict === 'approach'
+                    ? 'Go'
+                    : fitCheck.verdict === 'skip'
+                      ? 'Skip · No Fit'
+                      : 'Review'}{' '}
+                  ({Math.round(fitCheck.can_aces_help_probability * 100)}%)
+                </button>
+              )}
               {staleDays >= staleStageDays && (
                 <span className="pill pill-warn">{staleDays}d in stage</span>
               )}
@@ -269,6 +361,29 @@ export default function MyWorkView({
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             <button
               type="button"
+              className={`btn btn-sm ${
+                fitCheck?.verdict === 'skip'
+                  ? 'btn-danger'
+                  : fitCheck?.verdict === 'approach'
+                    ? 'btn-ok'
+                    : 'btn-secondary'
+              }`}
+              disabled={!hasGeminiKey || isCheckingFit}
+              onClick={() => handleRunFitCheck(opp)}
+              title="Tool: Live Google Search + calibrated Go/Skip check on what this company needs and what ACES can offer"
+            >
+              {isCheckingFit ? (
+                <>
+                  <RefreshCw size={13} className="spin" /> Checking Fit…
+                </>
+              ) : (
+                <>
+                  <Sparkles size={13} /> {fitCheck ? (isFitOpen ? 'Hide Fit Check' : 'View Fit Check') : 'Tool: Fit Check'}
+                </>
+              )}
+            </button>
+            <button
+              type="button"
               className="btn btn-primary btn-sm"
               onClick={() => onOpenComposer(opp.company_id, opp.id)}
             >
@@ -310,6 +425,58 @@ export default function MyWorkView({
             )}
           </div>
         </div>
+
+        {isFitOpen && fitCheck && company && (
+          <MyWorkFitCheckCard
+            companyId={company.id}
+            companyName={company.name}
+            opportunityId={opp.id}
+            fitCheck={fitCheck}
+            hasGeminiKey={hasGeminiKey}
+            onSaveIntel={async (patch) => {
+              await onUpdateCompany(company.id, {
+                buying_signal: patch.buying_signal,
+                ...(patch.proposed_pitch ? { proposed_pitch: patch.proposed_pitch } : {}),
+                ...(patch.service_fit ? { service_fit: patch.service_fit } : {}),
+              });
+            }}
+            onSaveAndDraft={async (patch) => {
+              await onUpdateCompany(company.id, {
+                buying_signal: patch.buying_signal,
+                ...(patch.proposed_pitch ? { proposed_pitch: patch.proposed_pitch } : {}),
+                ...(patch.service_line ? { service_fit: [patch.service_line] } : {}),
+              });
+              onOpenComposer(company.id, opp.id);
+            }}
+            onSaveDeepDossier={async ({ notesAppend, buyingSignal }) => {
+              const updatedNotes = `${company.notes || ''}${notesAppend}`.trim();
+              await onUpdateCompany(company.id, {
+                notes: updatedNotes,
+                ...(buyingSignal ? { buying_signal: buyingSignal } : {}),
+              });
+            }}
+            onMarkLostNoFit={async (reason) => {
+              await onUpdateOpportunity(opp.id, {
+                stage: 'lost',
+                lost_reason: reason,
+                paused_until: null,
+              });
+              setOpenFitOppId(null);
+              onToast?.(`Marked ${company.name} Lost (No ACES Fit) and removed from My Work.`);
+            }}
+            onPause30Days={async () => {
+              const until = addDaysIsoDate(30);
+              await onUpdateOpportunity(opp.id, {
+                paused_until: until,
+                next_action_date: until,
+              });
+              setOpenFitOppId(null);
+              onToast?.(`Paused ${company.name} for 30 days (until ${formatShortDate(until)}).`);
+            }}
+            onClose={() => setOpenFitOppId(null)}
+            onToast={onToast}
+          />
+        )}
 
         {isEditing && (
           <div
