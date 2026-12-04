@@ -622,6 +622,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         contacts={data.contacts}
         opportunities={data.opportunities}
         outreachLogs={data.outreachLogs}
+        hasGeminiKey={data.settings.has_gemini_key}
         onUpdateCompany={async (id: string, patch: Partial<Company>) => {
           await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
           showToast('Saved company record.');
@@ -647,6 +648,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           showToast('Opportunity updated.');
         }}
         onOpenComposer={openComposer}
+        onToast={showToast}
       />
 
       {/* Reusable Gemini AI Outreach Composer Modal */}

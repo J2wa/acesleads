@@ -12,6 +12,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import LeadScorePanel from './LeadScorePanel';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   addDaysIsoDate,
@@ -45,6 +46,7 @@ interface CompanyDrawerProps {
   contacts: Contact[];
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
+  hasGeminiKey: boolean;
   onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
   onDeleteCompany: (id: string) => Promise<void>;
   onCreateContact: (payload: Partial<Contact>) => Promise<void>;
@@ -52,6 +54,7 @@ interface CompanyDrawerProps {
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
+  onToast?: (msg: string, isError?: boolean) => void;
 }
 
 export default function CompanyDrawer({
@@ -62,6 +65,7 @@ export default function CompanyDrawer({
   contacts,
   opportunities,
   outreachLogs,
+  hasGeminiKey,
   onUpdateCompany,
   onDeleteCompany,
   onCreateContact,
@@ -69,6 +73,7 @@ export default function CompanyDrawer({
   onCreateOpportunity,
   onUpdateOpportunity,
   onOpenComposer,
+  onToast,
 }: CompanyDrawerProps) {
   const [buyingSignal, setBuyingSignal] = useState(company?.buying_signal || '');
   const [proposedPitch, setProposedPitch] = useState(company?.proposed_pitch || '');
@@ -349,6 +354,32 @@ export default function CompanyDrawer({
               />
             </section>
           )}
+
+          {/* Calibrated Lead Scoring & Triage (Gemini Decisions API) */}
+          <LeadScorePanel
+            companyId={company.id}
+            companyName={company.name}
+            hasGeminiKey={hasGeminiKey}
+            canEditCompany={canEditCompany}
+            currentPriority={priority}
+            currentFitTier={fitTier}
+            currentServiceFit={serviceFit}
+            onApplyRecommendation={async (patch, saveImmediately) => {
+              setPriority(patch.priority);
+              setFitTier(patch.fit_tier);
+              setServiceFit(patch.service_fit);
+              if (saveImmediately) {
+                await onUpdateCompany(company.id, {
+                  priority: patch.priority,
+                  fit_tier: patch.fit_tier,
+                  service_fit: patch.service_fit,
+                });
+              } else {
+                onToast?.('Applied Gemini Decision 1 scores to form — click Save Changes to persist.');
+              }
+            }}
+            onToast={onToast}
+          />
 
           {/* Qualification & Service Fit */}
           <section className="card card-pad">

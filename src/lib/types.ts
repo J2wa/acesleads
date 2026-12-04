@@ -424,3 +424,63 @@ export interface AutoHuntResponse {
     skippedDuplicates: number;
   };
 }
+
+export type LeadDecisionTriageVerdict =
+  | 'auto_qualify'
+  | 'review_recommended'
+  | 'hold_or_enrich';
+
+export interface LeadDecisionAttachmentInput {
+  name: string;
+  mime_type: 'application/pdf' | 'image/png' | 'image/jpeg' | 'image/webp';
+  data_base64: string;
+}
+
+export interface LeadDecisionServiceFitItem {
+  service_line: ServiceLine;
+  probability: number; // Calibrated P(yes) from 0.01 to 0.99
+  confidence: number; // max(p, 1 - p)
+  recommended: boolean;
+}
+
+export interface LeadDecisionScore {
+  model: string;
+  scored_at: string;
+  triage_verdict: LeadDecisionTriageVerdict;
+  triage_summary: string;
+  recommended_priority: 'P0' | 'P1' | 'P2';
+  priority: {
+    choice: 'P0' | 'P1' | 'P2';
+    confidence: number;
+    probabilities: Record<'P0' | 'P1' | 'P2', number>;
+  };
+  recommended_fit_tier: FitTier;
+  fit_tier: {
+    choice: FitTier;
+    confidence: number;
+    probabilities: Record<FitTier, number>;
+  };
+  outreach_readiness: {
+    normalized_score: number; // 0 to 100
+    expected_level: number; // 0 to 4
+    max_level: number; // 4
+    top_level: number;
+    top_level_label: string;
+    confidence: number;
+    probabilities: Record<string, number>;
+    legend: Record<string, string>;
+  };
+  worth_immediate_outreach: {
+    probability: number;
+    confidence: number;
+    recommended: boolean;
+  };
+  service_fit_scores: LeadDecisionServiceFitItem[];
+  recommended_service_fit: ServiceLine[];
+  attachment_included: string | null;
+  usage: {
+    total_input_tokens: number;
+    total_output_tokens: number;
+  };
+}
+
