@@ -138,6 +138,8 @@ export async function POST(req: NextRequest) {
       recipient_email: cleanRecipientEmail,
       is_external: Boolean(body.is_external || body.external_company_name?.trim()),
       external_source: (body.external_source || '').trim(),
+      is_archived: Boolean(body.is_archived),
+      archive_reason: (body.archive_reason || '').trim(),
     });
 
     // Optionally advance opportunity from new/qualified -> contacted & set next follow-up

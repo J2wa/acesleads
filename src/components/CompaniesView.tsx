@@ -3,6 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
@@ -24,6 +26,7 @@ import BatchLeadScorePanel from './BatchLeadScorePanel';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import { postScrapeJson } from '@/lib/scrape-client';
 import { formatPostedDate } from '@/lib/source-evidence';
+import { getCompanyWorkflowInfo, type CompanyWorkflowInfo } from '@/lib/workflow';
 import {
   addDaysIsoDate,
   CHANNEL_LABEL_MAP,
@@ -58,6 +61,7 @@ import type {
   Opportunity,
   OutreachChannel,
   OutreachLog,
+  PartnerRecord,
   SafeWorkspaceSettings,
   ScrapedWebsiteResult,
   ScrapePlatform,
@@ -74,6 +78,7 @@ interface CompaniesViewProps {
   contacts: Contact[];
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
+  partners: PartnerRecord[];
   hasGeminiKey: boolean;
   settings: SafeWorkspaceSettings;
   onOpenCompany: (companyId: string) => void;
@@ -89,6 +94,7 @@ interface CompaniesViewProps {
       serviceLine?: TemplateServiceLine;
     }
   ) => void;
+  onMoveToPipeline?: (company: Company) => Promise<void>;
   onCreateCompany: (payload: Record<string, unknown>) => Promise<{
     company?: Company;
     contact?: Contact | null;
@@ -144,11 +150,13 @@ export default function CompaniesView({
   contacts,
   opportunities,
   outreachLogs,
+  partners,
   hasGeminiKey,
   settings,
   onOpenCompany,
   onGoToHunter,
   onOpenComposer,
+  onMoveToPipeline,
   onCreateCompany,
   onUpdateCompanyOwner,
   onBulkUpdateCompanies,
@@ -157,6 +165,8 @@ export default function CompaniesView({
   onImportCsv,
   onToast,
 }: CompaniesViewProps) {
+  const [listScope, setListScope] = useState<'active' | 'archived' | 'all'>('active');
+  const [movingPipelineId, setMovingPipelineId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [serviceFilter, setServiceFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
@@ -201,7 +211,7 @@ export default function CompaniesView({
   const [contactEmail, setContactEmail] = useState('');
   const [contactLinkedin, setContactLinkedin] = useState('');
   const [contactWhatsapp, setContactWhatsapp] = useState('');
-  const [alsoCreateOpp, setAlsoCreateOpp] = useState(true);
+  const [alsoCreateOpp, setAlsoCreateOpp] = useState(false);
   const [oppTitle, setOppTitle] = useState('');
   const [oppValue, setOppValue] = useState('25000');
   const [saving, setSaving] = useState(false);
@@ -232,7 +242,7 @@ export default function CompaniesView({
   const [dupStrategy, setDupStrategy] = useState<'skip' | 'merge'>('skip');
   const [assignmentMode, setAssignmentMode] = useState<'single' | 'round_robin'>('single');
   const [batchOwnerId, setBatchOwnerId] = useState(currentUser.id);
-  const [csvCreateOpps, setCsvCreateOpps] = useState(true);
+  const [csvCreateOpps, setCsvCreateOpps] = useState(false);
   const [csvQualifyP0, setCsvQualifyP0] = useState(true);
   const [importing, setImporting] = useState(false);
 
@@ -245,6 +255,25 @@ export default function CompaniesView({
   const canAssign = currentUser.role === 'admin' || currentUser.role === 'manager';
   const activeTeam = useMemo(() => team.filter((m) => m.active), [team]);
   const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
+
+  const workflowByCompany = useMemo(() => {
+    const map = new Map<string, CompanyWorkflowInfo>();
+    for (const c of companies) {
+      map.set(c.id, getCompanyWorkflowInfo(c, opportunities, outreachLogs, partners));
+    }
+    return map;
+  }, [companies, opportunities, outreachLogs, partners]);
+
+  const scopeCounts = useMemo(() => {
+    let active = 0;
+    let archived = 0;
+    for (const c of companies) {
+      const wf = workflowByCompany.get(c.id);
+      if (wf?.archivedFromCompanyList) archived++;
+      else active++;
+    }
+    return { active, archived, all: companies.length };
+  }, [companies, workflowByCompany]);
 
   const distinctWaves = useMemo(() => {
     const set = new Set<string>();
@@ -277,6 +306,9 @@ export default function CompaniesView({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return companies.filter((c) => {
+      const wf = workflowByCompany.get(c.id);
+      if (listScope === 'active' && wf?.archivedFromCompanyList) return false;
+      if (listScope === 'archived' && !wf?.archivedFromCompanyList) return false;
       if (ownerFilter !== 'all' && c.owner_id !== ownerFilter) return false;
       if (sourceFilter !== 'all' && c.source !== sourceFilter) return false;
       if (priorityFilter !== 'all' && (c.priority || '') !== priorityFilter) return false;
@@ -290,7 +322,17 @@ export default function CompaniesView({
       }
       return true;
     });
-  }, [companies, ownerFilter, sourceFilter, priorityFilter, waveFilter, serviceFilter, search]);
+  }, [
+    companies,
+    workflowByCompany,
+    listScope,
+    ownerFilter,
+    sourceFilter,
+    priorityFilter,
+    waveFilter,
+    serviceFilter,
+    search,
+  ]);
 
   function canDeleteCompany(company: Company) {
     return canAssign || !company.owner_id || company.owner_id === currentUser.id;
@@ -1020,6 +1062,57 @@ export default function CompaniesView({
         </div>
       )}
 
+      {/* Workflow Tabs: Company List (Unworked) vs Archived (Active in Pipeline, Outreach, or Partners) */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          marginBottom: 14,
+        }}
+      >
+        <div className="tabs">
+          <button
+            type="button"
+            className={`tab-btn ${listScope === 'active' ? 'active' : ''}`}
+            onClick={() => {
+              setListScope('active');
+              setSelectedIds([]);
+            }}
+          >
+            Company List ({scopeCounts.active})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${listScope === 'archived' ? 'active' : ''}`}
+            onClick={() => {
+              setListScope('archived');
+              setSelectedIds([]);
+            }}
+          >
+            <Archive size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+            Archived · In Workflow ({scopeCounts.archived})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${listScope === 'all' ? 'active' : ''}`}
+            onClick={() => {
+              setListScope('all');
+              setSelectedIds([]);
+            }}
+          >
+            All ({scopeCounts.all})
+          </button>
+        </div>
+        <span className="muted" style={{ fontSize: 12 }}>
+          Workflow: <strong>Scrape</strong> → <strong>Company List</strong> → <strong>Pipeline</strong> →{' '}
+          <strong>Outreach</strong> → <strong>Failed / Partner</strong>. Companies auto-archive once
+          moved to Pipeline, Outreach, or Partners.
+        </span>
+      </div>
+
       {/* Filters */}
       <div className="filter-bar">
         <div className="search-input-wrap">
@@ -1486,22 +1579,64 @@ export default function CompaniesView({
                         )}
                       </td>
                       <td
-                        style={{ textAlign: 'right' }}
+                        style={{ textAlign: 'right', whiteSpace: 'nowrap' }}
                         onClick={(e) => e.stopPropagation()}
                       >
-                        {canDeleteRow && (
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            style={{ padding: '5px 8px', minHeight: 28 }}
-                            disabled={bulkBusy}
-                            title={`Delete ${c.name}`}
-                            aria-label={`Delete ${c.name}`}
-                            onClick={() => handleSingleDelete(c)}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
+                        {(() => {
+                          const wf = workflowByCompany.get(c.id);
+                          return (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                              {wf?.archivedFromCompanyList ? (
+                                <span
+                                  className={`pill ${wf.pillClass}`}
+                                  style={{ fontSize: 10.5 }}
+                                  title="Automatically archived from Company List because this lead is already in workflow"
+                                >
+                                  {wf.label}
+                                </span>
+                              ) : (
+                                onMoveToPipeline && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    style={{ padding: '4px 8px', minHeight: 28, fontSize: 11.5 }}
+                                    disabled={movingPipelineId === c.id || bulkBusy}
+                                    title={`Move ${c.name} to Pipeline (archives from Company List)`}
+                                    onClick={async () => {
+                                      setMovingPipelineId(c.id);
+                                      try {
+                                        await onMoveToPipeline(c);
+                                      } finally {
+                                        setMovingPipelineId(null);
+                                      }
+                                    }}
+                                  >
+                                    {movingPipelineId === c.id ? (
+                                      'Moving…'
+                                    ) : (
+                                      <>
+                                        Pipeline <ArrowRight size={11} />
+                                      </>
+                                    )}
+                                  </button>
+                                )
+                              )}
+                              {canDeleteRow && (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  style={{ padding: '5px 8px', minHeight: 28 }}
+                                  disabled={bulkBusy}
+                                  title={`Delete ${c.name}`}
+                                  aria-label={`Delete ${c.name}`}
+                                  onClick={() => handleSingleDelete(c)}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   );

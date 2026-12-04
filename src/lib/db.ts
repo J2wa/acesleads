@@ -871,6 +871,8 @@ export const db = {
       recipient_email: input.recipient_email,
       is_external: input.is_external,
       external_source: input.external_source,
+      is_archived: input.is_archived,
+      archive_reason: input.archive_reason,
     });
     const sb = getSupabaseAdmin();
     if (sb) {
@@ -919,7 +921,9 @@ export const db = {
       cleanPatch.sent_from_email !== undefined ||
       cleanPatch.recipient_email !== undefined ||
       cleanPatch.is_external !== undefined ||
-      cleanPatch.external_source !== undefined;
+      cleanPatch.external_source !== undefined ||
+      cleanPatch.is_archived !== undefined ||
+      cleanPatch.archive_reason !== undefined;
 
     const sb = getSupabaseAdmin();
     if (sb) {
@@ -928,6 +932,8 @@ export const db = {
       delete dbPatch.recipient_email;
       delete dbPatch.is_external;
       delete dbPatch.external_source;
+      delete dbPatch.is_archived;
+      delete dbPatch.archive_reason;
 
       if (hasMetaChange || cleanPatch.body !== undefined) {
         const { data: existing } = await sb
@@ -952,6 +958,12 @@ export const db = {
             cleanPatch.external_source !== undefined
               ? cleanPatch.external_source
               : prev?.external_source,
+          is_archived:
+            cleanPatch.is_archived !== undefined ? cleanPatch.is_archived : prev?.is_archived,
+          archive_reason:
+            cleanPatch.archive_reason !== undefined
+              ? cleanPatch.archive_reason
+              : prev?.archive_reason,
         });
       }
 

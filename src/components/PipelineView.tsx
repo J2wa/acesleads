@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Handshake,
   LayoutGrid,
   List,
   Plus,
@@ -28,10 +29,12 @@ import {
   SERVICE_LINES,
   STAGE_LABEL_MAP,
 } from '@/lib/constants';
+import { findMatchingPartnerForCompany } from '@/lib/workflow';
 import type {
   Company,
   Opportunity,
   OpportunityStage,
+  PartnerRecord,
   ServiceLine,
   TeamMember,
 } from '@/lib/types';
@@ -41,10 +44,12 @@ interface PipelineViewProps {
   team: TeamMember[];
   companies: Company[];
   opportunities: Opportunity[];
+  partners: PartnerRecord[];
   staleStageDays: number;
   onOpenCompany: (companyId: string) => void;
   onGoToCompanies: () => void;
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
+  onConvertToPartner?: (company: Company, opportunityId?: string | null) => Promise<void>;
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onBatchAssignOpportunities: (ids: string[], ownerId: string | null) => Promise<void>;
@@ -56,10 +61,12 @@ export default function PipelineView({
   team,
   companies,
   opportunities,
+  partners,
   staleStageDays,
   onOpenCompany,
   onGoToCompanies,
   onOpenComposer,
+  onConvertToPartner,
   onCreateOpportunity,
   onUpdateOpportunity,
   onBatchAssignOpportunities,
@@ -610,7 +617,24 @@ export default function PipelineView({
                               {owner ? `${owner.full_name}` : 'Unassigned'}
                             </span>
                           )}
-                          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                          <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                            {company && onConvertToPartner && (
+                              findMatchingPartnerForCompany(company, partners) ? (
+                                <span className="pill pill-ok" style={{ fontSize: 10.5 }}>
+                                  Partner ✓
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-ok btn-sm"
+                                  style={{ padding: '4px 7px', minHeight: 26, fontSize: 11 }}
+                                  title={`Promote ${company.name} to Active Partner`}
+                                  onClick={() => onConvertToPartner(company, opp.id)}
+                                >
+                                  <Handshake size={11} /> Partner
+                                </button>
+                              )
+                            )}
                             <button
                               type="button"
                               className="btn btn-ghost btn-sm"

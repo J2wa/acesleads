@@ -144,6 +144,8 @@ export interface OutreachLog {
   recipient_email?: string;
   is_external?: boolean;
   external_source?: string;
+  is_archived?: boolean;
+  archive_reason?: string;
 }
 
 export interface OutreachTemplate {
@@ -641,7 +643,13 @@ export interface CompanyContactSearchResult {
   model: string;
 }
 
-export type PartnerStatus = 'active' | 'onboarding' | 'negotiating' | 'paused' | 'completed';
+export type PartnerStatus =
+  | 'active'
+  | 'onboarding'
+  | 'negotiating'
+  | 'paused'
+  | 'completed'
+  | 'archived';
 export type ContractStatus = 'draft' | 'pending_signature' | 'active' | 'completed' | 'expired';
 export type PartnerJobStatus = 'scoping' | 'in_progress' | 'ongoing' | 'delivered' | 'paused';
 

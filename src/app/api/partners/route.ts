@@ -60,6 +60,7 @@ export async function POST(req: NextRequest) {
       'negotiating',
       'paused',
       'completed',
+      'archived',
     ];
     const status: PartnerStatus = validStatuses.includes(body.status as PartnerStatus)
       ? (body.status as PartnerStatus)

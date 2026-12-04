@@ -20,7 +20,19 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { ACTIVE_STAGES, isDueToday, isOverdue, ROLE_LABELS } from '@/lib/constants';
+import {
+  ACTIVE_STAGES,
+  addDaysIsoDate,
+  isDueToday,
+  isOverdue,
+  ROLE_LABELS,
+} from '@/lib/constants';
+import {
+  findMatchingPartnerForCompany,
+  getCompanyWorkflowInfo,
+  isOutreachFailedOrArchived,
+  isPartnerPastOrArchived,
+} from '@/lib/workflow';
 import type {
   Company,
   CompanyDrawerToolTab,
@@ -172,6 +184,30 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     [data.opportunities]
   );
 
+  const unworkedCompanyCount = useMemo(
+    () =>
+      data.companies.filter(
+        (c) =>
+          !getCompanyWorkflowInfo(c, data.opportunities, data.outreachLogs, data.partners)
+            .archivedFromCompanyList
+      ).length,
+    [data.companies, data.opportunities, data.outreachLogs, data.partners]
+  );
+
+  const activeOutreachCount = useMemo(() => {
+    const companyMap = new Map(data.companies.map((c) => [c.id, c]));
+    return data.outreachLogs.filter((l) => {
+      const comp = companyMap.get(l.company_id);
+      const isPartner = comp ? Boolean(findMatchingPartnerForCompany(comp, data.partners)) : false;
+      return !isPartner && !isOutreachFailedOrArchived(l);
+    }).length;
+  }, [data.outreachLogs, data.companies, data.partners]);
+
+  const activePartnerCount = useMemo(
+    () => data.partners.filter((p) => !isPartnerPastOrArchived(p)).length,
+    [data.partners]
+  );
+
   const pendingDiscoveryCount = useMemo(
     () => data.discoveryMatches.filter((m) => m.status === 'pending').length,
     [data.discoveryMatches]
@@ -181,6 +217,51 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     () => data.companies.find((c) => c.id === drawerCompanyId) || null,
     [data.companies, drawerCompanyId]
   );
+
+  async function handleMoveCompanyToPipeline(company: Company) {
+    await apiMutate('/api/opportunities', 'POST', {
+      company_id: company.id,
+      title: `${company.name} — ACES Pilot`,
+      owner_id: company.owner_id || data.currentUser.id,
+      stage: 'new',
+      service_line: company.service_fit[0] || 'annotation_data',
+      estimated_value: 25000,
+      source: company.source || 'Company List',
+      next_action: 'Draft initial pitch & confirm decision-maker',
+      next_action_date: addDaysIsoDate(1),
+    });
+    showToast(`Moved ${company.name} to Pipeline (archived from Company List).`);
+  }
+
+  async function handleConvertToPartner(company: Company, opportunityId?: string | null) {
+    const existing = findMatchingPartnerForCompany(company, data.partners);
+    if (existing) {
+      showToast(`${company.name} is already in Partners.`);
+      navTo('partners');
+      return;
+    }
+    const compContacts = data.contacts.filter((c) => c.company_id === company.id);
+    const primary = compContacts.find((c) => c.is_primary) || compContacts[0];
+    await apiMutate('/api/partners', 'POST', {
+      company_id: company.id,
+      partner_name: company.name,
+      contact_name: primary?.full_name || '',
+      contact_email: primary?.email || '',
+      website: company.website || '',
+      status: 'active',
+      agreed_rate: '',
+      billing_cycle: 'Monthly',
+      next_action: 'Finalize contract, jobs & agreed rate',
+      next_action_date: addDaysIsoDate(3),
+      owner_id: company.owner_id || data.currentUser.id,
+      notes: company.proposed_pitch || '',
+    });
+    if (opportunityId) {
+      await apiMutate(`/api/opportunities/${opportunityId}`, 'PATCH', { stage: 'won' });
+    }
+    showToast(`${company.name} converted to Active Partner!`);
+    navTo('partners');
+  }
 
   const openComposer = (
     companyId?: string,
@@ -272,7 +353,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             <span className="nav-item-left">
               <Building2 size={16} /> Companies
             </span>
-            <span className="nav-count">{data.companies.length}</span>
+            <span className="nav-count" title="Unworked companies in Company List">
+              {unworkedCompanyCount}
+            </span>
           </button>
 
           <button
@@ -283,7 +366,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             <span className="nav-item-left">
               <Mail size={16} /> Outreach
             </span>
-            <span className="nav-count">{data.outreachLogs.length}</span>
+            <span className="nav-count" title="Active outreach entries">
+              {activeOutreachCount}
+            </span>
           </button>
 
           <button
@@ -294,7 +379,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             <span className="nav-item-left">
               <Handshake size={16} /> Partners
             </span>
-            <span className="nav-count">{data.partners.length}</span>
+            <span className="nav-count" title="Active partners">
+              {activePartnerCount}
+            </span>
           </button>
         </nav>
 
@@ -482,10 +569,12 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               team={data.team}
               companies={data.companies}
               opportunities={data.opportunities}
+              partners={data.partners}
               staleStageDays={data.settings.stale_stage_days}
               onOpenCompany={openCompanyDrawer}
               onGoToCompanies={() => navTo('companies')}
               onOpenComposer={openComposer}
+              onConvertToPartner={handleConvertToPartner}
               onCreateOpportunity={async (payload) => {
                 await apiMutate('/api/opportunities', 'POST', payload);
                 showToast('Opportunity created.');
@@ -525,11 +614,13 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               contacts={data.contacts}
               opportunities={data.opportunities}
               outreachLogs={data.outreachLogs}
+              partners={data.partners}
               hasGeminiKey={data.settings.has_gemini_key}
               settings={data.settings}
               onOpenCompany={openCompanyDrawer}
               onGoToHunter={() => navTo('discovery')}
               onOpenComposer={openComposer}
+              onMoveToPipeline={handleMoveCompanyToPipeline}
               onCreateCompany={async (payload) => {
                 const res = await apiMutate<{
                   company: Company;
@@ -613,12 +704,14 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               contacts={data.contacts}
               opportunities={data.opportunities}
               outreachLogs={data.outreachLogs}
+              partners={data.partners}
               hasGeminiKey={data.settings.has_gemini_key}
               onOpenCompany={openCompanyDrawer}
               onOpenComposer={openComposer}
               onOpenExternalOutreach={() =>
                 setComposerState({ open: true, externalMode: true })
               }
+              onConvertToPartner={handleConvertToPartner}
               onUpdateOutreach={async (id, patch) => {
                 await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
                 showToast('Outreach updated.');

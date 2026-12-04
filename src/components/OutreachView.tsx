@@ -1,7 +1,19 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Check, Globe, Mail, MailCheck, Search, Sparkles, UserCheck, X } from 'lucide-react';
+import {
+  Archive,
+  Check,
+  Globe,
+  Handshake,
+  Mail,
+  MailCheck,
+  RotateCcw,
+  Search,
+  Sparkles,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import ReplyClassifierTool from './ReplyClassifierTool';
 import {
   CHANNEL_LABEL_MAP,
@@ -10,12 +22,14 @@ import {
   REPLY_STATUSES,
   ROLE_LABELS,
 } from '@/lib/constants';
+import { findMatchingPartnerForCompany, isOutreachFailedOrArchived } from '@/lib/workflow';
 import type {
   Company,
   Contact,
   Opportunity,
   OutreachChannel,
   OutreachLog,
+  PartnerRecord,
   ReplyStatus,
   TeamMember,
   TemplateServiceLine,
@@ -28,6 +42,7 @@ interface OutreachViewProps {
   contacts: Contact[];
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
+  partners: PartnerRecord[];
   hasGeminiKey: boolean;
   onOpenCompany: (companyId: string) => void;
   onOpenComposer: (
@@ -42,6 +57,7 @@ interface OutreachViewProps {
     }
   ) => void;
   onOpenExternalOutreach?: () => void;
+  onConvertToPartner?: (company: Company, opportunityId?: string | null) => Promise<void>;
   onUpdateOutreach: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
   onUpdateOpportunity?: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onBatchAssignOutreach: (ids: string[], ownerId: string | null) => Promise<void>;
@@ -55,15 +71,18 @@ export default function OutreachView({
   contacts,
   opportunities,
   outreachLogs,
+  partners,
   hasGeminiKey,
   onOpenCompany,
   onOpenComposer,
   onOpenExternalOutreach,
+  onConvertToPartner,
   onUpdateOutreach,
   onUpdateOpportunity,
   onBatchAssignOutreach,
   onToast,
 }: OutreachViewProps) {
+  const [outreachTab, setOutreachTab] = useState<'active' | 'archived' | 'partner' | 'all'>('active');
   const [search, setSearch] = useState('');
   const [channelFilter, setChannelFilter] = useState('all');
   const [replyFilter, setReplyFilter] = useState('all');
@@ -73,6 +92,7 @@ export default function OutreachView({
   const [editingOutcomeId, setEditingOutcomeId] = useState<string | null>(null);
   const [outcomeDraft, setOutcomeDraft] = useState('');
   const [showReplyTool, setShowReplyTool] = useState(false);
+  const [busyLogId, setBusyLogId] = useState<string | null>(null);
 
   // Batch selection & assignment
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -93,9 +113,33 @@ export default function OutreachView({
     return Array.from(set).sort();
   }, [outreachLogs]);
 
+  const tabCounts = useMemo(() => {
+    let active = 0;
+    let archived = 0;
+    let partner = 0;
+    for (const l of outreachLogs) {
+      const comp = companyMap.get(l.company_id);
+      const isPartner = comp ? Boolean(findMatchingPartnerForCompany(comp, partners)) : false;
+      if (isPartner) {
+        partner++;
+      } else if (isOutreachFailedOrArchived(l)) {
+        archived++;
+      } else {
+        active++;
+      }
+    }
+    return { active, archived, partner, all: outreachLogs.length };
+  }, [outreachLogs, companyMap, partners]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return outreachLogs.filter((l) => {
+      const comp = companyMap.get(l.company_id);
+      const isPartner = comp ? Boolean(findMatchingPartnerForCompany(comp, partners)) : false;
+      const isFailed = isOutreachFailedOrArchived(l);
+      if (outreachTab === 'active' && (isFailed || isPartner)) return false;
+      if (outreachTab === 'archived' && (!isFailed || isPartner)) return false;
+      if (outreachTab === 'partner' && !isPartner) return false;
       if (channelFilter !== 'all' && l.channel !== channelFilter) return false;
       if (replyFilter === 'replied' && !l.replied) return false;
       if (replyFilter === 'awaiting' && l.replied) return false;
@@ -105,7 +149,7 @@ export default function OutreachView({
       }
       if (externalOnly && !l.is_external) return false;
       if (q) {
-        const companyName = companyMap.get(l.company_id)?.name.toLowerCase() || '';
+        const companyName = comp?.name.toLowerCase() || '';
         const contactName = l.contact_id ? contactMap.get(l.contact_id)?.full_name.toLowerCase() || '' : '';
         const hay = `${companyName} ${contactName} ${l.subject} ${l.pitch_summary} ${l.outcome} ${l.sent_from_email || ''} ${l.recipient_email || ''} ${l.external_source || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -114,6 +158,8 @@ export default function OutreachView({
     });
   }, [
     outreachLogs,
+    outreachTab,
+    partners,
     channelFilter,
     replyFilter,
     ownerFilter,
@@ -254,6 +300,55 @@ export default function OutreachView({
           />
         </section>
       )}
+
+      {/* Outreach Outcome Tabs: Active vs Failed/Archived vs Converted to Partner */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          marginBottom: 14,
+        }}
+      >
+        <div className="tabs">
+          <button
+            type="button"
+            className={`tab-btn ${outreachTab === 'active' ? 'active' : ''}`}
+            onClick={() => setOutreachTab('active')}
+          >
+            Active Outreach ({tabCounts.active})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${outreachTab === 'archived' ? 'active' : ''}`}
+            onClick={() => setOutreachTab('archived')}
+          >
+            <Archive size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+            Failed / Archived ({tabCounts.archived})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${outreachTab === 'partner' ? 'active' : ''}`}
+            onClick={() => setOutreachTab('partner')}
+          >
+            <Handshake size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+            Became Partner ({tabCounts.partner})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${outreachTab === 'all' ? 'active' : ''}`}
+            onClick={() => setOutreachTab('all')}
+          >
+            All ({tabCounts.all})
+          </button>
+        </div>
+        <span className="muted" style={{ fontSize: 12 }}>
+          Convert successful outreach to <strong>Partner</strong>, or archive unresponsive outreach to{' '}
+          <strong>Failed / Archived</strong>.
+        </span>
+      </div>
 
       <div className="filter-bar">
         <div className="search-input-wrap">
@@ -594,17 +689,100 @@ export default function OutreachView({
                       <div style={{ fontSize: 13, color: log.outcome ? 'var(--ok)' : 'var(--muted)' }}>
                         <strong>Outcome / Agreed:</strong>{' '}
                         {log.outcome || 'No reply outcome recorded yet'}
+                        {log.archive_reason && (
+                          <span className="pill pill-danger" style={{ marginLeft: 8, fontSize: 10.5 }}>
+                            {log.archive_reason}
+                          </span>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => {
-                          setEditingOutcomeId(log.id);
-                          setOutcomeDraft(log.outcome || '');
-                        }}
-                      >
-                        {log.outcome ? 'Edit outcome' : 'Record reply / agreement'}
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => {
+                            setEditingOutcomeId(log.id);
+                            setOutcomeDraft(log.outcome || '');
+                          }}
+                        >
+                          {log.outcome ? 'Edit outcome' : 'Record reply / agreement'}
+                        </button>
+
+                        {company && onConvertToPartner && (
+                          findMatchingPartnerForCompany(company, partners) ? (
+                            <span className="pill pill-ok" style={{ fontSize: 11 }}>
+                              <Handshake size={11} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                              Partner ✓
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-ok btn-sm"
+                              disabled={busyLogId === log.id}
+                              onClick={async () => {
+                                setBusyLogId(log.id);
+                                try {
+                                  await onConvertToPartner(company, log.opportunity_id);
+                                } finally {
+                                  setBusyLogId(null);
+                                }
+                              }}
+                              title={`Outreach succeeded — convert ${company.name} into an Active Partner`}
+                            >
+                              <Handshake size={12} /> Convert to Partner
+                            </button>
+                          )
+                        )}
+
+                        {isOutreachFailedOrArchived(log) ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busyLogId === log.id}
+                            onClick={async () => {
+                              setBusyLogId(log.id);
+                              try {
+                                await onUpdateOutreach(log.id, {
+                                  is_archived: false,
+                                  archive_reason: '',
+                                  reply_status:
+                                    log.reply_status === 'no_response'
+                                      ? 'awaiting'
+                                      : log.reply_status,
+                                });
+                              } finally {
+                                setBusyLogId(null);
+                              }
+                            }}
+                          >
+                            <RotateCcw size={12} /> Restore to Active
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            disabled={busyLogId === log.id}
+                            onClick={async () => {
+                              setBusyLogId(log.id);
+                              try {
+                                await onUpdateOutreach(log.id, {
+                                  is_archived: true,
+                                  archive_reason: 'Failed / Archived Outreach',
+                                  reply_status:
+                                    log.reply_status === 'awaiting'
+                                      ? 'no_response'
+                                      : log.reply_status,
+                                  replied: false,
+                                });
+                              } finally {
+                                setBusyLogId(null);
+                              }
+                            }}
+                            title="Move unresponsive or unsuccessful outreach to Failed / Archived Outreach"
+                          >
+                            <Archive size={12} /> Failed / Archive
+                          </button>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>

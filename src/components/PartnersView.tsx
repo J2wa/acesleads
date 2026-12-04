@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Archive,
   Briefcase,
   CalendarClock,
   Check,
@@ -11,6 +12,7 @@ import {
   Mail,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   X,
@@ -25,6 +27,7 @@ import {
   SERVICE_LINES,
   todayIsoDate,
 } from '@/lib/constants';
+import { isPartnerPastOrArchived, isPartnerWorkFinished } from '@/lib/workflow';
 import type {
   Company,
   Contact,
@@ -55,7 +58,8 @@ const PARTNER_STATUS_LABELS: Record<PartnerStatus, { label: string; cls: string 
   onboarding: { label: 'Onboarding', cls: 'pill-blue' },
   negotiating: { label: 'Negotiating', cls: 'pill-warn' },
   paused: { label: 'Paused', cls: '' },
-  completed: { label: 'Completed', cls: '' },
+  completed: { label: 'Past Partner (Finished)', cls: '' },
+  archived: { label: 'Past Partner (Archived)', cls: '' },
 };
 
 const CONTRACT_STATUS_LABELS: Record<ContractStatus, { label: string; cls: string }> = {
@@ -92,6 +96,7 @@ export default function PartnersView({
   onUpdatePartner,
   onDeletePartner,
 }: PartnersViewProps) {
+  const [partnerTab, setPartnerTab] = useState<'active' | 'past' | 'all'>('active');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
@@ -144,28 +149,36 @@ export default function PartnersView({
   const teamMap = useMemo(() => new Map(team.map((m) => [m.id, m])), [team]);
 
   const stats = useMemo(() => {
-    const activePartners = partners.filter(
-      (p) => p.status === 'active' || p.status === 'onboarding'
-    ).length;
+    const activePartners = partners.filter((p) => !isPartnerPastOrArchived(p)).length;
+    const pastPartners = partners.filter((p) => isPartnerPastOrArchived(p)).length;
     const activeContracts = partners.reduce(
-      (acc, p) => acc + p.contracts.filter((c) => c.status === 'active' || c.status === 'pending_signature').length,
+      (acc, p) =>
+        acc +
+        p.contracts.filter((c) => c.status === 'active' || c.status === 'pending_signature').length,
       0
     );
     const activeJobs = partners.reduce(
-      (acc, p) => acc + p.jobs.filter((j) => j.status === 'in_progress' || j.status === 'ongoing' || j.status === 'scoping').length,
+      (acc, p) =>
+        acc +
+        p.jobs.filter(
+          (j) => j.status === 'in_progress' || j.status === 'ongoing' || j.status === 'scoping'
+        ).length,
       0
     );
     const urgentNext = partners.filter(
       (p) =>
-        p.status !== 'completed' &&
+        !isPartnerPastOrArchived(p) &&
         (isOverdue(p.next_action_date) || isDueToday(p.next_action_date))
     ).length;
-    return { activePartners, activeContracts, activeJobs, urgentNext };
+    return { activePartners, pastPartners, activeContracts, activeJobs, urgentNext };
   }, [partners]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return partners.filter((p) => {
+      const isPast = isPartnerPastOrArchived(p);
+      if (partnerTab === 'active' && isPast) return false;
+      if (partnerTab === 'past' && !isPast) return false;
       if (statusFilter !== 'all' && p.status !== statusFilter) return false;
       if (q) {
         const hay = [
@@ -184,7 +197,7 @@ export default function PartnersView({
       }
       return true;
     });
-  }, [partners, search, statusFilter]);
+  }, [partners, partnerTab, search, statusFilter]);
 
   function openAddModal() {
     setEditingPartner(null);
@@ -446,18 +459,57 @@ export default function PartnersView({
         <div className="kpi-card">
           <div className="kpi-label">Active Jobs &amp; Projects</div>
           <div className="kpi-value">{stats.activeJobs}</div>
-          <div className="kpi-sub">Across all ACES service lines</div>
+          <div className="kpi-sub">
+            {stats.urgentNext > 0
+              ? `${stats.urgentNext} next step${stats.urgentNext === 1 ? '' : 's'} due now`
+              : 'Across all ACES service lines'}
+          </div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Next Actions Due</div>
-          <div
-            className="kpi-value"
-            style={{ color: stats.urgentNext > 0 ? 'var(--warn)' : undefined }}
-          >
-            {stats.urgentNext}
-          </div>
-          <div className="kpi-sub">Overdue or due today</div>
+          <div className="kpi-label">Past / Archived Partners</div>
+          <div className="kpi-value">{stats.pastPartners}</div>
+          <div className="kpi-sub">Finished contracts &amp; projects</div>
         </div>
+      </div>
+
+      {/* Active vs Past Partners / Archive Tabs */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexWrap: 'wrap',
+          marginBottom: 14,
+        }}
+      >
+        <div className="tabs">
+          <button
+            type="button"
+            className={`tab-btn ${partnerTab === 'active' ? 'active' : ''}`}
+            onClick={() => setPartnerTab('active')}
+          >
+            Active Partners ({stats.activePartners})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${partnerTab === 'past' ? 'active' : ''}`}
+            onClick={() => setPartnerTab('past')}
+          >
+            <Archive size={12} style={{ marginRight: 5, verticalAlign: '-1px' }} />
+            Past Partners / Archive ({stats.pastPartners})
+          </button>
+          <button
+            type="button"
+            className={`tab-btn ${partnerTab === 'all' ? 'active' : ''}`}
+            onClick={() => setPartnerTab('all')}
+          >
+            All ({partners.length})
+          </button>
+        </div>
+        <span className="muted" style={{ fontSize: 12 }}>
+          When a partnership, contract, or project finishes, archive it to <strong>Past Partners</strong>.
+        </span>
       </div>
 
       {/* Filters */}
@@ -481,7 +533,8 @@ export default function PartnersView({
           <option value="onboarding">Onboarding</option>
           <option value="negotiating">Negotiating</option>
           <option value="paused">Paused</option>
-          <option value="completed">Completed</option>
+          <option value="completed">Past Partner (Finished)</option>
+          <option value="archived">Past Partner (Archived)</option>
         </select>
       </div>
 
@@ -489,25 +542,32 @@ export default function PartnersView({
         <section className="card card-pad" style={{ textAlign: 'center', padding: '40px 24px' }}>
           <Handshake size={32} style={{ color: 'var(--blue)', marginBottom: 10 }} />
           <h3 style={{ margin: '0 0 6px', fontSize: 18, color: 'var(--ink)' }}>
-            {partners.length === 0 ? 'No partners added yet' : 'No partners match your filter'}
+            {partnerTab === 'past'
+              ? 'No past / archived partners yet'
+              : partners.length === 0
+                ? 'No partners added yet'
+                : 'No partners match your filter'}
           </h3>
           <p className="muted" style={{ maxWidth: 480, margin: '0 auto 16px', fontSize: 13.5 }}>
-            Add your active clients and delivery partners here to keep all contracts, active jobs,
-            agreed rates, and what you need to do next in one organized place.
+            {partnerTab === 'past'
+              ? 'When a partnership, contract, or project finishes, click "Past Partner / Archive" on any active partner to keep your completed history here.'
+              : 'Add your active clients and delivery partners here to keep all contracts, active jobs, agreed rates, and what you need to do next in one organized place.'}
           </p>
-          <button type="button" className="btn btn-primary" onClick={openAddModal}>
-            <Plus size={15} /> Add Your First Partner
-          </button>
+          {partnerTab !== 'past' && (
+            <button type="button" className="btn btn-primary" onClick={openAddModal}>
+              <Plus size={15} /> Add Partner
+            </button>
+          )}
         </section>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {filtered.map((partner) => {
             const owner = partner.owner_id ? teamMap.get(partner.owner_id) : null;
             const statusMeta = PARTNER_STATUS_LABELS[partner.status] || PARTNER_STATUS_LABELS.active;
-            const overdue =
-              partner.status !== 'completed' && isOverdue(partner.next_action_date);
-            const dueToday =
-              partner.status !== 'completed' && isDueToday(partner.next_action_date);
+            const isPast = isPartnerPastOrArchived(partner);
+            const workFinished = !isPast && isPartnerWorkFinished(partner);
+            const overdue = !isPast && isOverdue(partner.next_action_date);
+            const dueToday = !isPast && isDueToday(partner.next_action_date);
             const isEditingNext = editingNextId === partner.id;
 
             return (
@@ -601,7 +661,7 @@ export default function PartnersView({
                     <select
                       aria-label="Partner status"
                       className="select"
-                      style={{ width: 145, padding: '5px 8px', fontSize: 12 }}
+                      style={{ width: 155, padding: '5px 8px', fontSize: 12 }}
                       value={partner.status}
                       onChange={(e) =>
                         onUpdatePartner(partner.id, { status: e.target.value as PartnerStatus })
@@ -611,8 +671,28 @@ export default function PartnersView({
                       <option value="onboarding">Onboarding</option>
                       <option value="negotiating">Negotiating</option>
                       <option value="paused">Paused</option>
-                      <option value="completed">Completed</option>
+                      <option value="completed">Past (Finished)</option>
+                      <option value="archived">Past (Archived)</option>
                     </select>
+                    {isPast ? (
+                      <button
+                        type="button"
+                        className="btn btn-ok btn-sm"
+                        onClick={() => onUpdatePartner(partner.id, { status: 'active' })}
+                        title="Move back to Active Partners"
+                      >
+                        <RotateCcw size={13} /> Reactivate
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onUpdatePartner(partner.id, { status: 'completed' })}
+                        title="Partnership, contract, or project finished — move to Past Partners / Archive"
+                      >
+                        <Archive size={13} /> Past Partner
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
@@ -635,6 +715,28 @@ export default function PartnersView({
                     </button>
                   </div>
                 </div>
+
+                {workFinished && (
+                  <div
+                    className="partner-next-bar"
+                    style={{
+                      background: '#eaf7f1',
+                      borderBottomColor: 'rgba(15, 157, 107, 0.25)',
+                    }}
+                  >
+                    <span style={{ fontSize: 12.5, color: 'var(--ink)' }}>
+                      <strong>All contracts &amp; jobs finished!</strong> Move{' '}
+                      <strong>{partner.partner_name}</strong> to <strong>Past Partners / Archive</strong>?
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ok btn-sm"
+                      onClick={() => onUpdatePartner(partner.id, { status: 'completed' })}
+                    >
+                      <Archive size={12} /> Move to Past Partners
+                    </button>
+                  </div>
+                )}
 
                 {/* What I Need To Do Next */}
                 <div
