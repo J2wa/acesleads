@@ -432,35 +432,38 @@ export default function PartnersView({
       </div>
 
       {/* KPI Strip */}
-      <div className="kpi-grid" style={{ marginBottom: 16 }}>
+      <div className="kpi-grid-4">
         <div className="kpi-card">
-          <span className="kpi-label">Active Partners</span>
-          <span className="kpi-value">{stats.activePartners}</span>
-          <span className="kpi-sub">{partners.length} total tracked</span>
+          <div className="kpi-label">Active Partners</div>
+          <div className="kpi-value">{stats.activePartners}</div>
+          <div className="kpi-sub">{partners.length} total tracked</div>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">Active / Pending Contracts</span>
-          <span className="kpi-value">{stats.activeContracts}</span>
-          <span className="kpi-sub">MSAs, SOWs &amp; NDAs</span>
+          <div className="kpi-label">Active / Pending Contracts</div>
+          <div className="kpi-value">{stats.activeContracts}</div>
+          <div className="kpi-sub">MSAs, SOWs &amp; NDAs</div>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">Active Jobs &amp; Projects</span>
-          <span className="kpi-value">{stats.activeJobs}</span>
-          <span className="kpi-sub">Across all ACES service lines</span>
+          <div className="kpi-label">Active Jobs &amp; Projects</div>
+          <div className="kpi-value">{stats.activeJobs}</div>
+          <div className="kpi-sub">Across all ACES service lines</div>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">Next Actions Due</span>
-          <span className="kpi-value" style={{ color: stats.urgentNext > 0 ? 'var(--warn)' : undefined }}>
+          <div className="kpi-label">Next Actions Due</div>
+          <div
+            className="kpi-value"
+            style={{ color: stats.urgentNext > 0 ? 'var(--warn)' : undefined }}
+          >
             {stats.urgentNext}
-          </span>
-          <span className="kpi-sub">Overdue or due today</span>
+          </div>
+          <div className="kpi-sub">Overdue or due today</div>
         </div>
       </div>
 
       {/* Filters */}
-      <div className="toolbar" style={{ marginBottom: 16 }}>
-        <div className="search-wrap" style={{ flex: 1, minWidth: 220 }}>
-          <Search size={15} />
+      <div className="filter-bar">
+        <div className="search-input-wrap">
+          <Search size={14} />
           <input
             className="input"
             placeholder="Search partner, contract, job, agreed rate, or next step…"
@@ -470,7 +473,6 @@ export default function PartnersView({
         </div>
         <select
           className="select"
-          style={{ width: 180 }}
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
         >

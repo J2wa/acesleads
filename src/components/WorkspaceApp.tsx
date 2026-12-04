@@ -821,6 +821,74 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         onToast={showToast}
       />
 
+      {/* Mobile Bottom Navigation Bar (shown on screens <= 980px) */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
+        <button
+          type="button"
+          className={`mobile-bottom-item ${activeTab === 'my-work' ? 'active' : ''}`}
+          onClick={() => navTo('my-work')}
+        >
+          <span className="mobile-bottom-icon-wrap">
+            <CheckSquare size={18} />
+            {myUrgentCount > 0 && <span className="mobile-bottom-badge">{myUrgentCount}</span>}
+          </span>
+          <span>My Work</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-bottom-item ${activeTab === 'pipeline' ? 'active' : ''}`}
+          onClick={() => navTo('pipeline')}
+        >
+          <Kanban size={18} />
+          <span>Pipeline</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-bottom-item ${activeTab === 'companies' ? 'active' : ''}`}
+          onClick={() => navTo('companies')}
+        >
+          <Building2 size={18} />
+          <span>Leads</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-bottom-item ${activeTab === 'outreach' ? 'active' : ''}`}
+          onClick={() => navTo('outreach')}
+        >
+          <Mail size={18} />
+          <span>Outreach</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-bottom-item ${activeTab === 'partners' ? 'active' : ''}`}
+          onClick={() => navTo('partners')}
+        >
+          <Handshake size={18} />
+          <span>Partners</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mobile-bottom-item ${
+            mobileMenuOpen ||
+            activeTab === 'dashboard' ||
+            activeTab === 'discovery' ||
+            activeTab === 'templates' ||
+            activeTab === 'settings'
+              ? 'active'
+              : ''
+          }`}
+          onClick={() => setMobileMenuOpen(true)}
+        >
+          <Menu size={18} />
+          <span>More</span>
+        </button>
+      </nav>
+
       {toast && (
         <div className={`toast ${toast.isError ? 'toast-error' : ''}`} role="status">
           <span>{toast.msg}</span>

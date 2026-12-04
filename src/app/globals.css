@@ -830,6 +830,7 @@ textarea {
 }
 
 .kpi-label {
+  display: block;
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.08em;
@@ -839,6 +840,7 @@ textarea {
 }
 
 .kpi-value {
+  display: block;
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.03em;
@@ -848,6 +850,7 @@ textarea {
 }
 
 .kpi-sub {
+  display: block;
   margin-top: 6px;
   font-size: 12px;
   color: var(--muted);
@@ -1283,6 +1286,11 @@ textarea {
   margin-bottom: 4px;
 }
 
+/* ---------- Mobile Bottom Navigation Bar (hidden on desktop) ---------- */
+.mobile-bottom-nav {
+  display: none;
+}
+
 /* ---------- Responsive ---------- */
 @media (max-width: 1220px) {
   .kpi-grid {
@@ -1291,6 +1299,10 @@ textarea {
 }
 
 @media (max-width: 980px) {
+  html,
+  body {
+    overflow-x: hidden;
+  }
   .login-shell {
     grid-template-columns: 1fr;
   }
@@ -1307,11 +1319,15 @@ textarea {
     position: fixed;
     left: 0;
     top: 0;
+    bottom: 0;
+    height: 100dvh;
     z-index: 50;
-    width: 268px;
+    width: min(290px, 84vw);
     transform: translateX(-100%);
     transition: transform 0.22s var(--ease);
     box-shadow: var(--shadow-lg);
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .sidebar.open {
     transform: translateX(0);
@@ -1320,25 +1336,197 @@ textarea {
     display: inline-flex;
   }
   .topbar {
-    padding: 12px 16px;
+    padding: 10px 14px;
+    gap: 8px;
+  }
+  .topbar-title {
+    font-size: 17px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .topbar-kbd {
+    display: none;
   }
   .workspace-content {
-    padding: 18px 16px 40px;
+    padding: 16px 14px calc(84px + env(safe-area-inset-bottom, 0px));
   }
   .split-2,
-  .split-wide,
-  .kpi-grid-4 {
+  .split-wide {
     grid-template-columns: 1fr;
+  }
+  .kpi-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .table-wrap,
+  .kanban-board {
+    -webkit-overflow-scrolling: touch;
+  }
+  .kanban-board {
+    scroll-snap-type: x proximity;
+  }
+  .kanban-col {
+    scroll-snap-align: start;
+    flex: 0 0 272px;
+  }
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    background: rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -4px 18px rgba(10, 20, 48, 0.06);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+  .mobile-bottom-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 5px 2px;
+    border-radius: 10px;
+    cursor: pointer;
+    min-height: 46px;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .mobile-bottom-item.active {
+    color: var(--blue);
+    background: var(--blue-tint);
+  }
+  .mobile-bottom-icon-wrap {
+    position: relative;
+    display: inline-flex;
+  }
+  .mobile-bottom-badge {
+    position: absolute;
+    top: -5px;
+    right: -9px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .toast {
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+    max-width: none;
   }
 }
 
 @media (max-width: 640px) {
-  .kpi-grid {
+  .kpi-grid,
+  .kpi-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kpi-card {
+    padding: 12px 13px;
+  }
+  .kpi-value {
+    font-size: 22px;
   }
   .form-grid,
   .form-grid-3 {
     grid-template-columns: 1fr;
+  }
+  .col-span-2 {
+    grid-column: span 1;
+  }
+  /* Prevent iOS Safari zoom on input focus */
+  .input,
+  .select,
+  .textarea {
+    font-size: 16px;
+  }
+  .filter-bar {
+    gap: 8px;
+  }
+  .search-input-wrap {
+    min-width: 100%;
+    max-width: 100%;
+    flex: 1 0 100%;
+  }
+  .filter-bar .select,
+  .filter-bar .input {
+    min-width: 0;
+    flex: 1 1 140px;
+    font-size: 15px;
+  }
+  .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tab-btn {
+    white-space: nowrap;
+  }
+  .topbar-actions {
+    gap: 6px;
+  }
+  .topbar-actions .btn {
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+  .overlay {
+    padding: 8px;
+    align-items: flex-end;
+  }
+  .overlay-drawer {
+    padding: 0;
+  }
+  .modal {
+    max-height: 92dvh;
+    border-radius: 18px 18px 12px 12px;
+  }
+  .modal-head,
+  .modal-body,
+  .modal-foot,
+  .drawer-head,
+  .drawer-body,
+  .drawer-foot {
+    padding: 14px 15px;
+  }
+  .drawer {
+    width: 100vw;
+  }
+  .btn {
+    min-height: 38px;
+  }
+  .btn-sm {
+    min-height: 34px;
+  }
+  .card-pad {
+    padding: 14px;
+  }
+  .timeline-item {
+    padding: 13px 14px;
+  }
+  .partner-card-head,
+  .partner-next-bar,
+  .partner-subpanel {
+    padding-left: 14px;
+    padding-right: 14px;
   }
 }
 
