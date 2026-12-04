@@ -94,8 +94,9 @@ export async function POST(req: NextRequest) {
       contactRole,
       serviceLine: serviceLabel,
       channel: body.channel || 'email',
-      tone: body.tone || 'concise',
+      tone: body.tone || 'founder_pitch',
       senderName: user.full_name,
+      senderTitle: user.title,
       templateBody,
       extraInstructions: body.extra_instructions,
     });

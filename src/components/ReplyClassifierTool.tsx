@@ -14,6 +14,12 @@ import {
   buildGmailComposeUrl,
   STAGE_LABEL_MAP,
 } from '@/lib/constants';
+import {
+  copyRichEmailToClipboard,
+  extractFooterSenderFromBody,
+  formatEmailBody,
+  getEmailLogoUrl,
+} from '@/lib/email-format';
 import type {
   Company,
   Contact,
@@ -157,12 +163,36 @@ export default function ReplyClassifierTool({
     }
   }
 
-  function handleOpenGmailReply() {
+  async function handleOpenGmailReply() {
     if (!result) return;
+    const sender = extractFooterSenderFromBody(result.draft_reply.body);
+    const formatted = formatEmailBody(result.draft_reply.body, {
+      companyName: company?.name || 'Prospect',
+      channel: 'email',
+      senderName: sender.senderName,
+      senderTitle: sender.senderTitle,
+      includeFooter: true,
+    });
+    try {
+      const { richCopied } = await copyRichEmailToClipboard({
+        plainBody: formatted,
+        senderName: sender.senderName,
+        senderTitle: sender.senderTitle,
+        logoUrl: getEmailLogoUrl(),
+        includeLogoFooter: true,
+      });
+      if (richCopied) {
+        onToast?.(
+          'Opened Gmail & copied rich ACES logo signature — press Ctrl/Cmd+V in Gmail to include the logo!'
+        );
+      }
+    } catch {
+      // Proceed to open Gmail compose URL
+    }
     const url = buildGmailComposeUrl({
       to: primaryContact?.email || '',
       subject: result.draft_reply.subject,
-      body: result.draft_reply.body,
+      body: formatted,
     });
     window.open(url, '_blank', 'noopener,noreferrer');
   }

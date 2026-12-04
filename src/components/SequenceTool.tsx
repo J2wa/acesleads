@@ -15,6 +15,12 @@ import {
   SERVICE_LINES,
 } from '@/lib/constants';
 import {
+  copyRichEmailToClipboard,
+  extractFooterSenderFromBody,
+  formatEmailBody,
+  getEmailLogoUrl,
+} from '@/lib/email-format';
+import {
   deleteFollowUpSequence,
   loadFollowUpSequences,
   markSequenceTouchSent,
@@ -118,11 +124,35 @@ export default function SequenceTool({
     }
   }
 
-  function handleOpenTouchInGmail(touch: FollowUpTouch) {
+  async function handleOpenTouchInGmail(touch: FollowUpTouch) {
+    const sender = extractFooterSenderFromBody(touch.body);
+    const formatted = formatEmailBody(touch.body, {
+      companyName,
+      channel: 'email',
+      senderName: sender.senderName,
+      senderTitle: sender.senderTitle,
+      includeFooter: true,
+    });
+    try {
+      const { richCopied } = await copyRichEmailToClipboard({
+        plainBody: formatted,
+        senderName: sender.senderName,
+        senderTitle: sender.senderTitle,
+        logoUrl: getEmailLogoUrl(),
+        includeLogoFooter: true,
+      });
+      if (richCopied) {
+        onToast?.(
+          'Opened Gmail & copied rich ACES logo signature — press Ctrl/Cmd+V in Gmail to include the logo!'
+        );
+      }
+    } catch {
+      // Proceed to open Gmail compose URL
+    }
     const url = buildGmailComposeUrl({
       to: sequence?.contact_email || primaryEmail,
       subject: touch.subject,
-      body: touch.body,
+      body: formatted,
     });
     window.open(url, '_blank', 'noopener,noreferrer');
   }

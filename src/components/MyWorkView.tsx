@@ -31,6 +31,12 @@ import {
   todayIsoDate,
 } from '@/lib/constants';
 import {
+  copyRichEmailToClipboard,
+  extractFooterSenderFromBody,
+  formatEmailBody,
+  getEmailLogoUrl,
+} from '@/lib/email-format';
+import {
   loadFollowUpSequences,
   markSequenceTouchSent,
   subscribeFollowUpSequences,
@@ -681,11 +687,30 @@ export default function MyWorkView({
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => {
+                        onClick={async () => {
+                          const sender = extractFooterSenderFromBody(nextTouch.body);
+                          const formatted = formatEmailBody(nextTouch.body, {
+                            companyName: seq.company_name,
+                            channel: 'email',
+                            senderName: sender.senderName,
+                            senderTitle: sender.senderTitle,
+                            includeFooter: true,
+                          });
+                          try {
+                            await copyRichEmailToClipboard({
+                              plainBody: formatted,
+                              senderName: sender.senderName,
+                              senderTitle: sender.senderTitle,
+                              logoUrl: getEmailLogoUrl(),
+                              includeLogoFooter: true,
+                            });
+                          } catch {
+                            // Proceed to open Gmail compose URL
+                          }
                           const url = buildGmailComposeUrl({
                             to: seq.contact_email,
                             subject: nextTouch.subject,
-                            body: nextTouch.body,
+                            body: formatted,
                           });
                           window.open(url, '_blank', 'noopener,noreferrer');
                         }}

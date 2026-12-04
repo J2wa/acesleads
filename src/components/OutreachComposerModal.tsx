@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Copy, ExternalLink, Send, Sparkles, X } from 'lucide-react';
+import { Copy, ExternalLink, RefreshCw, Send, Sparkles, Wand2, X } from 'lucide-react';
 import AcesLoader from './AcesLoader';
 import {
   addDaysIsoDate,
@@ -12,6 +12,12 @@ import {
   ROLE_LABELS,
   SERVICE_LINES,
 } from '@/lib/constants';
+import {
+  ACES_WEBSITE_DISPLAY,
+  ACES_WEBSITE_URL,
+  copyRichEmailToClipboard,
+  formatEmailBody,
+} from '@/lib/email-format';
 import type {
   Company,
   Contact,
@@ -84,6 +90,7 @@ export default function OutreachComposerModal({
   const [subject, setSubject] = useState(initialDraft?.subject || '');
   const [body, setBody] = useState(initialDraft?.body || '');
   const [pitchSummary, setPitchSummary] = useState(initialDraft?.pitchSummary || '');
+  const [includeLogoFooter, setIncludeLogoFooter] = useState(true);
   const [replied, setReplied] = useState(false);
   const [replyStatus, setReplyStatus] = useState<ReplyStatus>('awaiting');
   const [outcome, setOutcome] = useState('');
@@ -91,6 +98,7 @@ export default function OutreachComposerModal({
   const [nextAction, setNextAction] = useState('Follow up if no reply');
   const [nextActionDate, setNextActionDate] = useState(addDaysIsoDate(3));
   const [generating, setGenerating] = useState(false);
+  const [rephrasing, setRephrasing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -110,6 +118,15 @@ export default function OutreachComposerModal({
 
   if (!open) return null;
 
+  const footerSenderName =
+    tone === 'founder_pitch' ? 'Joshua Dela Cruz' : currentUser.full_name;
+  const footerSenderTitle =
+    tone === 'founder_pitch' ? 'Founder' : currentUser.title || '';
+  const logoAbsoluteUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/aces-email-logo.png`
+      : 'https://leads.acesintelligence.xyz/aces-email-logo.png';
+
   function applyTemplate(tplId: string) {
     setTemplateId(tplId);
     const tpl = templates.find((t) => t.id === tplId);
@@ -121,12 +138,21 @@ export default function OutreachComposerModal({
       company_name: company.name,
       contact_name: teamAddressee,
       buying_signal: company.buying_signal || 'your recent AI initiative',
-      sender_name: currentUser.full_name,
+      sender_name: footerSenderName,
     };
     setChannel(tpl.channel);
     setServiceLine(tpl.service_line);
     setSubject(fillTemplateVars(tpl.subject_template || '', vars));
-    setBody(fillTemplateVars(tpl.body_template, vars));
+    const filled = fillTemplateVars(tpl.body_template, vars);
+    setBody(
+      formatEmailBody(filled, {
+        companyName: company.name,
+        channel: tpl.channel,
+        senderName: footerSenderName,
+        senderTitle: footerSenderTitle,
+        includeFooter: includeLogoFooter,
+      })
+    );
     setPitchSummary(`Used template "${tpl.name}" for ${company.name}`);
   }
 
@@ -159,7 +185,7 @@ export default function OutreachComposerModal({
       setSubject(json.generated.subject || '');
       setBody(json.generated.body || '');
       setPitchSummary(json.generated.pitch_summary || '');
-      onToast(`Drafted tailored ${channel} pitch with Gemini (${json.model})`);
+      onToast(`Drafted formatted ${channel} pitch with Gemini (${json.model})`);
     } catch {
       setError('Network error while contacting Gemini.');
     } finally {
@@ -167,15 +193,118 @@ export default function OutreachComposerModal({
     }
   }
 
+  async function handleRephraseGemini() {
+    if (!body.trim()) {
+      setError('Type your personalized email in Message Body first, then click Rephrase My Draft.');
+      return;
+    }
+    setError('');
+    setRephrasing(true);
+    try {
+      const res = await fetch('/api/ai/rephrase-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company_id: company?.id,
+          company_name: company?.name,
+          draft_subject: subject.trim() || undefined,
+          draft_body: body,
+          service_line: serviceLine,
+          channel,
+          tone,
+          extra_instructions: extraInstructions.trim() || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'Gemini rephrase failed.');
+        return;
+      }
+      if (json.generated.subject) setSubject(json.generated.subject);
+      setBody(json.generated.body || body);
+      if (json.generated.pitch_summary) setPitchSummary(json.generated.pitch_summary);
+      onToast(`Rephrased & formatted your draft with Gemini (${json.model})`);
+    } catch {
+      setError('Network error while rephrasing draft.');
+    } finally {
+      setRephrasing(false);
+    }
+  }
+
+  function handleFormatLocally() {
+    if (!body.trim()) return;
+    setBody(
+      formatEmailBody(body, {
+        companyName: company?.name || 'Prospect',
+        channel,
+        senderName: footerSenderName,
+        senderTitle: footerSenderTitle,
+        includeFooter: includeLogoFooter,
+      })
+    );
+    onToast('Formatted line breaks and ACES Intelligence footer.');
+  }
+
   async function handleCopy() {
+    const isEmail = channel === 'email' || channel === 'meeting';
+    if (isEmail && includeLogoFooter) {
+      const formatted = formatEmailBody(body, {
+        companyName: company?.name || 'Prospect',
+        channel,
+        senderName: footerSenderName,
+        senderTitle: footerSenderTitle,
+        includeFooter: true,
+      });
+      const { richCopied } = await copyRichEmailToClipboard({
+        plainBody: formatted,
+        senderName: footerSenderName,
+        senderTitle: footerSenderTitle,
+        logoUrl: logoAbsoluteUrl,
+        includeLogoFooter: true,
+      });
+      onToast(
+        richCopied
+          ? 'Copied rich email with ACES logo & website footer — paste directly into Gmail!'
+          : 'Copied formatted email to clipboard.'
+      );
+      return;
+    }
     const combined = subject ? `Subject: ${subject}\n\n${body}` : body;
     await navigator.clipboard.writeText(combined);
     onToast('Copied message to clipboard.');
   }
 
-  function handleOpenGmail() {
+  async function handleOpenGmail() {
     const to = selectedContact?.email || '';
-    const href = buildGmailComposeUrl({ to, subject, body });
+    const formatted = formatEmailBody(body, {
+      companyName: company?.name || 'Prospect',
+      channel,
+      senderName: footerSenderName,
+      senderTitle: footerSenderTitle,
+      includeFooter: includeLogoFooter,
+    });
+    if (formatted && formatted !== body) {
+      setBody(formatted);
+    }
+    if (includeLogoFooter && formatted) {
+      try {
+        const { richCopied } = await copyRichEmailToClipboard({
+          plainBody: formatted,
+          senderName: footerSenderName,
+          senderTitle: footerSenderTitle,
+          logoUrl: logoAbsoluteUrl,
+          includeLogoFooter: true,
+        });
+        if (richCopied) {
+          onToast(
+            'Opened Gmail & copied rich logo signature — press Ctrl/Cmd+V in Gmail to include the ACES logo!'
+          );
+        }
+      } catch {
+        // Ignore clipboard denial; still open Gmail compose URL below
+      }
+    }
+    const href = buildGmailComposeUrl({ to, subject, body: formatted || body });
     window.open(href, '_blank', 'noopener,noreferrer');
   }
 
@@ -413,23 +542,44 @@ export default function OutreachComposerModal({
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={generating}
+                  disabled={generating || rephrasing}
                   onClick={handleGenerateGemini}
                 >
                   <Sparkles size={14} /> {generating ? 'Generating…' : 'Generate with Gemini'}
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={rephrasing || generating || !body.trim()}
+                  onClick={handleRephraseGemini}
+                  title="Type your own personalized draft in Message Body below, then click to polish & format it with Gemini"
+                >
+                  <Wand2 size={14} /> {rephrasing ? 'Rephrasing…' : 'Rephrase My Draft'}
+                </button>
               </div>
-              {generating && (
+              {(generating || rephrasing) && (
                 <div style={{ marginTop: 12 }}>
                   <AcesLoader
                     variant="compact"
-                    title="Gemini is drafting your tailored pitch…"
+                    title={
+                      rephrasing
+                        ? 'Gemini is polishing & formatting your personalized draft…'
+                        : 'Gemini is drafting your tailored pitch…'
+                    }
                     estimatedMs={4500}
-                    steps={[
-                      'Reading company buying signal & ACES service fit…',
-                      'Matching tone & pilot offer angle…',
-                      'Writing ready-to-send subject & body…',
-                    ]}
+                    steps={
+                      rephrasing
+                        ? [
+                            'Preserving every specific detail from your draft…',
+                            'Matching tone & polishing sentence clarity…',
+                            'Formatting paragraph breaks & ACES footer…',
+                          ]
+                        : [
+                            'Reading company buying signal & ACES service fit…',
+                            'Matching tone & pilot offer angle…',
+                            'Formatting line breaks, subject & ACES footer…',
+                          ]
+                    }
                   />
                 </div>
               )}
@@ -446,16 +596,50 @@ export default function OutreachComposerModal({
             </div>
 
             <div className="field">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 6,
+                }}
+              >
                 <label>Message Body</label>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={rephrasing || generating || !body.trim()}
+                    onClick={handleRephraseGemini}
+                    title="Rephrase your typed draft with Gemini in the selected tone"
+                  >
+                    <Wand2 size={13} /> {rephrasing ? 'Rephrasing…' : 'Rephrase My Draft'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    disabled={!body.trim()}
+                    onClick={handleFormatLocally}
+                    title="Clean up line breaks and apply the ACES Intelligence footer"
+                  >
+                    <RefreshCw size={13} /> Format
+                  </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     disabled={!body}
                     onClick={handleCopy}
+                    title={
+                      (channel === 'email' || channel === 'meeting') && includeLogoFooter
+                        ? 'Copies rich HTML email with ACES logo & website link for pasting directly into Gmail'
+                        : 'Copy message to clipboard'
+                    }
                   >
-                    <Copy size={13} /> Copy
+                    <Copy size={13} />{' '}
+                    {(channel === 'email' || channel === 'meeting') && includeLogoFooter
+                      ? 'Copy Rich (Logo)'
+                      : 'Copy'}
                   </button>
                   {(channel === 'email' || channel === 'meeting') && (
                     <button
@@ -463,6 +647,7 @@ export default function OutreachComposerModal({
                       className="btn btn-ghost btn-sm"
                       disabled={!body}
                       onClick={handleOpenGmail}
+                      title="Opens Gmail compose with formatted paragraphs and copies the rich logo signature to your clipboard (Ctrl/Cmd+V in Gmail)"
                     >
                       <ExternalLink size={13} /> Open in Gmail
                     </button>
@@ -471,12 +656,59 @@ export default function OutreachComposerModal({
               </div>
               <textarea
                 className="textarea"
-                style={{ minHeight: 150 }}
-                placeholder="Write or generate your message here…"
+                style={{ minHeight: 195, lineHeight: 1.6 }}
+                placeholder="Write your own personalized draft here (then click 'Rephrase My Draft' to polish & format it with Gemini), or click 'Generate with Gemini' above…"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
               />
             </div>
+
+            {(channel === 'email' || channel === 'meeting') && (
+              <div className="email-footer-preview">
+                <div className="email-footer-head">
+                  <label className="email-footer-toggle">
+                    <input
+                      type="checkbox"
+                      checked={includeLogoFooter}
+                      onChange={(e) => setIncludeLogoFooter(e.target.checked)}
+                    />
+                    <span>Include ACES logo &amp; website footer</span>
+                  </label>
+                  <span className="muted" style={{ fontSize: 11.5 }}>
+                    <strong>Copy Rich (Logo)</strong> &amp; <strong>Open in Gmail</strong> copy the
+                    HTML logo signature — press <code>Ctrl/Cmd+V</code> in Gmail to embed the logo.
+                  </span>
+                </div>
+                {includeLogoFooter && (
+                  <div className="email-footer-sig">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src="/aces-email-logo.png"
+                      alt="ACES Intelligence"
+                      width={54}
+                      height={42}
+                      className="email-footer-logo"
+                    />
+                    <div className="email-footer-meta">
+                      <div className="email-footer-name">{footerSenderName}</div>
+                      <div className="email-footer-title">
+                        {footerSenderTitle
+                          ? `${footerSenderTitle}, ACES Intelligence`
+                          : 'ACES Intelligence'}
+                      </div>
+                      <a
+                        href={ACES_WEBSITE_URL}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="email-footer-link"
+                      >
+                        {ACES_WEBSITE_DISPLAY}
+                      </a>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="form-grid">
               <div className="field">

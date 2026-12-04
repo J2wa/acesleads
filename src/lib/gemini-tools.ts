@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { SERVICE_LINE_MAP } from './constants';
+import { formatEmailBody } from './email-format';
 import {
   DEFAULT_GEMINI_MODEL,
   ensureTeamGreeting,
@@ -436,7 +437,14 @@ Return ONLY valid JSON:
           : 5,
     draft_reply: {
       subject: parsed.subject?.trim() || defaultReSubject,
-      body: ensureTeamGreeting(parsed.body?.trim() || '', params.ctx.company.name, 'email'),
+      body: formatEmailBody(
+        ensureTeamGreeting(parsed.body?.trim() || '', params.ctx.company.name, 'email'),
+        {
+          companyName: params.ctx.company.name,
+          channel: 'email',
+          senderName: params.senderName,
+        }
+      ),
       pitch_summary:
         parsed.pitch_summary?.trim() ||
         `Replied to ${params.ctx.company.name} (${replyStatus}).`,
@@ -553,11 +561,14 @@ Return ONLY valid JSON:
       label: t?.label?.trim() || defaultLabels[idx],
       angle: t?.angle?.trim() || defaultLabels[idx],
       subject: t?.subject?.trim() || `${params.ctx.company.name} × ACES Intelligence`,
-      body: ensureTeamGreeting(
+      body: formatEmailBody(
         t?.body?.trim() ||
-          `Hi ${teamLabel},\n\nFollowing up on our note regarding ${serviceLabel}. Happy to share a quick 50-sample calibration pilot outline whenever helpful.\n\nBest,\n${params.senderName}\nACES Intelligence`,
-        params.ctx.company.name,
-        'email'
+          `Hi ${teamLabel},\n\nFollowing up on our note regarding ${serviceLabel}.\n\nHappy to share a quick 50-sample calibration pilot outline whenever helpful.`,
+        {
+          companyName: params.ctx.company.name,
+          channel: 'email',
+          senderName: params.senderName,
+        }
       ),
       pitch_summary:
         t?.pitch_summary?.trim() ||
@@ -603,12 +614,13 @@ STALE OPPORTUNITY:
 
 RULES:
 - MANDATORY SALUTATION: Always open with "Hi ${teamLabel}," — NEVER address an individual person by name.
+- FORMATTING: Use real blank-line paragraph breaks (\\n\\n) between the greeting, short 1–2 sentence paragraphs, and closing. Never write a single wall of text.
 - 55–95 words, crisp subject line (<55 chars), reference prior context naturally, and offer an easy micro-step (e.g. a 50-sample calibration benchmark or quick 10-min alignment check).
 
 Return ONLY valid JSON:
 {
   "subject": "Short re-engagement subject",
-  "body": "Full Gmail-ready re-engagement email opening with Hi ${teamLabel},",
+  "body": "Full Gmail-ready re-engagement email opening with Hi ${teamLabel}, with blank-line paragraph breaks (\\n\\n)",
   "pitch_summary": "1-sentence summary for CRM outreach log",
   "suggested_next_action": "Concrete next follow-up action",
   "suggested_next_action_days": 3
@@ -653,7 +665,11 @@ Return ONLY valid JSON:
           ? lastLog.subject
           : `Re: ${lastLog.subject}`
         : `Quick check-in — ${params.ctx.company.name} × ACES`),
-    body: ensureTeamGreeting(parsed.body?.trim() || '', params.ctx.company.name, 'email'),
+    body: formatEmailBody(parsed.body?.trim() || '', {
+      companyName: params.ctx.company.name,
+      channel: 'email',
+      senderName: params.senderName,
+    }),
     pitch_summary:
       parsed.pitch_summary?.trim() ||
       `Sent stale-deal re-engagement bump for ${params.opportunity.title}.`,

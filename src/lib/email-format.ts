@@ -1,0 +1,281 @@
+import type { OutreachChannel } from './types';
+
+export const ACES_WEBSITE_URL = 'https://acesintelligence.xyz';
+export const ACES_WEBSITE_DISPLAY = 'acesintelligence.xyz';
+
+export interface EmailFooterInfo {
+  senderName: string;
+  senderTitle?: string;
+  companyName?: string;
+  websiteUrl?: string;
+  websiteDisplay?: string;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function stripExistingSignOff(text: string): string {
+  const lines = text.split('\n');
+  // Look from the bottom for a standard closing line within the last 7 lines
+  const searchStart = Math.max(0, lines.length - 8);
+  for (let i = searchStart; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (
+      /^(best|best regards|warm regards|regards|thanks|thank you|cheers|sincerely|kind regards)[,!]?$/i.test(
+        trimmed
+      )
+    ) {
+      return lines.slice(0, i).join('\n').trim();
+    }
+  }
+  return text.trim();
+}
+
+function splitWallOfTextIntoParagraphs(text: string): string {
+  const clean = text.trim();
+  if (!clean || clean.includes('\n\n') || clean.length < 220) {
+    return clean;
+  }
+
+  // Split into sentences while avoiding common abbreviations (Dr., Mr., e.g., etc.)
+  const sentences = clean
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9"“‘(\[])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (sentences.length < 3) return clean;
+
+  // Group into 2–3 crisp paragraphs (keep closing question/CTA as its own final paragraph)
+  const paragraphs: string[] = [];
+  if (sentences.length === 3) {
+    paragraphs.push(sentences[0]);
+    paragraphs.push(sentences[1]);
+    paragraphs.push(sentences[2]);
+  } else if (sentences.length === 4) {
+    paragraphs.push(`${sentences[0]} ${sentences[1]}`);
+    paragraphs.push(sentences[2]);
+    paragraphs.push(sentences[3]);
+  } else {
+    const secondLast = sentences[sentences.length - 2];
+    const endsWithTwoPartCta = /\?$/.test(secondLast);
+    const tailCount = endsWithTwoPartCta ? 2 : 1;
+    const head = sentences.slice(0, sentences.length - tailCount);
+    const tail = sentences.slice(sentences.length - tailCount);
+    const mid = Math.ceil(head.length / 2);
+    paragraphs.push(head.slice(0, mid).join(' '));
+    if (mid < head.length) {
+      paragraphs.push(head.slice(mid).join(' '));
+    }
+    paragraphs.push(tail.join(' '));
+  }
+
+  return paragraphs.filter(Boolean).join('\n\n');
+}
+
+export function buildPlainTextFooter(info: EmailFooterInfo): string {
+  const name = info.senderName.trim() || 'ACES Intelligence Team';
+  const titleLine = info.senderTitle?.trim()
+    ? `${info.senderTitle.trim()}, ACES Intelligence`
+    : 'ACES Intelligence';
+  const website = info.websiteUrl || ACES_WEBSITE_URL;
+  return `Best,\n${name}\n${titleLine}\n${website}`;
+}
+
+export function formatEmailBody(
+  rawBody: string,
+  options: {
+    companyName: string;
+    channel: OutreachChannel;
+    senderName: string;
+    senderTitle?: string;
+    includeFooter?: boolean;
+  }
+): string {
+  const normalized = rawBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!normalized) return '';
+
+  const isEmailChannel = options.channel === 'email' || options.channel === 'meeting';
+  const cleanCompany = options.companyName.trim();
+  const teamLabel = cleanCompany
+    ? /\bteam$/i.test(cleanCompany)
+      ? cleanCompany
+      : `${cleanCompany} team`
+    : 'team';
+
+  if (!isEmailChannel) {
+    return normalized.replace(/\n{3,}/g, '\n\n');
+  }
+
+  // 1) Separate any inline greeting from the first sentence ("Hi Acme team, Your work..." -> "Hi Acme team,\n\nYour work...")
+  let working = normalized;
+  let greetingLine = `Hi ${teamLabel},`;
+
+  const inlineGreeting = working.match(
+    /^(Hi|Hello|Hey|Dear)\s+([^\n,!:;—–-]{1,65})([,!:;])\s*([\s\S]*)$/i
+  );
+  if (inlineGreeting) {
+    greetingLine = `${inlineGreeting[1]} ${teamLabel},`;
+    working = (inlineGreeting[4] || '').trim();
+  }
+
+  // 2) Handle inline trailing sign-off stuck at the end of a paragraph (e.g. "...directly? Best, Joshua | ACES Intelligence")
+  working = working.replace(
+    /\s+(Best|Best regards|Warm regards|Thanks|Regards),\s+[^\n]{2,120}$/i,
+    ''
+  );
+
+  // 3) Strip multi-line sign-off if present so we can re-attach a clean uniform ACES footer
+  const coreContent = stripExistingSignOff(working).replace(/\n{3,}/g, '\n\n');
+
+  // 4) Break any single-block wall of text into readable paragraphs
+  const formattedCore = coreContent
+    .split(/\n{2,}/)
+    .map((block) => splitWallOfTextIntoParagraphs(block.replace(/\n+/g, ' ').trim()))
+    .filter(Boolean)
+    .join('\n\n');
+
+  if (options.includeFooter === false) {
+    return `${greetingLine}\n\n${formattedCore}`.trim();
+  }
+
+  const footer = buildPlainTextFooter({
+    senderName: options.senderName,
+    senderTitle: options.senderTitle,
+  });
+
+  return `${greetingLine}\n\n${formattedCore}\n\n${footer}`.trim();
+}
+
+export function buildRichEmailHtml(
+  plainBody: string,
+  options: {
+    senderName: string;
+    senderTitle?: string;
+    logoUrl: string;
+    includeLogoFooter?: boolean;
+  }
+): string {
+  const normalized = plainBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  const includeLogoFooter = options.includeLogoFooter !== false;
+
+  // If including the branded HTML footer, strip the plain-text trailing sign-off so it isn't duplicated
+  const bodyWithoutFooter = includeLogoFooter ? stripExistingSignOff(normalized) : normalized;
+  const paragraphs = bodyWithoutFooter
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const paragraphsHtml = paragraphs
+    .map(
+      (p) =>
+        `<p style="margin:0 0 14px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#101e40;">${escapeHtml(
+          p
+        ).replace(/\n/g, '<br />')}</p>`
+    )
+    .join('');
+
+  if (!includeLogoFooter) {
+    return `<div>${paragraphsHtml}</div>`;
+  }
+
+  const name = escapeHtml(options.senderName.trim() || 'ACES Intelligence Team');
+  const titleText = options.senderTitle?.trim()
+    ? `${escapeHtml(options.senderTitle.trim())}, ACES Intelligence`
+    : 'ACES Intelligence';
+  const safeLogoUrl = escapeHtml(options.logoUrl);
+
+  const footerHtml = `
+<p style="margin:16px 0 12px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#101e40;">Best,</p>
+<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;border-top:1px solid #e3e9f5;padding-top:12px;margin-top:4px;">
+  <tr>
+    <td style="padding:12px 14px 4px 0;vertical-align:middle;">
+      <a href="${ACES_WEBSITE_URL}" target="_blank" style="text-decoration:none;">
+        <img src="${safeLogoUrl}" alt="ACES Intelligence" width="54" height="42" style="display:block;border:0;width:54px;height:42px;" />
+      </a>
+    </td>
+    <td style="padding:12px 0 4px 12px;border-left:2px solid #1548ed;vertical-align:middle;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+      <div style="font-size:14px;font-weight:700;color:#0a1430;line-height:1.3;">${name}</div>
+      <div style="font-size:12.5px;color:#5a6680;line-height:1.4;margin-top:2px;">${titleText}</div>
+      <div style="font-size:12.5px;line-height:1.4;margin-top:3px;">
+        <a href="${ACES_WEBSITE_URL}" target="_blank" style="color:#1548ed;font-weight:600;text-decoration:none;">${ACES_WEBSITE_DISPLAY}</a>
+      </div>
+    </td>
+  </tr>
+</table>`.trim();
+
+  return `<div>${paragraphsHtml}${footerHtml}</div>`;
+}
+
+export async function copyRichEmailToClipboard(params: {
+  plainBody: string;
+  senderName: string;
+  senderTitle?: string;
+  logoUrl: string;
+  includeLogoFooter?: boolean;
+}): Promise<{ richCopied: boolean }> {
+  const html = buildRichEmailHtml(params.plainBody, {
+    senderName: params.senderName,
+    senderTitle: params.senderTitle,
+    logoUrl: params.logoUrl,
+    includeLogoFooter: params.includeLogoFooter,
+  });
+
+  if (
+    typeof navigator !== 'undefined' &&
+    navigator.clipboard &&
+    typeof navigator.clipboard.write === 'function' &&
+    typeof ClipboardItem !== 'undefined'
+  ) {
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([params.plainBody], { type: 'text/plain' }),
+        }),
+      ]);
+      return { richCopied: true };
+    } catch {
+      // Fallback to plain text copy below
+    }
+  }
+
+  await navigator.clipboard.writeText(params.plainBody);
+  return { richCopied: false };
+}
+
+export function getEmailLogoUrl(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/aces-email-logo.png`;
+  }
+  return 'https://leads.acesintelligence.xyz/aces-email-logo.png';
+}
+
+export function extractFooterSenderFromBody(plainBody: string): {
+  senderName: string;
+  senderTitle: string;
+} {
+  const lines = plainBody.replace(/\r\n/g, '\n').split('\n');
+  const searchStart = Math.max(0, lines.length - 8);
+  for (let i = searchStart; i < lines.length; i++) {
+    if (/^(best|best regards|warm regards|regards|thanks|thank you|cheers|sincerely|kind regards)[,!]?$/i.test(lines[i].trim())) {
+      const nameLine = (lines[i + 1] || '').trim();
+      const titleLine = (lines[i + 2] || '').trim();
+      const parsedTitle = titleLine
+        .replace(/,?\s*ACES Intelligence$/i, '')
+        .replace(/^https?:\/\/.*$/i, '')
+        .trim();
+      return {
+        senderName: nameLine && !/^https?:\/\//i.test(nameLine) ? nameLine : 'ACES Intelligence Team',
+        senderTitle: parsedTitle,
+      };
+    }
+  }
+  return { senderName: 'ACES Intelligence Team', senderTitle: '' };
+}
+
