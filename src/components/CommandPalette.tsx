@@ -42,7 +42,7 @@ interface CommandPaletteProps {
   opportunities: Opportunity[];
   onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
   onOpenComposer: (companyId?: string, opportunityId?: string) => void;
-  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'outreach' | 'partners' | 'discovery' | 'templates' | 'settings') => void;
+  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'contacts' | 'outreach' | 'partners' | 'discovery' | 'templates' | 'settings') => void;
 }
 
 function renderIcon(icon: CommandPaletteAction['icon']) {

@@ -91,6 +91,7 @@ interface OutreachComposerModalProps {
   hasGeminiKey: boolean;
   initialCompanyId?: string;
   initialOpportunityId?: string;
+  initialContactId?: string;
   initialExternalMode?: boolean;
   initialDraft?: {
     channel?: OutreachChannel;
@@ -118,6 +119,7 @@ export default function OutreachComposerModal({
   hasGeminiKey,
   initialCompanyId,
   initialOpportunityId,
+  initialContactId,
   initialExternalMode = false,
   initialDraft,
   onSaveOutreach,
@@ -150,7 +152,7 @@ export default function OutreachComposerModal({
   // Standard CRM linking
   const [companyId, setCompanyId] = useState(defaultCompanyId);
   const [opportunityId, setOpportunityId] = useState(initialOpportunityId || '');
-  const [contactId, setContactId] = useState(defaultPrimaryContact?.id || '');
+  const [contactId, setContactId] = useState(initialContactId || defaultPrimaryContact?.id || '');
   const [assignedToId, setAssignedToId] = useState(currentUser.id);
   const [channel, setChannel] = useState<OutreachChannel>(initialDraft?.channel || 'email');
   const [serviceLine, setServiceLine] = useState<TemplateServiceLine>(

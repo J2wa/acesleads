@@ -17,6 +17,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Users,
   Wrench,
   X,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
 import CommandPalette from './CommandPalette';
 import CompaniesView from './CompaniesView';
 import CompanyDrawer from './CompanyDrawer';
+import ContactsView from './ContactsView';
 import DashboardView from './DashboardView';
 import DiscoveryView from './DiscoveryView';
 import MyWorkView from './MyWorkView';
@@ -61,6 +63,7 @@ type NavTab =
   | 'dashboard'
   | 'pipeline'
   | 'companies'
+  | 'contacts'
   | 'outreach'
   | 'partners'
   | 'discovery'
@@ -72,6 +75,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   dashboard: 'Management Dashboard',
   pipeline: 'Opportunity Pipeline',
   companies: 'Companies & Intake',
+  contacts: 'Contacts Directory',
   outreach: 'Outreach History',
   partners: 'Partners & Contracts',
   discovery: 'AI Lead Hunter & Discovery',
@@ -92,6 +96,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     open: boolean;
     companyId?: string;
     opportunityId?: string;
+    contactId?: string;
     externalMode?: boolean;
     initialDraft?: {
       channel?: 'email' | 'linkedin' | 'whatsapp' | 'call' | 'vendor_application' | 'meeting';
@@ -355,6 +360,19 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             </span>
             <span className="nav-count" title="Unworked companies in Company List">
               {unworkedCompanyCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'contacts' ? 'active' : ''}`}
+            onClick={() => navTo('contacts')}
+          >
+            <span className="nav-item-left">
+              <Users size={16} /> Contacts
+            </span>
+            <span className="nav-count" title="Saved people, emails & phone numbers">
+              {data.contacts.length}
             </span>
           </button>
 
@@ -696,6 +714,40 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             />
           )}
 
+          {activeTab === 'contacts' && (
+            <ContactsView
+              companies={data.companies}
+              contacts={data.contacts}
+              opportunities={data.opportunities}
+              outreachLogs={data.outreachLogs}
+              partners={data.partners}
+              onOpenCompany={openCompanyDrawer}
+              onOpenComposer={(cid, oid, ctId) =>
+                setComposerState({
+                  open: true,
+                  companyId: cid,
+                  opportunityId: oid,
+                  contactId: ctId,
+                })
+              }
+              onCreateContact={async (payload: Partial<Contact>) => {
+                const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
+                showToast('Contact added.');
+                return res.contact;
+              }}
+              onUpdateContact={async (id: string, patch: Partial<Contact>) => {
+                const res = await apiMutate<{ contact: Contact }>(`/api/contacts/${id}`, 'PATCH', patch);
+                showToast('Contact updated.');
+                return res.contact;
+              }}
+              onDeleteContact={async (id: string) => {
+                await apiMutate(`/api/contacts/${id}`, 'DELETE');
+                showToast('Contact deleted.');
+              }}
+              onToast={showToast}
+            />
+          )}
+
           {activeTab === 'outreach' && (
             <OutreachView
               currentUser={data.currentUser}
@@ -879,7 +931,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
       {/* Reusable Gemini AI Outreach Composer Modal */}
       <OutreachComposerModal
-        key={`${composerState.open ? 'open' : 'closed'}-${composerState.externalMode ? 'ext' : 'crm'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}-${composerState.initialDraft?.subject || ''}`}
+        key={`${composerState.open ? 'open' : 'closed'}-${composerState.externalMode ? 'ext' : 'crm'}-${composerState.companyId || ''}-${composerState.opportunityId || ''}-${composerState.contactId || ''}-${composerState.initialDraft?.subject || ''}`}
         open={composerState.open}
         onClose={() => setComposerState({ open: false })}
         currentUser={data.currentUser}
@@ -891,6 +943,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         hasGeminiKey={data.settings.has_gemini_key}
         initialCompanyId={composerState.companyId}
         initialOpportunityId={composerState.opportunityId}
+        initialContactId={composerState.contactId}
         initialExternalMode={Boolean(composerState.externalMode)}
         initialDraft={composerState.initialDraft}
         onSaveOutreach={async (payload) => {
@@ -968,6 +1021,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           type="button"
           className={`mobile-bottom-item ${
             mobileMenuOpen ||
+            activeTab === 'contacts' ||
             activeTab === 'dashboard' ||
             activeTab === 'discovery' ||
             activeTab === 'templates' ||
