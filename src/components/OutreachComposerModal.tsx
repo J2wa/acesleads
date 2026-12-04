@@ -18,6 +18,7 @@ import type {
   Opportunity,
   OutreachChannel,
   OutreachTemplate,
+  OutreachTone,
   ReplyStatus,
   TemplateServiceLine,
   TeamMember,
@@ -77,7 +78,7 @@ export default function OutreachComposerModal({
   const [serviceLine, setServiceLine] = useState<TemplateServiceLine>(
     initialDraft?.serviceLine || defaultCompany?.service_fit[0] || 'annotation_data'
   );
-  const [tone, setTone] = useState<'concise' | 'executive' | 'warm' | 'technical'>('concise');
+  const [tone, setTone] = useState<OutreachTone>('founder_pitch');
   const [templateId, setTemplateId] = useState('');
   const [extraInstructions, setExtraInstructions] = useState('');
   const [subject, setSubject] = useState(initialDraft?.subject || '');
@@ -388,10 +389,11 @@ export default function OutreachComposerModal({
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select
                   className="select"
-                  style={{ width: 140 }}
+                  style={{ width: 175 }}
                   value={tone}
-                  onChange={(e) => setTone(e.target.value as typeof tone)}
+                  onChange={(e) => setTone(e.target.value as OutreachTone)}
                 >
+                  <option value="founder_pitch">Tone: Founder Pitch</option>
                   <option value="concise">Tone: Concise</option>
                   <option value="executive">Tone: Executive</option>
                   <option value="technical">Tone: Technical</option>
@@ -400,7 +402,11 @@ export default function OutreachComposerModal({
                 <input
                   className="input"
                   style={{ flex: 1, minWidth: 200 }}
-                  placeholder="Optional Gemini angle (e.g. emphasize 50-sample pilot & Manila QA leads)"
+                  placeholder={
+                    tone === 'founder_pitch'
+                      ? 'One specific detail you noticed in their work (e.g. Tagalog demo delivery, robotics video)'
+                      : 'Optional Gemini angle (e.g. emphasize 50-sample pilot & Manila QA leads)'
+                  }
                   value={extraInstructions}
                   onChange={(e) => setExtraInstructions(e.target.value)}
                 />

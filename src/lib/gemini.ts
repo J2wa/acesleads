@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { normalizeDomain } from './constants';
 import type { RawScrapedSite } from './scraper';
-import type { FitTier, OutreachChannel, ServiceLine } from './types';
+import type { FitTier, OutreachChannel, OutreachTone, ServiceLine } from './types';
 
 const VALID_SERVICE_LINES: ServiceLine[] = [
   'annotation_data',
@@ -586,7 +586,7 @@ export async function generateOutreachWithGemini(
     contactRole?: string;
     serviceLine: string;
     channel: OutreachChannel;
-    tone: 'executive' | 'warm' | 'concise' | 'technical';
+    tone: OutreachTone;
     senderName: string;
     templateBody?: string;
     extraInstructions?: string;
@@ -597,9 +597,12 @@ export async function generateOutreachWithGemini(
   const teamLabel = /\bteam$/i.test(params.companyName.trim())
     ? params.companyName.trim()
     : `${params.companyName.trim()} team`;
+  const isFounderPitch = params.tone === 'founder_pitch';
 
   const channelGuidance: Record<OutreachChannel, string> = {
-    email: `Cold/warm B2B email: 90–140 words, crisp subject line (<55 chars), ALWAYS open with "Hi ${teamLabel}," (address the company as a team, never an individual person), concrete buying signal hook, clear low-friction CTA (15-min call or 50-sample pilot).`,
+    email: isFounderPitch
+      ? `Founder Pitch email: 80–120 words, natural conversational subject line (e.g. "A question about your Tagalog voice demo"), ALWAYS open with "Hi ${teamLabel},", warm direct founder voice, one specific detail noticed in their work, one plain-language task our team can help with, close with ONE easy question they can answer in a single sentence.`
+      : `Cold/warm B2B email: 90–140 words, crisp subject line (<55 chars), ALWAYS open with "Hi ${teamLabel}," (address the company as a team, never an individual person), concrete buying signal hook, clear low-friction CTA (15-min call or 50-sample pilot).`,
     linkedin: `LinkedIn message: 45–80 words, conversational and direct, address as "${teamLabel}", no formal email sign-off, short subject/hook.`,
     whatsapp: `WhatsApp business message: 35–65 words, polite, direct, address as "${teamLabel}", easy to reply on mobile.`,
     call: 'Short cold/warm call opener & 3 bullet talking points + objection pivot.',
@@ -607,13 +610,45 @@ export async function generateOutreachWithGemini(
     meeting: `Meeting follow-up recap email: ALWAYS open with "Hi ${teamLabel},", clear summary of alignment, next steps, and proposed timeline.`,
   };
 
+  const founderPitchDirective = isFounderPitch
+    ? `
+FOUNDER PITCH VOICE & RULES (HIGHEST PRIORITY):
+- Write in the voice of Joshua Dela Cruz, founder of ACES Intelligence.
+- Keep it warm, direct, and conversational — like a founder reaching out to someone whose work genuinely caught their attention. The warmth comes from paying attention to their work, NOT from flattery.
+- Open with ONE concrete detail actually observed in ${params.companyName}'s work (from Buying Signal or Extra User Instructions) and explain why it caught your attention. If no specific observable product/demo detail was supplied, use the closest factual detail from context or place a clean bracketed cue like [one specific detail you noticed in their demo/product] so Joshua can fill it in before sending — NEVER invent fake things you saw.
+- Connect that detail to ONE concrete task our team can help with, using plain, visual language you'd actually use on a call (e.g., for robotics say "We can record how an upholstery worker handles fabric with both hands" instead of "We provide high-quality egocentric data collection"; for speech say "whether a line sounds like something someone would actually say, even when every word is pronounced correctly").
+- Use "I" for Joshua's own experience/perspective and "we" for the ACES team's work.
+- SKIP generic praise ("impressive work", "huge fan"), SKIP buzzwords, and NEVER list multiple services or capabilities. Focus on ONE task only.
+- Close with ONE easy question they can answer in a single sentence (plus a low-pressure offer to share a short concrete example if helpful).
+- Target length: 80–120 words for email.
+- Sign off for email as:
+Best,
+Joshua Dela Cruz
+Founder, ACES Intelligence
+acesintelligence.xyz
+
+STYLE BENCHMARK (Speech AI example — adapt naturally to ${params.companyName}'s actual domain, do NOT copy speech details unless they are a speech company):
+Subject: A question about your Tagalog voice demo
+Hi ${teamLabel},
+
+I listened to your Tagalog demo and noticed [one specific detail about how the voice delivered a line]. That caught my ear because I lead English and Tagalog speech evaluations at ACES Intelligence. One thing we listen for is whether a line sounds like something someone would actually say, even when every word is pronounced correctly.
+
+Do you already have native Tagalog reviewers comparing different versions of the same line? I'd be happy to share a short example of how our team scores two clips and explains the difference.
+
+Best,
+Joshua Dela Cruz
+Founder, ACES Intelligence
+acesintelligence.xyz
+`
+    : '';
+
   const prompt = `You write high-converting, zero-fluff B2B outreach for ACES Intelligence (acesintelligence.xyz).
 About ACES Intelligence:
 - Philippines-based with global delivery, connecting vetted domain experts (medical/PT, legal, finance, engineering, multilingual/Tagalog, audio/video QA) with AI labs and enterprises.
 - Known for rubric co-design, multi-stage senior review, 50-sample calibration pilots, business workflow systems, and custom AI agents.
 - Tone requested: ${params.tone}. Avoid buzzwords like "synergy", "revolutionary", "delve", or "I hope this email finds you well".
 - MANDATORY SALUTATION RULE: Always address the company as a team (e.g., "Hi ${teamLabel},"). NEVER address an individual person by first name or full name in the greeting or body, even if a contact is listed for context.
-
+${founderPitchDirective}
 Channel requirement (${params.channel}): ${channelGuidance[params.channel]}
 
 Prospect context:
@@ -624,9 +659,9 @@ ${params.recentFunding ? `- Recent Funding: ${params.recentFunding}${params.fund
 - Service line to pitch: ${params.serviceLine}
 - Buying signal / Annotation need: ${params.buyingSignal || 'Relevant AI data / evaluation / automation need'}
 - Recommended pilot offer / pitch angle: ${params.proposedPitch || 'Start with a focused 50-sample calibration pilot'}
-- Sender: ${params.senderName}, ACES Intelligence
+- Sender: ${isFounderPitch ? 'Joshua Dela Cruz, Founder, ACES Intelligence' : `${params.senderName}, ACES Intelligence`}
 ${params.templateBody ? `- Reference template to adapt (keep greeting addressed to "${teamLabel}"):\n${params.templateBody}` : ''}
-${params.extraInstructions ? `- Extra user instructions: ${params.extraInstructions}` : ''}
+${params.extraInstructions ? `- Extra user instructions / observed detail: ${params.extraInstructions}` : ''}
 
 Return ONLY valid JSON:
 {

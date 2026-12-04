@@ -29,6 +29,13 @@ export type OutreachChannel =
   | 'vendor_application'
   | 'meeting';
 
+export type OutreachTone =
+  | 'founder_pitch'
+  | 'concise'
+  | 'executive'
+  | 'warm'
+  | 'technical';
+
 export type ReplyStatus =
   | 'awaiting'
   | 'positive'

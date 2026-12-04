@@ -3,7 +3,7 @@ import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
 import { SERVICE_LINE_MAP } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { generateOutreachWithGemini } from '@/lib/gemini';
-import type { OutreachChannel, TemplateServiceLine } from '@/lib/types';
+import type { OutreachChannel, OutreachTone, TemplateServiceLine } from '@/lib/types';
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
@@ -22,7 +22,7 @@ export async function POST(req: NextRequest) {
       contact_role?: string;
       service_line?: TemplateServiceLine;
       channel?: OutreachChannel;
-      tone?: 'executive' | 'warm' | 'concise' | 'technical';
+      tone?: OutreachTone;
       template_id?: string;
       extra_instructions?: string;
     };
