@@ -28,9 +28,11 @@ interface GeminiModelItem {
 }
 
 const FALLBACK_MODELS: GeminiModelItem[] = [
-  { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', description: 'Fast & sharp default' },
-  { id: 'gemini-2.5-pro', displayName: 'Gemini 2.5 Pro', description: 'Deep reasoning' },
-  { id: 'gemini-2.0-flash', displayName: 'Gemini 2.0 Flash', description: 'Previous generation fast' },
+  { id: 'gemini-4-hydrogen', displayName: 'Gemini 4 Hydrogen', description: 'Fast, balanced Gemini 4 daily driver (Recommended)' },
+  { id: 'gemini-4-argon', displayName: 'Gemini 4 Argon', description: 'Efficient frontier reasoning & fast production loops' },
+  { id: 'gemini-4-neon', displayName: 'Gemini 4 Neon', description: 'Frontier intelligence with fast task completion' },
+  { id: 'gemini-4-carbon', displayName: 'Gemini 4 Carbon', description: 'Maximum frontier reasoning depth' },
+  { id: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', description: 'Fastest, lowest-cost model for high throughput' },
 ];
 
 interface SettingsViewProps {
@@ -78,7 +80,7 @@ export default function SettingsView({
 
   // Settings form
   const [geminiKey, setGeminiKey] = useState('');
-  const [geminiModel, setGeminiModel] = useState(settings.gemini_model || 'gemini-2.5-flash');
+  const [geminiModel, setGeminiModel] = useState(settings.gemini_model || 'gemini-4-hydrogen');
   const [availableModels, setAvailableModels] = useState<GeminiModelItem[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelsError, setModelsError] = useState('');

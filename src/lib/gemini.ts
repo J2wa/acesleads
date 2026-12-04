@@ -12,7 +12,29 @@ const VALID_SERVICE_LINES: ServiceLine[] = [
 
 const VALID_FIT_TIERS: FitTier[] = ['high', 'medium', 'exploratory'];
 
-function extractJsonBlock<T>(raw: string): T {
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export const FAST_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+export function normalizeGeminiModel(model?: string | null): string {
+  const clean = (model || '').trim();
+  if (!clean) return DEFAULT_GEMINI_MODEL;
+  const lower = clean.toLowerCase();
+  if (lower.includes('flash-lite') && (lower.startsWith('gemini-2.5') || lower.startsWith('gemini-2.0') || lower.startsWith('gemini-3.1'))) {
+    return FAST_GEMINI_MODEL;
+  }
+  if (
+    lower.startsWith('gemini-2.5') ||
+    lower.startsWith('gemini-2.0') ||
+    lower.startsWith('gemini-1.5') ||
+    lower === 'gemini-3.5-flash' ||
+    lower === 'gemini-3.7-flash'
+  ) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return clean;
+}
+
+export function extractJsonBlock<T>(raw: string): T {
   const cleaned = raw
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```\s*$/i, '')
@@ -91,11 +113,15 @@ export async function listAvailableGeminiModels(apiKey: string): Promise<GeminiM
 
     for (const m of data.models || []) {
       const methods = m.supportedGenerationMethods || [];
-      if (!methods.includes('generateContent')) continue;
+      if (!methods.includes('generateContent') && !methods.includes('createInteraction')) continue;
       const rawName = (m.name || '').trim();
       const id = rawName.replace(/^models\//, '');
       if (!id) continue;
-      // Exclude embedding-only or image/audio-only non-text models if needed, keep all generateContent models
+      const lower = id.toLowerCase();
+      // Skip deprecated/legacy generations so Settings highlights current Gemini 4 & 3.5+ models
+      if (lower.startsWith('gemini-1.5') || lower.startsWith('gemini-2.0') || lower.startsWith('gemini-2.5')) {
+        continue;
+      }
       collected.push({
         id,
         displayName: (m.displayName || id).trim(),
@@ -109,15 +135,54 @@ export async function listAvailableGeminiModels(apiKey: string): Promise<GeminiM
     pageToken = data.nextPageToken;
   }
 
-  // Sort newest Gemini versions first, then flash/pro cleanly, then alphabetical
+  // Ensure recommended Gemini 4 / 3.5 Flash-Lite models are always selectable
+  const recommendedModels: GeminiModelOption[] = [
+    {
+      id: 'gemini-4-hydrogen',
+      displayName: 'Gemini 4 Hydrogen',
+      description: 'Fast, balanced Gemini 4 model for agentic and multimodal tasks',
+      inputTokenLimit: 1_048_576,
+    },
+    {
+      id: 'gemini-4-argon',
+      displayName: 'Gemini 4 Argon',
+      description: 'Efficient frontier reasoning model for fast production loops',
+      inputTokenLimit: 1_048_576,
+    },
+    {
+      id: 'gemini-4-neon',
+      displayName: 'Gemini 4 Neon',
+      description: 'Frontier intelligence with fast end-to-end task completion',
+      inputTokenLimit: 1_048_576,
+    },
+    {
+      id: 'gemini-4-carbon',
+      displayName: 'Gemini 4 Carbon',
+      description: 'Strongest frontier reasoning model for sustained deep analysis',
+      inputTokenLimit: 1_048_576,
+    },
+    {
+      id: 'gemini-3.5-flash-lite',
+      displayName: 'Gemini 3.5 Flash-Lite',
+      description: 'Fastest, lowest-cost 3.5 model for high-throughput execution',
+      inputTokenLimit: 1_048_576,
+    },
+  ];
+  const seen = new Set(collected.map((m) => m.id));
+  for (const rec of recommendedModels) {
+    if (!seen.has(rec.id)) collected.push(rec);
+  }
+
+  // Sort newest Gemini 4 models first, then 3.5+, then alphabetical
   const rank = (id: string): number => {
     const l = id.toLowerCase();
-    if (l.startsWith('gemini-3')) return 10;
-    if (l.startsWith('gemini-2.5-flash') && !l.includes('lite')) return 20;
-    if (l.startsWith('gemini-2.5-pro')) return 21;
-    if (l.startsWith('gemini-2.5')) return 22;
-    if (l.startsWith('gemini-2.0')) return 30;
-    if (l.startsWith('gemini-1.5')) return 40;
+    if (l === 'gemini-4-hydrogen') return 1;
+    if (l === 'gemini-4-argon') return 2;
+    if (l === 'gemini-4-neon') return 3;
+    if (l === 'gemini-4-carbon') return 4;
+    if (l.startsWith('gemini-4')) return 5;
+    if (l === 'gemini-3.5-flash-lite') return 8;
+    if (l.startsWith('gemini-3')) return 12;
     if (l.startsWith('gemini-')) return 50;
     return 80;
   };
@@ -131,15 +196,17 @@ export async function listAvailableGeminiModels(apiKey: string): Promise<GeminiM
 
 export async function testGeminiConnection(
   apiKey: string,
-  model = 'gemini-2.5-flash'
+  model = DEFAULT_GEMINI_MODEL
 ): Promise<{ ok: boolean; model: string; reply: string }> {
   const ai = getClient(apiKey);
-  const response = await ai.models.generateContent({
-    model,
-    contents: 'Reply with exactly: ACES_GEMINI_READY',
+  const resolvedModel = normalizeGeminiModel(model);
+  const interaction = await ai.interactions.create({
+    model: resolvedModel,
+    input: 'Reply with exactly: ACES_GEMINI_READY',
+    store: false,
   });
-  const reply = (response.text || '').trim();
-  return { ok: reply.length > 0, model, reply };
+  const reply = (interaction.output_text || '').trim();
+  return { ok: reply.length > 0, model: resolvedModel, reply };
 }
 
 const VALID_CHANNELS: OutreachChannel[] = [
@@ -347,15 +414,15 @@ Discovered Phones / WhatsApp: ${JSON.stringify(site.phones)}
 Scraped Content Excerpt:
 ${site.text.slice(0, 7500)}`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
-    },
+  const resolvedModel = normalizeGeminiModel(model);
+  const interaction = await ai.interactions.create({
+    model: resolvedModel,
+    input: prompt,
+    generation_config: { thinking_level: 'low' },
+    store: false,
   });
 
-  const parsed = extractJsonBlock<Partial<EnrichedCompanyExtract>>(response.text || '{}');
+  const parsed = extractJsonBlock<Partial<EnrichedCompanyExtract>>(interaction.output_text || '{}');
   const serviceFit = Array.isArray(parsed.service_fit)
     ? parsed.service_fit.filter((s): s is ServiceLine => VALID_SERVICE_LINES.includes(s as ServiceLine))
     : [];
@@ -472,7 +539,7 @@ ${site.text.slice(0, 7500)}`;
   };
 }
 
-function ensureTeamGreeting(
+export function ensureTeamGreeting(
   body: string,
   companyName: string,
   channel: OutreachChannel
@@ -526,6 +593,7 @@ export async function generateOutreachWithGemini(
   }
 ): Promise<{ subject: string; body: string; pitch_summary: string }> {
   const ai = getClient(apiKey);
+  const resolvedModel = normalizeGeminiModel(model);
   const teamLabel = /\bteam$/i.test(params.companyName.trim())
     ? params.companyName.trim()
     : `${params.companyName.trim()} team`;
@@ -567,16 +635,28 @@ Return ONLY valid JSON:
   "pitch_summary": "1-sentence summary of what was pitched (for CRM timeline)"
 }`;
 
-  const response = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      responseMimeType: 'application/json',
+  const interaction = await ai.interactions.create({
+    model: resolvedModel,
+    input: prompt,
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          subject: { type: 'string' },
+          body: { type: 'string' },
+          pitch_summary: { type: 'string' },
+        },
+        required: ['subject', 'body', 'pitch_summary'],
+      },
     },
+    generation_config: { thinking_level: 'low' },
+    store: false,
   });
 
   const parsed = extractJsonBlock<{ subject?: string; body?: string; pitch_summary?: string }>(
-    response.text || '{}'
+    interaction.output_text || '{}'
   );
 
   return {
@@ -604,6 +684,7 @@ export async function runDiscoveryScanWithGemini(
   existingDomains: string[]
 ): Promise<{ matches: DiscoveredLeadCandidate[]; grounded: boolean }> {
   const ai = getClient(apiKey);
+  const resolvedModel = normalizeGeminiModel(model);
   const excludeList = existingDomains.slice(0, 30).join(', ');
 
   const prompt = `Find 3 to 5 real companies or organizations currently relevant to this B2B lead discovery alert for ACES Intelligence (AI data annotation, RLHF/model evaluation, business systems, AI agents):
@@ -626,26 +707,25 @@ Return ONLY valid JSON array of 3 to 5 objects:
   let text = '';
   let grounded = false;
 
-  // Attempt Google Search grounding first; gracefully fallback if not enabled on model/account
+  // Attempt Google Search grounding via Interactions API first; gracefully fallback if unavailable
   try {
-    const groundedRes = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
+    const groundedRes = await ai.interactions.create({
+      model: resolvedModel,
+      input: prompt,
+      tools: [{ type: 'google_search' }],
+      generation_config: { thinking_level: 'low' },
+      store: false,
     });
-    text = groundedRes.text || '';
+    text = groundedRes.output_text || '';
     grounded = true;
   } catch {
-    const standardRes = await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-      },
+    const standardRes = await ai.interactions.create({
+      model: resolvedModel,
+      input: prompt,
+      generation_config: { thinking_level: 'low' },
+      store: false,
     });
-    text = standardRes.text || '';
+    text = standardRes.output_text || '';
     grounded = false;
   }
 

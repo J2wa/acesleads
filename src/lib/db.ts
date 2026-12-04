@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { normalizeDomain, normalizeEmail, todayIsoDate } from './constants';
+import { normalizeGeminiModel } from './gemini';
 import { createSeedData, type LocalDbSchema } from './seed-data';
 import {
   embedSourceEvidenceInNotes,
@@ -80,7 +81,7 @@ export function toSafeSettings(settings: WorkspaceSettings): SafeWorkspaceSettin
 
   return {
     id: settings.id,
-    gemini_model: settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    gemini_model: normalizeGeminiModel(settings.gemini_model || process.env.GEMINI_MODEL),
     stale_stage_days: settings.stale_stage_days || 10,
     allowed_domain: settings.allowed_domain || process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
     updated_by: settings.updated_by,
@@ -1185,7 +1186,7 @@ export const db = {
       return {
         id: 1,
         gemini_api_key: '',
-        gemini_model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+        gemini_model: normalizeGeminiModel(process.env.GEMINI_MODEL),
         stale_stage_days: 10,
         allowed_domain: process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz',
         updated_by: null,
@@ -1219,7 +1220,7 @@ export const db = {
         id: 1,
         gemini_api_key:
           patch.gemini_api_key !== undefined ? patch.gemini_api_key : current.gemini_api_key,
-        gemini_model: patch.gemini_model || current.gemini_model || 'gemini-2.5-flash',
+        gemini_model: normalizeGeminiModel(patch.gemini_model || current.gemini_model),
         apify_api_key:
           patch.apify_api_key !== undefined ? patch.apify_api_key : current.apify_api_key || '',
         meta_access_token:
@@ -1281,7 +1282,7 @@ export const db = {
   async getEffectiveGeminiConfig(): Promise<{ apiKey: string; model: string }> {
     const settings = await this.getSettings();
     const apiKey = (settings.gemini_api_key || '').trim() || (process.env.GEMINI_API_KEY || '').trim();
-    const model = settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = normalizeGeminiModel(settings.gemini_model || process.env.GEMINI_MODEL);
     return { apiKey, model };
   },
 
@@ -1297,7 +1298,7 @@ export const db = {
     return {
       geminiApiKey:
         (settings.gemini_api_key || '').trim() || (process.env.GEMINI_API_KEY || '').trim(),
-      geminiModel: settings.gemini_model || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+      geminiModel: normalizeGeminiModel(settings.gemini_model || process.env.GEMINI_MODEL),
       metaAccessToken:
         (settings.meta_access_token || '').trim() || (process.env.META_ACCESS_TOKEN || '').trim(),
       metaIgBusinessId:

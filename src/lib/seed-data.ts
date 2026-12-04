@@ -733,7 +733,7 @@ export function createSeedData(): LocalDbSchema {
   const workspace_settings: WorkspaceSettings = {
     id: 1,
     gemini_api_key: '',
-    gemini_model: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    gemini_model: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
     stale_stage_days: 10,
     allowed_domain: (process.env.ALLOWED_EMAIL_DOMAIN || 'acesintelligence.xyz').toLowerCase(),
     updated_by: 'tm-admin-1',

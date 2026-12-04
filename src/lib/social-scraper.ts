@@ -1,5 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { normalizeDomain, normalizeEmail } from './constants';
+import { normalizeGeminiModel } from './gemini';
 import { scrapeWebsiteUrl, type RawScrapedSite } from './scraper';
 import type {
   ScrapedPostItem,
@@ -329,15 +330,15 @@ Return ONLY valid JSON with publicly verifiable facts found in search results (l
   ]
 }`;
 
-  const res = await ai.models.generateContent({
-    model,
-    contents: prompt,
-    config: {
-      tools: [{ googleSearch: {} }],
-    },
+  const interaction = await ai.interactions.create({
+    model: normalizeGeminiModel(model),
+    input: prompt,
+    tools: [{ type: 'google_search' }],
+    generation_config: { thinking_level: 'low' },
+    store: false,
   });
 
-  const text = (res.text || '')
+  const text = (interaction.output_text || '')
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```\s*$/i, '')
     .trim();

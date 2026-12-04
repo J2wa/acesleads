@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Check, Search, Sparkles, UserCheck, X } from 'lucide-react';
+import { Check, MailCheck, Search, Sparkles, UserCheck, X } from 'lucide-react';
+import ReplyClassifierTool from './ReplyClassifierTool';
 import {
   CHANNEL_LABEL_MAP,
   formatShortDate,
@@ -12,9 +13,12 @@ import {
 import type {
   Company,
   Contact,
+  Opportunity,
+  OutreachChannel,
   OutreachLog,
   ReplyStatus,
   TeamMember,
+  TemplateServiceLine,
 } from '@/lib/types';
 
 interface OutreachViewProps {
@@ -22,11 +26,25 @@ interface OutreachViewProps {
   team: TeamMember[];
   companies: Company[];
   contacts: Contact[];
+  opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
+  hasGeminiKey: boolean;
   onOpenCompany: (companyId: string) => void;
-  onOpenComposer: (companyId?: string, opportunityId?: string) => void;
+  onOpenComposer: (
+    companyId?: string,
+    opportunityId?: string,
+    initialDraft?: {
+      channel?: OutreachChannel;
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: TemplateServiceLine;
+    }
+  ) => void;
   onUpdateOutreach: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
+  onUpdateOpportunity?: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onBatchAssignOutreach: (ids: string[], ownerId: string | null) => Promise<void>;
+  onToast?: (msg: string, isError?: boolean) => void;
 }
 
 export default function OutreachView({
@@ -34,11 +52,15 @@ export default function OutreachView({
   team,
   companies,
   contacts,
+  opportunities,
   outreachLogs,
+  hasGeminiKey,
   onOpenCompany,
   onOpenComposer,
   onUpdateOutreach,
+  onUpdateOpportunity,
   onBatchAssignOutreach,
+  onToast,
 }: OutreachViewProps) {
   const [search, setSearch] = useState('');
   const [channelFilter, setChannelFilter] = useState('all');
@@ -46,6 +68,7 @@ export default function OutreachView({
   const [ownerFilter, setOwnerFilter] = useState('all');
   const [editingOutcomeId, setEditingOutcomeId] = useState<string | null>(null);
   const [outcomeDraft, setOutcomeDraft] = useState('');
+  const [showReplyTool, setShowReplyTool] = useState(false);
 
   // Batch selection & assignment
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -137,14 +160,64 @@ export default function OutreachView({
           </h2>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => onOpenComposer(companies[0]?.id)}
-        >
-          <Sparkles size={15} /> Draft with Gemini / Log Outreach
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`btn ${showReplyTool ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setShowReplyTool((v) => !v)}
+          >
+            <MailCheck size={15} /> Tool: Classify Inbound Reply
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onOpenComposer(companies[0]?.id)}
+          >
+            <Sparkles size={15} /> Draft with Gemini / Log Outreach
+          </button>
+        </div>
       </div>
+
+      {showReplyTool && (
+        <section className="card card-pad decision-panel" style={{ marginBottom: 16 }}>
+          <ReplyClassifierTool
+            companies={companies}
+            contacts={contacts}
+            opportunities={opportunities}
+            outreachLogs={outreachLogs}
+            hasGeminiKey={hasGeminiKey}
+            onApplyClassification={async ({
+              latestOutreachLogId,
+              opportunityId,
+              replyStatus,
+              recommendedStage,
+              nextAction,
+              nextActionDate,
+              outcome,
+            }) => {
+              if (latestOutreachLogId) {
+                await onUpdateOutreach(latestOutreachLogId, {
+                  reply_status: replyStatus,
+                  replied: replyStatus !== 'no_response' && replyStatus !== 'awaiting',
+                  outcome,
+                });
+              }
+              if (opportunityId && onUpdateOpportunity) {
+                await onUpdateOpportunity(opportunityId, {
+                  stage: recommendedStage,
+                  next_action: nextAction,
+                  next_action_date: nextActionDate,
+                });
+              }
+              onToast?.('Applied classified reply status & opportunity stage.');
+            }}
+            onOpenComposerWithDraft={(companyId, oppId, draft) =>
+              onOpenComposer(companyId, oppId, draft)
+            }
+            onToast={onToast}
+          />
+        </section>
+      )}
 
       <div className="filter-bar">
         <div className="search-input-wrap">

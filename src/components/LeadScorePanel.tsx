@@ -186,11 +186,11 @@ export default function LeadScorePanel({
   const verdict = score ? verdictMeta(score.triage_verdict) : null;
 
   return (
-    <section className="card card-pad decision-panel">
+    <div className="tool-pane">
       <div className="decision-panel-head">
         <div>
           <span className="kicker">
-            <Gauge size={12} /> GEMINI DECISIONS API · CALIBRATED TRIAGE
+            <Gauge size={12} /> AI TOOL · CALIBRATED LEAD SCORER (GEMINI-DECISION-1)
           </span>
           <h3 className="card-title" style={{ marginTop: 2 }}>
             Calibrated Lead Fit &amp; Readiness Score
@@ -435,6 +435,6 @@ export default function LeadScorePanel({
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
 }

@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CalendarClock,
   CheckCircle2,
   Clock,
+  ExternalLink,
   PauseCircle,
   PlayCircle,
   Send,
@@ -14,6 +15,7 @@ import {
 import {
   ACTIVE_STAGES,
   addDaysIsoDate,
+  buildGmailComposeUrl,
   daysBetween,
   formatCurrency,
   formatShortDate,
@@ -24,7 +26,18 @@ import {
   STAGE_LABEL_MAP,
   todayIsoDate,
 } from '@/lib/constants';
-import type { Company, Opportunity, TeamMember } from '@/lib/types';
+import {
+  loadFollowUpSequences,
+  markSequenceTouchSent,
+  subscribeFollowUpSequences,
+} from '@/lib/sequence-store';
+import type {
+  Company,
+  CompanyDrawerToolTab,
+  FollowUpSequence,
+  Opportunity,
+  TeamMember,
+} from '@/lib/types';
 
 interface MyWorkViewProps {
   currentUser: TeamMember;
@@ -32,9 +45,10 @@ interface MyWorkViewProps {
   companies: Company[];
   opportunities: Opportunity[];
   staleStageDays: number;
-  onOpenCompany: (companyId: string) => void;
+  onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
+  onToast?: (msg: string, isError?: boolean) => void;
 }
 
 export default function MyWorkView({
@@ -46,7 +60,14 @@ export default function MyWorkView({
   onOpenCompany,
   onOpenComposer,
   onUpdateOpportunity,
+  onToast,
 }: MyWorkViewProps) {
+  const [sequences, setSequences] = useState<FollowUpSequence[]>([]);
+  useEffect(() => {
+    const sync = () => setSequences(loadFollowUpSequences());
+    sync();
+    return subscribeFollowUpSequences(sync);
+  }, []);
   const canViewOthers = currentUser.role === 'admin' || currentUser.role === 'manager';
   const [selectedOwnerId, setSelectedOwnerId] = useState<string>(currentUser.id);
   const [editingNextId, setEditingNextId] = useState<string | null>(null);
@@ -428,6 +449,121 @@ export default function MyWorkView({
           </div>
         )}
       </div>
+
+      {/* Tool: Active Multi-Touch Follow-Up Sequences */}
+      {(() => {
+        const activeSequences = sequences.filter((seq) => seq.touches.some((t) => !t.sent_at));
+        if (activeSequences.length === 0) return null;
+        return (
+          <section className="card decision-panel" style={{ marginBottom: 18 }}>
+            <div className="card-head">
+              <div>
+                <span className="kicker">
+                  <CalendarClock size={12} /> SALES TOOL · MULTI-TOUCH FOLLOW-UP SEQUENCES
+                </span>
+                <h3 className="card-title" style={{ marginTop: 2 }}>
+                  Next Scheduled Cadence Touches ({activeSequences.length})
+                </h3>
+              </div>
+              <span className="pill pill-blue">Day 1 → 3 → 7 → 14</span>
+            </div>
+            <div>
+              {activeSequences.map((seq) => {
+                const nextTouch = seq.touches.find((t) => !t.sent_at);
+                if (!nextTouch) return null;
+                const sentCount = seq.touches.filter((t) => Boolean(t.sent_at)).length;
+                return (
+                  <div
+                    key={seq.id}
+                    style={{
+                      padding: '12px 18px',
+                      borderBottom: '1px solid var(--line)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ minWidth: 240, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          onClick={() => onOpenCompany(seq.company_id, 'sequence')}
+                          style={{
+                            border: 0,
+                            background: 'none',
+                            padding: 0,
+                            fontWeight: 800,
+                            color: 'var(--ink)',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {seq.company_name}
+                        </button>
+                        <span className="pill pill-blue mono">
+                          Touch {nextTouch.step}/{seq.touches.length} · Day {nextTouch.day_offset}
+                        </span>
+                        <span className="pill">{sentCount} sent</span>
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3 }}>
+                        <strong>{nextTouch.label}:</strong> {nextTouch.subject}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          const url = buildGmailComposeUrl({
+                            to: seq.contact_email,
+                            subject: nextTouch.subject,
+                            body: nextTouch.body,
+                          });
+                          window.open(url, '_blank', 'noopener,noreferrer');
+                        }}
+                      >
+                        <ExternalLink size={12} /> Open in Gmail
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ok btn-sm"
+                        onClick={async () => {
+                          const updated = markSequenceTouchSent(seq.company_id, nextTouch.step);
+                          const upcoming = updated?.touches.find((t) => !t.sent_at);
+                          if (seq.opportunity_id) {
+                            await onUpdateOpportunity(
+                              seq.opportunity_id,
+                              upcoming
+                                ? {
+                                    next_action: `Sequence Touch ${upcoming.step}/4 (${upcoming.label}): ${upcoming.subject}`,
+                                    next_action_date: addDaysIsoDate(
+                                      Math.max(1, upcoming.day_offset - nextTouch.day_offset)
+                                    ),
+                                  }
+                                : {
+                                    next_action: '4-touch sequence completed — review next step',
+                                    next_action_date: addDaysIsoDate(7),
+                                  }
+                            );
+                          }
+                          onToast?.(
+                            upcoming
+                              ? `Touch ${nextTouch.step} marked sent · Next: ${upcoming.label}`
+                              : `All 4 touches completed for ${seq.company_name}!`
+                          );
+                        }}
+                      >
+                        <CheckCircle2 size={12} /> Mark Sent
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Summary Strip */}
       <div className="kpi-grid-4">

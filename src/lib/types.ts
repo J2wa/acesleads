@@ -484,3 +484,88 @@ export interface LeadDecisionScore {
   };
 }
 
+export type CompanyDrawerToolTab =
+  | 'scorer'
+  | 'coach'
+  | 'research'
+  | 'reply'
+  | 'sequence';
+
+export interface BatchLeadScoreItem {
+  company_id: string;
+  company_name: string;
+  score: LeadDecisionScore | null;
+  error?: string;
+}
+
+export interface ReplyClassificationResult {
+  decision_model: string;
+  draft_model: string;
+  classified_at: string;
+  reply_status: ReplyStatus;
+  reply_status_confidence: number;
+  reply_status_probabilities: Record<string, number>;
+  recommended_stage: OpportunityStage;
+  stage_confidence: number;
+  stage_probabilities: Record<string, number>;
+  needs_urgent_reply: {
+    probability: number;
+    confidence: number;
+    recommended: boolean;
+  };
+  summary: string;
+  suggested_next_action: string;
+  suggested_next_action_days: number;
+  draft_reply: {
+    subject: string;
+    body: string;
+    pitch_summary: string;
+  };
+  usage: {
+    decision_input_tokens: number;
+    decision_output_tokens: number;
+  };
+}
+
+export interface FollowUpTouch {
+  step: number; // 1..4
+  day_offset: number; // 1, 3, 7, 14
+  label: string;
+  angle: string;
+  subject: string;
+  body: string;
+  pitch_summary: string;
+  sent_at?: string | null;
+}
+
+export interface FollowUpSequence {
+  id: string;
+  company_id: string;
+  company_name: string;
+  opportunity_id: string | null;
+  contact_email: string;
+  service_line: ServiceLine;
+  model: string;
+  created_at: string;
+  touches: FollowUpTouch[];
+}
+
+export interface StaleDealRescueDraft {
+  model: string;
+  subject: string;
+  body: string;
+  pitch_summary: string;
+  suggested_next_action: string;
+  suggested_next_action_days: number;
+}
+
+export interface DeepResearchPollResult {
+  interaction_id: string;
+  agent: string;
+  status: string;
+  report: string;
+  buying_signal_summary: string;
+  error?: string;
+}
+
+

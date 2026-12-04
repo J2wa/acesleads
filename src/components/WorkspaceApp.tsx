@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   BarChart3,
@@ -13,19 +13,23 @@ import {
   Menu,
   Radar,
   RefreshCw,
+  Search,
   Settings,
   Sparkles,
+  Wrench,
   X,
 } from 'lucide-react';
 import { ACTIVE_STAGES, isDueToday, isOverdue, ROLE_LABELS } from '@/lib/constants';
 import type {
   Company,
+  CompanyDrawerToolTab,
   Contact,
   Opportunity,
   Role,
   WorkspacePayload,
 } from '@/lib/types';
 import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
+import CommandPalette from './CommandPalette';
 import CompaniesView from './CompaniesView';
 import CompanyDrawer from './CompanyDrawer';
 import DashboardView from './DashboardView';
@@ -65,6 +69,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [drawerCompanyId, setDrawerCompanyId] = useState<string | null>(null);
+  const [drawerToolTab, setDrawerToolTab] = useState<CompanyDrawerToolTab>('scorer');
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [composerState, setComposerState] = useState<{
     open: boolean;
     companyId?: string;
@@ -78,6 +84,22 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     };
   }>({ open: false });
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+
+  useEffect(() => {
+    function handleKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const openCompanyDrawer = useCallback((companyId: string, toolTab?: CompanyDrawerToolTab) => {
+    setDrawerToolTab(toolTab || 'scorer');
+    setDrawerCompanyId(companyId);
+  }, []);
 
   const showToast = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
@@ -365,6 +387,16 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             <button
               type="button"
               className="btn btn-secondary btn-sm"
+              onClick={() => setPaletteOpen(true)}
+              title="Open Global Tools & Command Palette (Cmd/Ctrl+K)"
+            >
+              <Wrench size={13} /> Tools
+              <Search size={12} style={{ opacity: 0.6 }} />
+              <span className="topbar-kbd">⌘K</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
               onClick={() => openComposer(data.companies[0]?.id)}
             >
               <Sparkles size={13} /> Gemini Pitch
@@ -397,12 +429,13 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               companies={data.companies}
               opportunities={data.opportunities}
               staleStageDays={data.settings.stale_stage_days}
-              onOpenCompany={setDrawerCompanyId}
+              onOpenCompany={openCompanyDrawer}
               onOpenComposer={openComposer}
               onUpdateOpportunity={async (id, patch) => {
                 await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
                 showToast('Updated opportunity.');
               }}
+              onToast={showToast}
             />
           )}
 
@@ -413,7 +446,10 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               opportunities={data.opportunities}
               outreachLogs={data.outreachLogs}
               staleStageDays={data.settings.stale_stage_days}
-              onOpenCompany={setDrawerCompanyId}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onOpenCompany={openCompanyDrawer}
+              onOpenComposer={openComposer}
+              onToast={showToast}
             />
           )}
 
@@ -424,7 +460,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               companies={data.companies}
               opportunities={data.opportunities}
               staleStageDays={data.settings.stale_stage_days}
-              onOpenCompany={setDrawerCompanyId}
+              onOpenCompany={openCompanyDrawer}
               onGoToCompanies={() => navTo('companies')}
               onOpenComposer={openComposer}
               onCreateOpportunity={async (payload) => {
@@ -468,7 +504,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               outreachLogs={data.outreachLogs}
               hasGeminiKey={data.settings.has_gemini_key}
               settings={data.settings}
-              onOpenCompany={setDrawerCompanyId}
+              onOpenCompany={openCompanyDrawer}
               onGoToHunter={() => navTo('discovery')}
               onOpenComposer={openComposer}
               onCreateCompany={async (payload) => {
@@ -483,6 +519,23 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               onUpdateCompanyOwner={async (id, ownerId) => {
                 await apiMutate(`/api/companies/${id}`, 'PATCH', { owner_id: ownerId });
                 showToast('Company owner updated.');
+              }}
+              onBulkUpdateCompanies={async (updates) => {
+                for (const item of updates) {
+                  const res = await fetch(`/api/companies/${item.id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(item.patch),
+                  });
+                  if (!res.ok) {
+                    const json = (await res.json().catch(() => ({}))) as { error?: string };
+                    throw new Error(json.error || `Update failed (${res.status})`);
+                  }
+                }
+                await refreshWorkspace();
+                showToast(
+                  `Applied calibrated qualification to ${updates.length} compan${updates.length === 1 ? 'y' : 'ies'}.`
+                );
               }}
               onBatchAssignCompanies={async (ids, ownerId, includeOpportunities) => {
                 const res = await apiMutate<{
@@ -535,12 +588,18 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               team={data.team}
               companies={data.companies}
               contacts={data.contacts}
+              opportunities={data.opportunities}
               outreachLogs={data.outreachLogs}
-              onOpenCompany={setDrawerCompanyId}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onOpenCompany={openCompanyDrawer}
               onOpenComposer={openComposer}
               onUpdateOutreach={async (id, patch) => {
                 await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
                 showToast('Outreach updated.');
+              }}
+              onUpdateOpportunity={async (id, patch) => {
+                await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
+                showToast('Opportunity updated.');
               }}
               onBatchAssignOutreach={async (ids, ownerId) => {
                 const res = await apiMutate<{ updatedCount: number }>(
@@ -552,6 +611,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                   `Assigned ${res.updatedCount} outreach entr${res.updatedCount === 1 ? 'y' : 'ies'}.`
                 );
               }}
+              onToast={showToast}
             />
           )}
 
@@ -614,8 +674,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
       {/* Company Detail Slide-Over Drawer */}
       <CompanyDrawer
-        key={drawerCompany?.id || 'closed'}
+        key={`${drawerCompany?.id || 'closed'}-${drawerToolTab}`}
         company={drawerCompany}
+        initialToolTab={drawerToolTab}
         onClose={() => setDrawerCompanyId(null)}
         currentUser={data.currentUser}
         team={data.team}
@@ -647,8 +708,25 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
           showToast('Opportunity updated.');
         }}
+        onUpdateOutreach={async (id, patch) => {
+          await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
+          showToast('Outreach updated.');
+        }}
         onOpenComposer={openComposer}
         onToast={showToast}
+      />
+
+      {/* Global Command Palette & Tools Launcher (Cmd/Ctrl+K) */}
+      <CommandPalette
+        key={paletteOpen ? 'palette-open' : 'palette-closed'}
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        companies={data.companies}
+        contacts={data.contacts}
+        opportunities={data.opportunities}
+        onOpenCompany={openCompanyDrawer}
+        onOpenComposer={openComposer}
+        onNavigateTab={navTo}
       />
 
       {/* Reusable Gemini AI Outreach Composer Modal */}

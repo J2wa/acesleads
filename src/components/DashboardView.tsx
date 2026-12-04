@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useMemo, useState } from 'react';
-import { AlertTriangle, Clock, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Clock, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import {
   ACTIVE_STAGES,
   daysBetween,
@@ -11,7 +11,16 @@ import {
   SERVICE_LINES,
   STAGE_LABEL_MAP,
 } from '@/lib/constants';
-import type { Company, Opportunity, OutreachLog, ServiceLine, TeamMember } from '@/lib/types';
+import type {
+  Company,
+  Opportunity,
+  OutreachChannel,
+  OutreachLog,
+  ServiceLine,
+  StaleDealRescueDraft,
+  TeamMember,
+  TemplateServiceLine,
+} from '@/lib/types';
 
 interface DashboardViewProps {
   team: TeamMember[];
@@ -19,7 +28,20 @@ interface DashboardViewProps {
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
   staleStageDays: number;
+  hasGeminiKey: boolean;
   onOpenCompany: (companyId: string) => void;
+  onOpenComposer: (
+    companyId?: string,
+    opportunityId?: string,
+    initialDraft?: {
+      channel?: OutreachChannel;
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: TemplateServiceLine;
+    }
+  ) => void;
+  onToast?: (msg: string, isError?: boolean) => void;
 }
 
 export default function DashboardView({
@@ -28,8 +50,12 @@ export default function DashboardView({
   opportunities,
   outreachLogs,
   staleStageDays,
+  hasGeminiKey,
   onOpenCompany,
+  onOpenComposer,
+  onToast,
 }: DashboardViewProps) {
+  const [rescuingOppId, setRescuingOppId] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<'7' | '30' | '90' | 'all'>('30');
   const [ownerFilter, setOwnerFilter] = useState<string>('all');
   const [serviceFilter, setServiceFilter] = useState<string>('all');
@@ -321,6 +347,7 @@ export default function DashboardView({
                       justifyContent: 'space-between',
                       gap: 12,
                       cursor: 'pointer',
+                      flexWrap: 'wrap',
                     }}
                   >
                     <div>
@@ -331,7 +358,56 @@ export default function DashboardView({
                         Stage: {STAGE_LABEL_MAP[opp.stage]} · Owner: {owner?.full_name || 'Unassigned'}
                       </div>
                     </div>
-                    <span className="pill pill-warn">No next step</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="pill pill-warn">No next step</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={!hasGeminiKey || rescuingOppId === opp.id}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          setRescuingOppId(opp.id);
+                          try {
+                            const res = await fetch('/api/ai/stale-rescue', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ opportunity_id: opp.id }),
+                            });
+                            const json = (await res.json().catch(() => ({}))) as {
+                              draft?: StaleDealRescueDraft;
+                              error?: string;
+                            };
+                            if (!res.ok || !json.draft) {
+                              throw new Error(json.error || 'Could not generate rescue bump.');
+                            }
+                            onOpenComposer(opp.company_id, opp.id, {
+                              channel: 'email',
+                              subject: json.draft.subject,
+                              body: json.draft.body,
+                              pitchSummary: json.draft.pitch_summary,
+                              serviceLine: opp.service_line,
+                            });
+                            onToast?.(
+                              `Drafted rescue bump for ${company?.name || 'lead'} (${json.draft.model})`
+                            );
+                          } catch (err) {
+                            onToast?.(
+                              err instanceof Error ? err.message : 'Failed to draft rescue bump.',
+                              true
+                            );
+                          } finally {
+                            setRescuingOppId(null);
+                          }
+                        }}
+                      >
+                        {rescuingOppId === opp.id ? (
+                          <RefreshCw size={12} className="spin" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}{' '}
+                        Tool: Rescue Bump
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -345,7 +421,7 @@ export default function DashboardView({
               <Clock size={16} style={{ color: 'var(--warn)' }} /> Sitting Too Long in Stage (&ge;
               {staleStageDays}d) ({hygiene.staleInStage.length})
             </h3>
-            <span className="pill pill-warn">Stale Watch</span>
+            <span className="pill pill-warn">Tool · Stale Rescue</span>
           </div>
           {hygiene.staleInStage.length === 0 ? (
             <div style={{ padding: '18px 20px', color: 'var(--ok)', fontSize: 13.5, fontWeight: 600 }}>
@@ -369,6 +445,7 @@ export default function DashboardView({
                       justifyContent: 'space-between',
                       gap: 12,
                       cursor: 'pointer',
+                      flexWrap: 'wrap',
                     }}
                   >
                     <div>
@@ -379,7 +456,56 @@ export default function DashboardView({
                         {STAGE_LABEL_MAP[opp.stage]} · Owner: {owner?.full_name || 'Unassigned'}
                       </div>
                     </div>
-                    <span className="pill pill-danger mono">{days}d stuck</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="pill pill-danger mono">{days}d stuck</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={!hasGeminiKey || rescuingOppId === opp.id}
+                        onClick={async (e) => {
+                          e.stopPropagation();
+                          setRescuingOppId(opp.id);
+                          try {
+                            const res = await fetch('/api/ai/stale-rescue', {
+                              method: 'POST',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ opportunity_id: opp.id }),
+                            });
+                            const json = (await res.json().catch(() => ({}))) as {
+                              draft?: StaleDealRescueDraft;
+                              error?: string;
+                            };
+                            if (!res.ok || !json.draft) {
+                              throw new Error(json.error || 'Could not generate rescue bump.');
+                            }
+                            onOpenComposer(opp.company_id, opp.id, {
+                              channel: 'email',
+                              subject: json.draft.subject,
+                              body: json.draft.body,
+                              pitchSummary: json.draft.pitch_summary,
+                              serviceLine: opp.service_line,
+                            });
+                            onToast?.(
+                              `Drafted re-engagement bump for ${company?.name || 'lead'} (${json.draft.model})`
+                            );
+                          } catch (err) {
+                            onToast?.(
+                              err instanceof Error ? err.message : 'Failed to draft rescue bump.',
+                              true
+                            );
+                          } finally {
+                            setRescuingOppId(null);
+                          }
+                        }}
+                      >
+                        {rescuingOppId === opp.id ? (
+                          <RefreshCw size={12} className="spin" />
+                        ) : (
+                          <Sparkles size={12} />
+                        )}{' '}
+                        Tool: Rescue Bump
+                      </button>
+                    </div>
                   </div>
                 );
               })}

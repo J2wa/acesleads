@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 import { normalizeDomain, normalizeEmail } from './constants';
-import { buildFallbackScrapeDraft } from './gemini';
+import { buildFallbackScrapeDraft, FAST_GEMINI_MODEL, normalizeGeminiModel } from './gemini';
 import { scrapeWebsiteUrl, type RawScrapedSite } from './scraper';
 import type {
   AutoHuntChannel,
@@ -63,11 +63,11 @@ const DEFAULT_BUDGETS: Required<AutoHuntBudgets> = {
   websiteCrawlBudgetMs: 20_000,
 };
 
-function getFastThinkingConfig(model: string): { thinkingBudget: number } | undefined {
+function getFastThinkingLevel(model: string): 'minimal' | 'low' {
   const m = model.toLowerCase();
-  if (m.includes('gemini-2.5-flash')) return { thinkingBudget: 0 };
-  if (m.includes('gemini-2.5-pro') || m.includes('gemini-3')) return { thinkingBudget: 128 };
-  return undefined;
+  // gemini-4-* rejects "minimal"; gemini-3.5-flash-lite supports "minimal"
+  if (m.includes('flash-lite')) return 'minimal';
+  return 'low';
 }
 
 export class DeadlineExceededError extends Error {
@@ -236,20 +236,28 @@ function parseCandidateArraySafe(raw: string): RawCandidateFromGemini[] {
   }
 }
 
-function extractGroundingChunkLines(response: unknown): string[] {
+function extractGroundingChunkLines(interaction: unknown): string[] {
   try {
-    const resp = response as {
-      candidates?: Array<{
-        groundingMetadata?: {
-          groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
-        };
+    const resp = interaction as {
+      steps?: Array<{
+        type?: string;
+        content?: Array<{
+          type?: string;
+          annotations?: Array<{ type?: string; title?: string; url?: string }>;
+        }>;
       }>;
     };
-    const chunks = resp?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const seen = new Set<string>();
     const lines: string[] = [];
-    for (const c of chunks) {
-      if (c?.web?.uri) {
-        lines.push(`${c.web.title || 'Source'}: ${c.web.uri}`);
+    for (const step of resp?.steps || []) {
+      if (step?.type !== 'model_output') continue;
+      for (const part of step.content || []) {
+        for (const ann of part.annotations || []) {
+          if (ann?.type === 'url_citation' && ann.url && !seen.has(ann.url)) {
+            seen.add(ann.url);
+            lines.push(`${ann.title || 'Source'}: ${ann.url}`);
+          }
+        }
       }
     }
     return lines.slice(0, 15);
@@ -258,37 +266,44 @@ function extractGroundingChunkLines(response: unknown): string[] {
   }
 }
 
-async function generateContentSafeThinking(
+async function runInteractionSafeThinking(
   ai: GoogleGenAI,
   model: string,
   prompt: string,
-  baseConfig: Record<string, unknown>,
-  abortSignal: AbortSignal
+  options: {
+    useGoogleSearch?: boolean;
+    abortSignal: AbortSignal;
+  }
 ) {
-  const thinkingConfig = getFastThinkingConfig(model);
+  const resolvedModel = normalizeGeminiModel(model);
+  const thinkingLevel = getFastThinkingLevel(resolvedModel);
+  const tools = options.useGoogleSearch ? ([{ type: 'google_search' }] as const) : undefined;
+  const reqOptions = { fetchOptions: { signal: options.abortSignal } };
+
   try {
-    return await ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        ...baseConfig,
-        ...(thinkingConfig ? { thinkingConfig } : {}),
-        abortSignal,
+    return await ai.interactions.create(
+      {
+        model: resolvedModel,
+        input: prompt,
+        ...(tools ? { tools: [...tools] } : {}),
+        generation_config: { thinking_level: thinkingLevel },
+        store: false,
       },
-    });
+      reqOptions
+    );
   } catch (err) {
-    // If model rejected thinkingConfig (e.g. unsupported field), retry once without it
-    if (thinkingConfig && !abortSignal.aborted && !isAbortOrDeadlineError(err)) {
+    if (!options.abortSignal.aborted && !isAbortOrDeadlineError(err)) {
       const msg = err instanceof Error ? err.message : '';
-      if (/thinking|budget|config|invalid/i.test(msg)) {
-        return ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            ...baseConfig,
-            abortSignal,
+      if (/thinking|level|config|invalid/i.test(msg)) {
+        return ai.interactions.create(
+          {
+            model: resolvedModel,
+            input: prompt,
+            ...(tools ? { tools: [...tools] } : {}),
+            store: false,
           },
-        });
+          reqOptions
+        );
       }
     }
     throw err;
@@ -322,18 +337,11 @@ async function generateCandidatesWithGrounding(
   let groundingSources: string[] = [];
 
   try {
-    const groundedRes = await generateContentSafeThinking(
-      ai,
-      model,
-      prompt,
-      {
-        tools: [{ googleSearch: {} }],
-        temperature: 0.2,
-        maxOutputTokens: 4096,
-      },
-      groundedController.signal
-    );
-    groundedText = (groundedRes.text || '').trim();
+    const groundedRes = await runInteractionSafeThinking(ai, model, prompt, {
+      useGoogleSearch: true,
+      abortSignal: groundedController.signal,
+    });
+    groundedText = (groundedRes.output_text || '').trim();
     groundingSources = extractGroundingChunkLines(groundedRes);
 
     // Best case: grounded search already returned parseable JSON candidates
@@ -358,8 +366,7 @@ async function generateCandidatesWithGrounding(
     throw abortSignal.reason || new DeadlineExceededError('Channel search', 0);
   }
 
-  // Stage 2: Grammar-enforced JSON pass — either structures the grounded prose/URLs into JSON,
-  // or rescues cleanly with real companies if grounding returned prose/apology/timeout.
+  // Stage 2: Fast structured JSON pass with Gemini 3.5 Flash-Lite
   const hasGroundedContext = groundedText.length > 0 || groundingSources.length > 0;
   const formatPrompt = hasGroundedContext
     ? `Convert the live research notes and discovered URLs below into a strict JSON array of ${count} REAL companies matching the requirement.
@@ -379,19 +386,12 @@ Return ONLY a valid JSON array matching:
 ${schemaExample}`
     : prompt;
 
-  const stdRes = await generateContentSafeThinking(
-    ai,
-    model,
-    formatPrompt,
-    {
-      responseMimeType: 'application/json',
-      temperature: 0.2,
-      maxOutputTokens: 4096,
-    },
-    abortSignal
-  );
+  const stdRes = await runInteractionSafeThinking(ai, FAST_GEMINI_MODEL, formatPrompt, {
+    useGoogleSearch: false,
+    abortSignal,
+  });
 
-  const stdText = (stdRes.text || '').trim();
+  const stdText = (stdRes.output_text || '').trim();
   const rescuedList = parseCandidateArraySafe(stdText);
   if (rescuedList.length > 0) {
     return { candidates: rescuedList, grounded: hasGroundedContext };
@@ -489,14 +489,18 @@ Construct a crisp multi-channel scraping plan. Return ONLY valid JSON:
       options.timeoutMs ?? DEFAULT_BUDGETS.planningTimeoutMs,
       'Query planning',
       (signal) =>
-        ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: { responseMimeType: 'application/json', abortSignal: signal },
-        })
+        ai.interactions.create(
+          {
+            model: FAST_GEMINI_MODEL || normalizeGeminiModel(model),
+            input: prompt,
+            generation_config: { thinking_level: 'minimal' },
+            store: false,
+          },
+          { fetchOptions: { signal } }
+        )
     );
 
-    const parsed = extractJson<Partial<AutoHuntPlan>>(res.text || '{}');
+    const parsed = extractJson<Partial<AutoHuntPlan>>(res.output_text || '{}');
     return {
       summary: parsed.summary?.trim() || fallback.summary,
       ideal_customer_profile:

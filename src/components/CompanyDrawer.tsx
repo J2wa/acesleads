@@ -2,17 +2,26 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarClock,
   CheckCircle2,
   ExternalLink,
+  FileSearch,
+  Gauge,
   Mail,
+  MailCheck,
   MessageSquare,
   Plus,
   Send,
   Trash2,
   UserPlus,
+  Wrench,
   X,
 } from 'lucide-react';
+import DealCoachTool from './DealCoachTool';
+import DeepResearchTool from './DeepResearchTool';
 import LeadScorePanel from './LeadScorePanel';
+import ReplyClassifierTool from './ReplyClassifierTool';
+import SequenceTool from './SequenceTool';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   addDaysIsoDate,
@@ -30,17 +39,21 @@ import {
 } from '@/lib/constants';
 import type {
   Company,
+  CompanyDrawerToolTab,
   Contact,
   FitTier,
   Opportunity,
   OpportunityStage,
+  OutreachChannel,
   OutreachLog,
   ServiceLine,
   TeamMember,
+  TemplateServiceLine,
 } from '@/lib/types';
 
 interface CompanyDrawerProps {
   company: Company | null;
+  initialToolTab?: CompanyDrawerToolTab;
   onClose: () => void;
   currentUser: TeamMember;
   team: TeamMember[];
@@ -54,12 +67,24 @@ interface CompanyDrawerProps {
   onDeleteContact: (id: string) => Promise<void>;
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
-  onOpenComposer: (companyId: string, opportunityId?: string) => void;
+  onUpdateOutreach?: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
+  onOpenComposer: (
+    companyId?: string,
+    opportunityId?: string,
+    initialDraft?: {
+      channel?: OutreachChannel;
+      subject?: string;
+      body?: string;
+      pitchSummary?: string;
+      serviceLine?: TemplateServiceLine;
+    }
+  ) => void;
   onToast?: (msg: string, isError?: boolean) => void;
 }
 
 export default function CompanyDrawer({
   company,
+  initialToolTab,
   onClose,
   currentUser,
   team,
@@ -73,9 +98,11 @@ export default function CompanyDrawer({
   onDeleteContact,
   onCreateOpportunity,
   onUpdateOpportunity,
+  onUpdateOutreach,
   onOpenComposer,
   onToast,
 }: CompanyDrawerProps) {
+  const [activeTool, setActiveTool] = useState<CompanyDrawerToolTab>(initialToolTab || 'scorer');
   const [buyingSignal, setBuyingSignal] = useState(company?.buying_signal || '');
   const [proposedPitch, setProposedPitch] = useState(company?.proposed_pitch || '');
   const [serviceFit, setServiceFit] = useState<ServiceLine[]>(company?.service_fit || []);
@@ -356,31 +383,172 @@ export default function CompanyDrawer({
             </section>
           )}
 
-          {/* Calibrated Lead Scoring & Triage (Gemini Decisions API) */}
-          <LeadScorePanel
-            companyId={company.id}
-            companyName={company.name}
-            hasGeminiKey={hasGeminiKey}
-            canEditCompany={canEditCompany}
-            currentPriority={priority}
-            currentFitTier={fitTier}
-            currentServiceFit={serviceFit}
-            onApplyRecommendation={async (patch, saveImmediately) => {
-              setPriority(patch.priority);
-              setFitTier(patch.fit_tier);
-              setServiceFit(patch.service_fit);
-              if (saveImmediately) {
-                await onUpdateCompany(company.id, {
-                  priority: patch.priority,
-                  fit_tier: patch.fit_tier,
-                  service_fit: patch.service_fit,
-                });
-              } else {
-                onToast?.('Applied Gemini Decision 1 scores to form — click Save Changes to persist.');
-              }
-            }}
-            onToast={onToast}
-          />
+          {/* ACES AI & Sales Tools Dock */}
+          <section className="card card-pad decision-panel">
+            <div className="tools-dock-bar">
+              <span className="tools-dock-label mono">
+                <Wrench size={12} /> TOOLS
+              </span>
+              <div className="tools-dock-tabs" role="tablist" aria-label="Company AI and sales tools">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTool === 'scorer'}
+                  className={`tool-tab ${activeTool === 'scorer' ? 'active' : ''}`}
+                  onClick={() => setActiveTool('scorer')}
+                >
+                  <Gauge size={12} /> Lead Scorer
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTool === 'coach'}
+                  className={`tool-tab ${activeTool === 'coach' ? 'active' : ''}`}
+                  onClick={() => setActiveTool('coach')}
+                >
+                  <MessageSquare size={12} /> Deal Coach
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTool === 'research'}
+                  className={`tool-tab ${activeTool === 'research' ? 'active' : ''}`}
+                  onClick={() => setActiveTool('research')}
+                >
+                  <FileSearch size={12} /> Deep Research
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTool === 'reply'}
+                  className={`tool-tab ${activeTool === 'reply' ? 'active' : ''}`}
+                  onClick={() => setActiveTool('reply')}
+                >
+                  <MailCheck size={12} /> Reply Classifier
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTool === 'sequence'}
+                  className={`tool-tab ${activeTool === 'sequence' ? 'active' : ''}`}
+                  onClick={() => setActiveTool('sequence')}
+                >
+                  <CalendarClock size={12} /> Sequence
+                </button>
+              </div>
+            </div>
+
+            {activeTool === 'scorer' && (
+              <LeadScorePanel
+                companyId={company.id}
+                companyName={company.name}
+                hasGeminiKey={hasGeminiKey}
+                canEditCompany={canEditCompany}
+                currentPriority={priority}
+                currentFitTier={fitTier}
+                currentServiceFit={serviceFit}
+                onApplyRecommendation={async (patch, saveImmediately) => {
+                  setPriority(patch.priority);
+                  setFitTier(patch.fit_tier);
+                  setServiceFit(patch.service_fit);
+                  if (saveImmediately) {
+                    await onUpdateCompany(company.id, {
+                      priority: patch.priority,
+                      fit_tier: patch.fit_tier,
+                      service_fit: patch.service_fit,
+                    });
+                  } else {
+                    onToast?.(
+                      'Applied Gemini Decision 1 scores to form — click Save Changes to persist.'
+                    );
+                  }
+                }}
+                onToast={onToast}
+              />
+            )}
+
+            {activeTool === 'coach' && (
+              <DealCoachTool
+                companyId={company.id}
+                companyName={company.name}
+                hasGeminiKey={hasGeminiKey}
+              />
+            )}
+
+            {activeTool === 'research' && (
+              <DeepResearchTool
+                companyId={company.id}
+                companyName={company.name}
+                hasGeminiKey={hasGeminiKey}
+                canEditCompany={canEditCompany}
+                onSaveDossier={async ({ notesAppend, buyingSignal: nextSignal }) => {
+                  const updatedNotes = `${notes || ''}${notesAppend}`.trim();
+                  setNotes(updatedNotes);
+                  if (nextSignal) setBuyingSignal(nextSignal);
+                  await onUpdateCompany(company.id, {
+                    notes: updatedNotes,
+                    ...(nextSignal ? { buying_signal: nextSignal } : {}),
+                  });
+                }}
+                onToast={onToast}
+              />
+            )}
+
+            {activeTool === 'reply' && (
+              <ReplyClassifierTool
+                companies={[company]}
+                contacts={companyContacts}
+                opportunities={companyOpps}
+                outreachLogs={companyLogs}
+                fixedCompanyId={company.id}
+                hasGeminiKey={hasGeminiKey}
+                onApplyClassification={async ({
+                  latestOutreachLogId,
+                  opportunityId,
+                  replyStatus,
+                  recommendedStage,
+                  nextAction,
+                  nextActionDate,
+                  outcome,
+                }) => {
+                  if (latestOutreachLogId && onUpdateOutreach) {
+                    await onUpdateOutreach(latestOutreachLogId, {
+                      reply_status: replyStatus,
+                      replied: replyStatus !== 'no_response' && replyStatus !== 'awaiting',
+                      outcome,
+                    });
+                  }
+                  if (opportunityId) {
+                    await onUpdateOpportunity(opportunityId, {
+                      stage: recommendedStage,
+                      next_action: nextAction,
+                      next_action_date: nextActionDate,
+                    });
+                  }
+                  onToast?.('Updated outreach reply status & opportunity stage.');
+                }}
+                onOpenComposerWithDraft={(cid, oid, draft) => onOpenComposer(cid, oid, draft)}
+                onToast={onToast}
+              />
+            )}
+
+            {activeTool === 'sequence' && (
+              <SequenceTool
+                companyId={company.id}
+                companyName={company.name}
+                primaryEmail={
+                  (companyContacts.find((c) => c.is_primary) || companyContacts[0])?.email || ''
+                }
+                defaultServiceLine={serviceFit[0] || company.service_fit[0] || 'annotation_data'}
+                opportunity={companyOpps[0]}
+                hasGeminiKey={hasGeminiKey}
+                onScheduleNextTouch={async (oppId, patch) => {
+                  await onUpdateOpportunity(oppId, patch);
+                }}
+                onToast={onToast}
+              />
+            )}
+          </section>
 
           {/* Qualification & Service Fit */}
           <section className="card card-pad">

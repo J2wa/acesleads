@@ -7,8 +7,10 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  Gauge,
   Globe,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Sparkles,
@@ -18,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import AcesLoader from './AcesLoader';
+import BatchLeadScorePanel from './BatchLeadScorePanel';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import { postScrapeJson } from '@/lib/scrape-client';
 import { formatPostedDate } from '@/lib/source-evidence';
@@ -48,6 +51,7 @@ import {
   parseKeyContactsOrTitles,
 } from '@/lib/csv-batch';
 import type {
+  BatchLeadScoreItem,
   Company,
   Contact,
   FitTier,
@@ -91,6 +95,9 @@ interface CompaniesViewProps {
     opportunity?: Opportunity | null;
   } | void>;
   onUpdateCompanyOwner: (id: string, ownerId: string | null) => Promise<void>;
+  onBulkUpdateCompanies?: (
+    updates: Array<{ id: string; patch: Partial<Company> }>
+  ) => Promise<void>;
   onBatchAssignCompanies: (
     ids: string[],
     ownerId: string | null,
@@ -144,6 +151,7 @@ export default function CompaniesView({
   onOpenComposer,
   onCreateCompany,
   onUpdateCompanyOwner,
+  onBulkUpdateCompanies,
   onBatchAssignCompanies,
   onBatchDeleteCompanies,
   onImportCsv,
@@ -155,6 +163,11 @@ export default function CompaniesView({
   const [waveFilter, setWaveFilter] = useState('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
+
+  const [batchScoring, setBatchScoring] = useState(false);
+  const [batchScoreOpen, setBatchScoreOpen] = useState(false);
+  const [batchScoreError, setBatchScoreError] = useState('');
+  const [batchScoreResults, setBatchScoreResults] = useState<BatchLeadScoreItem[]>([]);
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showScrapeModal, setShowScrapeModal] = useState(false);
@@ -1182,6 +1195,54 @@ export default function CompaniesView({
             )}
             <button
               type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={!hasGeminiKey || batchScoring || filtered.length === 0}
+              onClick={async () => {
+                const targetIds = (
+                  selectedIds.length > 0 ? selectedIds : filtered.slice(0, 10).map((c) => c.id)
+                ).slice(0, 20);
+                if (targetIds.length === 0) return;
+                setBatchScoreOpen(true);
+                setBatchScoring(true);
+                setBatchScoreError('');
+                setBatchScoreResults([]);
+                try {
+                  const res = await fetch('/api/ai/score-lead/batch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ company_ids: targetIds }),
+                  });
+                  const json = (await res.json().catch(() => ({}))) as {
+                    results?: BatchLeadScoreItem[];
+                    scored_count?: number;
+                    error?: string;
+                  };
+                  if (!res.ok || !json.results) {
+                    throw new Error(json.error || `Batch scoring failed (HTTP ${res.status}).`);
+                  }
+                  setBatchScoreResults(json.results);
+                  onToast(
+                    `Batch scored ${json.scored_count ?? json.results.length} leads with gemini-decision-1.`
+                  );
+                } catch (err) {
+                  setBatchScoreError(
+                    err instanceof Error ? err.message : 'Batch lead scoring failed.'
+                  );
+                } finally {
+                  setBatchScoring(false);
+                }
+              }}
+              title="Run parallel calibrated scoring via Gemini Decisions API (gemini-decision-1)"
+            >
+              {batchScoring ? <RefreshCw size={13} className="spin" /> : <Gauge size={13} />}{' '}
+              {batchScoring
+                ? 'Scoring…'
+                : selectedIds.length > 0
+                  ? `Tool: Batch Score (${Math.min(selectedIds.length, 20)})`
+                  : `Tool: Batch Score Top ${Math.min(filtered.length, 10)}`}
+            </button>
+            <button
+              type="button"
               className="btn btn-danger btn-sm"
               disabled={bulkBusy || selectedIds.length === 0}
               onClick={handleBulkDelete}
@@ -1193,6 +1254,21 @@ export default function CompaniesView({
             </button>
           </div>
         </div>
+      )}
+
+      {batchScoreOpen && (
+        <BatchLeadScorePanel
+          results={batchScoreResults}
+          scoring={batchScoring}
+          error={batchScoreError}
+          onOpenCompany={onOpenCompany}
+          onBulkApply={async (updates) => {
+            if (onBulkUpdateCompanies) {
+              await onBulkUpdateCompanies(updates);
+            }
+          }}
+          onClose={() => setBatchScoreOpen(false)}
+        />
       )}
 
       {/* Companies Table */}
