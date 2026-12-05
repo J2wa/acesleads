@@ -31,6 +31,7 @@ export type OutreachChannel =
 
 export type OutreachTone =
   | 'founder_pitch'
+  | 'direct_inquiry'
   | 'concise'
   | 'executive'
   | 'warm'

@@ -611,6 +611,43 @@ When Joshua asks for a revision, preserve the facts and any wording he explicitl
 
 Keep research notes and drafting commentary completely out of the recipient-facing email.`;
 
+const DIRECT_INQUIRY_MODE_INSTRUCTIONS = `EMAIL MODE: DIRECT INQUIRY (ACTIVE — FOLLOW THIS EXACT STRUCTURE)
+Pick ONE service that fits the company and ask ONE direct question about it. Keep the entire email ultra-short (2 crisp body paragraphs, roughly 45–80 words before the signature).
+
+STRUCTURE:
+Subject: Short, direct question naming the work (e.g. "Do you work with outside annotation teams?" or "Do you need help evaluating generated speech?").
+
+Hi [First name or Company team],
+
+[Paragraph 1: One brief, honest sentence on how/why you came across them + ONE direct question asking if their team needs help with that specific task right now.]
+
+I run ACES Intelligence. [Paragraph 2: One concrete, plain-English example of what ACES can actually hand back for their team — never a full service list, never unapproved pilot/rate/headcount claims.]
+
+Best,
+Joshua Dela Cruz
+Founder, ACES Intelligence
+https://acesintelligence.xyz
+
+HONESTY RULE FOR THE OPENING (CRITICAL):
+- Use a specific detail ONLY when it is verified in the lead record or explicitly supplied by Joshua.
+- Example: "I found your website while trying out your text-to-speech demo." works ONLY if Joshua explicitly said he tried their demo. NEVER claim you tried a demo, signed up, or used a product unless Joshua explicitly supplied that fact!
+- If all we know is what's on the website / company profile, use a simpler, completely honest opening such as: "I came across [Company] and saw you build [what they build]. Do you need any help with [relevant task] right now?"
+- Never output bracketed placeholders such as "[specific project or product]" or "[relevant task]".
+
+REFERENCE EXAMPLE (for a speech AI company — adapt the concrete example to fit this lead's actual work, do NOT copy speech evaluation onto non-speech companies):
+Subject: Do you need help evaluating generated speech?
+
+Hi Maya,
+
+I found your website while trying out your text-to-speech demo. Do you need any help reviewing the audio your models generate?
+
+I run ACES Intelligence. Our evaluators can listen to two versions of the same line, flag where the delivery sounds off, and explain which version they’d choose and why.
+
+Best,
+Joshua Dela Cruz
+Founder, ACES Intelligence
+https://acesintelligence.xyz`;
+
 function ensureRecipientGreeting(
   body: string,
   companyName: string,
@@ -670,21 +707,27 @@ export async function generateOutreachWithGemini(
     params.companyName,
     params.contactName
   );
-  const isFounderVoice = params.tone === 'founder_pitch' || params.channel === 'email';
-  const effectiveSenderName =
-    params.tone === 'founder_pitch'
-      ? 'Joshua Dela Cruz'
-      : params.senderName?.trim() || 'Joshua Dela Cruz';
-  const effectiveSenderTitle =
-    params.tone === 'founder_pitch' ? 'Founder' : params.senderTitle?.trim() || 'Founder';
+  const isDirectInquiry = params.tone === 'direct_inquiry';
+  const isJoshuaPrimaryMode =
+    params.tone === 'founder_pitch' || params.tone === 'direct_inquiry';
+  const isFounderVoice = isJoshuaPrimaryMode || params.channel === 'email';
+  const effectiveSenderName = isJoshuaPrimaryMode
+    ? 'Joshua Dela Cruz'
+    : params.senderName?.trim() || 'Joshua Dela Cruz';
+  const effectiveSenderTitle = isJoshuaPrimaryMode
+    ? 'Founder'
+    : params.senderTitle?.trim() || 'Founder';
 
-  const toneAdjustment =
-    params.tone === 'founder_pitch'
+  const toneAdjustment = isDirectInquiry
+    ? 'ACTIVE MODE: Direct inquiry — ultra-short 2-paragraph email (roughly 45–80 words before signature). Pick ONE service, ask ONE direct question, start paragraph 2 with "I run ACES Intelligence." plus ONE concrete example of what ACES can do for their team. Use specific details ONLY if verified.'
+    : params.tone === 'founder_pitch'
       ? 'Primary voice: Joshua Dela Cruz (Founder, ACES Intelligence) exactly as specified above.'
       : `Apply Joshua's exact structure, honesty rules, and managed-team positioning above, leaning slightly "${params.tone}" in phrasing while staying warm, direct, and plain-English.`;
 
   const channelGuidance: Record<OutreachChannel, string> = {
-    email: `First-contact or follow-up email (75–130 words before signature; shorter is fine). Open with "Hi ${greetingTarget},". Use real \\n\\n paragraph breaks between greeting, short paragraphs, and signature.`,
+    email: isDirectInquiry
+      ? `Direct inquiry email (roughly 45–80 words before signature — exactly 2 short body paragraphs). Open with "Hi ${greetingTarget},". Use real \\n\\n paragraph breaks between greeting, the 2 short paragraphs, and signature.`
+      : `First-contact or follow-up email (75–130 words before signature; shorter is fine). Open with "Hi ${greetingTarget},". Use real \\n\\n paragraph breaks between greeting, short paragraphs, and signature.`,
     linkedin: `LinkedIn message (45–80 words), warm and direct in Joshua's voice, opening with "Hi ${greetingTarget},", no formal email signature.`,
     whatsapp: `WhatsApp message (35–65 words), polite and direct in Joshua's voice, easy to answer on mobile.`,
     call: 'Short call opener in Joshua’s plain-English voice + 3 concise talking points.',
@@ -708,7 +751,7 @@ ${params.previousBody.trim()}
   const prompt = `You write outreach messages in the exact voice of Joshua Dela Cruz, Founder of ACES Intelligence (https://acesintelligence.xyz).
 
 ${JOSHUA_OUTREACH_WRITING_INSTRUCTIONS}
-
+${isDirectInquiry ? `\n${DIRECT_INQUIRY_MODE_INSTRUCTIONS}\n` : ''}
 ADDITIONAL CHANNEL & TONE GUIDANCE:
 - ${toneAdjustment}
 - Channel (${params.channel}): ${channelGuidance[params.channel]}
@@ -828,22 +871,26 @@ export async function rephraseOutreachWithGemini(
     params.companyName,
     params.contactName
   );
-  const effectiveSenderName =
-    params.tone === 'founder_pitch'
-      ? 'Joshua Dela Cruz'
-      : params.senderName?.trim() || 'Joshua Dela Cruz';
-  const effectiveSenderTitle =
-    params.tone === 'founder_pitch' ? 'Founder' : params.senderTitle?.trim() || 'Founder';
+  const isDirectInquiry = params.tone === 'direct_inquiry';
+  const isJoshuaPrimaryMode =
+    params.tone === 'founder_pitch' || params.tone === 'direct_inquiry';
+  const effectiveSenderName = isJoshuaPrimaryMode
+    ? 'Joshua Dela Cruz'
+    : params.senderName?.trim() || 'Joshua Dela Cruz';
+  const effectiveSenderTitle = isJoshuaPrimaryMode
+    ? 'Founder'
+    : params.senderTitle?.trim() || 'Founder';
 
-  const toneNote =
-    params.tone === 'founder_pitch'
+  const toneNote = isDirectInquiry
+    ? 'Revise into Email Mode: Direct Inquiry — 2 ultra-short paragraphs (roughly 45–80 words before signature): one honest opening + one direct question, followed by "I run ACES Intelligence." and one concrete example of what ACES can hand back. Only keep verified facts.'
+    : params.tone === 'founder_pitch'
       ? 'Revise in the exact voice of Joshua Dela Cruz (Founder, ACES Intelligence) following all rules above.'
       : `Revise in Joshua's clear, direct, plain-English founder voice with a "${params.tone}" tilt, keeping all facts and honest-research rules above.`;
 
   const prompt = `You are revising and polishing an outreach email written or drafted by Joshua Dela Cruz, Founder of ACES Intelligence (https://acesintelligence.xyz).
 
 ${JOSHUA_OUTREACH_WRITING_INSTRUCTIONS}
-
+${isDirectInquiry ? `\n${DIRECT_INQUIRY_MODE_INSTRUCTIONS}\n` : ''}
 REVISION RULES (CRITICAL):
 - Preserve the facts, observations, numbers, links, and any wording Joshua explicitly wants to keep in his draft below.
 - ${toneNote}

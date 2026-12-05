@@ -1257,11 +1257,12 @@ export default function OutreachComposerModal({
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
                 <select
                   className="select"
-                  style={{ width: 175 }}
+                  style={{ width: 205 }}
                   value={tone}
                   onChange={(e) => setTone(e.target.value as OutreachTone)}
                 >
-                  <option value="founder_pitch">Tone: Founder Pitch</option>
+                  <option value="founder_pitch">Mode: Founder Pitch</option>
+                  <option value="direct_inquiry">Mode: Direct Inquiry</option>
                   <option value="concise">Tone: Concise</option>
                   <option value="executive">Tone: Executive</option>
                   <option value="technical">Tone: Technical</option>
@@ -1273,7 +1274,9 @@ export default function OutreachComposerModal({
                   placeholder={
                     body.trim()
                       ? 'Revision instruction (e.g. "ask if they have an opening for a team", "make it warmer", "just ask if they have other projects")'
-                      : 'Optional verified detail or note for Joshua (e.g. "saw their video annotator post", approved pilot details)'
+                      : tone === 'direct_inquiry'
+                        ? 'Optional verified detail (e.g. "tried their TTS demo" — only add details you actually verified)'
+                        : 'Optional verified detail or note for Joshua (e.g. "saw their video annotator post", approved pilot details)'
                   }
                   value={extraInstructions}
                   onChange={(e) => setExtraInstructions(e.target.value)}
@@ -1303,6 +1306,24 @@ export default function OutreachComposerModal({
                   <Wand2 size={14} /> {rephrasing ? 'Rephrasing…' : 'Rephrase My Draft'}
                 </button>
               </div>
+              {tone === 'direct_inquiry' && (
+                <div
+                  className="muted"
+                  style={{
+                    marginTop: 8,
+                    fontSize: 11.5,
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    background: 'var(--blue-tint)',
+                    border: '1px solid var(--line)',
+                  }}
+                >
+                  <strong>Direct Inquiry mode:</strong> Short 2-paragraph email — picks 1 fitting
+                  service, asks 1 direct question, and shares 1 concrete example of what ACES can
+                  deliver. Only uses specific product details when verified in the lead record or
+                  entered above.
+                </div>
+              )}
               {(generating || rephrasing) && (
                 <div style={{ marginTop: 12 }}>
                   <AcesLoader
