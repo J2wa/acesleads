@@ -2,14 +2,21 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, FileSearch, RefreshCw, Sparkles } from 'lucide-react';
-import type { DeepResearchPollResult } from '@/lib/types';
+import type { DeepResearchPollResult, SavedDeepResearchIntel } from '@/lib/types';
 
 interface DeepResearchToolProps {
   companyId: string;
   companyName: string;
   hasGeminiKey: boolean;
   canEditCompany: boolean;
-  onSaveDossier: (patch: { notesAppend: string; buyingSignal?: string }) => Promise<void>;
+  savedDossier?: SavedDeepResearchIntel | null;
+  onSaveDossier: (patch: {
+    notesAppend: string;
+    buyingSignal?: string;
+    report: string;
+    agent?: string;
+    focusPrompt?: string;
+  }) => Promise<void>;
   onToast?: (msg: string, isError?: boolean) => void;
 }
 
@@ -18,15 +25,26 @@ export default function DeepResearchTool({
   companyName,
   hasGeminiKey,
   canEditCompany,
+  savedDossier,
   onSaveDossier,
   onToast,
 }: DeepResearchToolProps) {
-  const [focusPrompt, setFocusPrompt] = useState('');
+  const [focusPrompt, setFocusPrompt] = useState(savedDossier?.focus_prompt || '');
   const [starting, setStarting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(Boolean(savedDossier?.report));
   const [error, setError] = useState('');
-  const [job, setJob] = useState<DeepResearchPollResult | null>(null);
+  const [job, setJob] = useState<DeepResearchPollResult | null>(
+    savedDossier?.report
+      ? {
+          interaction_id: 'saved-dossier',
+          agent: savedDossier.agent || 'deep-research-preview-04-2026',
+          status: 'completed',
+          report: savedDossier.report,
+          buying_signal_summary: savedDossier.buying_signal_summary || '',
+        }
+      : null
+  );
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const isRunning =
@@ -122,6 +140,9 @@ export default function DeepResearchTool({
       await onSaveDossier({
         notesAppend: `${header}${job.report}`,
         buyingSignal: includeBuyingSignal && job.buying_signal_summary ? job.buying_signal_summary : undefined,
+        report: job.report,
+        agent: job.agent,
+        focusPrompt: focusPrompt.trim() || undefined,
       });
       setSaved(true);
     } finally {

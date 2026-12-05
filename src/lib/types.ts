@@ -270,6 +270,7 @@ export interface WorkspacePayload {
   outreachLogs: OutreachLog[];
   partners: PartnerRecord[];
   inboundEmails: InboundEmail[];
+  companyIntel: Record<string, CompanyIntelProfile>;
   templates: OutreachTemplate[];
   discoveryAlerts: DiscoveryAlert[];
   discoveryMatches: DiscoveryMatch[];
@@ -753,5 +754,72 @@ export interface InboundEmail {
   received_at: string;
   created_at: string;
 }
+
+export interface SavedToolMeta {
+  saved_at: string;
+  saved_by?: string;
+  saved_by_id?: string | null;
+}
+
+export interface SavedFitCheckHistoryEntry {
+  saved_at: string;
+  saved_by?: string;
+  verdict: CompanyOfferFitCheck['verdict'];
+  probability: number;
+  recommended_service_line: CompanyOfferFitCheck['recommended_service_line'];
+  honest_assessment: string;
+}
+
+export interface SavedFitCheckIntel extends SavedToolMeta {
+  data: CompanyOfferFitCheck;
+}
+
+export interface SavedLeadScoreIntel extends SavedToolMeta {
+  data: LeadDecisionScore;
+}
+
+export interface SavedDeepResearchIntel extends SavedToolMeta {
+  report: string;
+  buying_signal_summary?: string;
+  agent?: string;
+  focus_prompt?: string;
+}
+
+export interface SavedDealCoachEntry extends SavedToolMeta {
+  id: string;
+  prompt: string;
+  response: string;
+  model?: string;
+  citations?: Array<{ title: string; url: string }>;
+}
+
+export interface SavedContactSearchIntel extends SavedToolMeta {
+  data: CompanyContactSearchResult;
+}
+
+export interface SavedSequenceIntel extends SavedToolMeta {
+  data: FollowUpSequence;
+}
+
+export interface SavedReplyAnalysisEntry extends SavedToolMeta {
+  id: string;
+  reply_excerpt: string;
+  result: ReplyClassificationResult;
+}
+
+export interface CompanyIntelProfile {
+  company_id: string;
+  fit_check?: SavedFitCheckIntel | null;
+  fit_check_history?: SavedFitCheckHistoryEntry[];
+  lead_score?: SavedLeadScoreIntel | null;
+  deep_research?: SavedDeepResearchIntel | null;
+  deal_coach_notes?: SavedDealCoachEntry[];
+  contact_search?: SavedContactSearchIntel | null;
+  sequence?: SavedSequenceIntel | null;
+  reply_analyses?: SavedReplyAnalysisEntry[];
+  research_status?: 'draft' | 'in_progress' | 'ready';
+  updated_at: string;
+}
+
 
 

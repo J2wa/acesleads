@@ -1,6 +1,7 @@
 import { addDaysIsoDate, todayIsoDate } from './constants';
 import type {
   Company,
+  CompanyIntelProfile,
   Contact,
   CsvImportRecord,
   DiscoveryAlert,
@@ -23,6 +24,7 @@ export interface LocalDbSchema {
   outreach_templates: OutreachTemplate[];
   partners?: PartnerRecord[];
   inbound_emails?: InboundEmail[];
+  company_intel?: Record<string, CompanyIntelProfile>;
   discovery_alerts: DiscoveryAlert[];
   discovery_matches: DiscoveryMatch[];
   csv_imports: CsvImportRecord[];

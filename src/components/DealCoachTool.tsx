@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import {
+  CheckCircle2,
   Globe,
   MessageSquare,
   RefreshCw,
@@ -14,6 +15,7 @@ interface DealCoachMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  promptText?: string;
   citations?: Array<{ title: string; url: string }>;
 }
 
@@ -21,6 +23,12 @@ interface DealCoachToolProps {
   companyId: string;
   companyName: string;
   hasGeminiKey: boolean;
+  onSaveNote?: (entry: {
+    prompt: string;
+    response: string;
+    model?: string;
+    citations?: Array<{ title: string; url: string }>;
+  }) => Promise<void>;
 }
 
 const QUICK_PROMPTS = [
@@ -34,8 +42,11 @@ export default function DealCoachTool({
   companyId,
   companyName,
   hasGeminiKey,
+  onSaveNote,
 }: DealCoachToolProps) {
   const [messages, setMessages] = useState<DealCoachMessage[]>([]);
+  const [savedMsgIds, setSavedMsgIds] = useState<Record<string, boolean>>({});
+  const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [interactionId, setInteractionId] = useState<string | null>(null);
   const [useGoogleSearch, setUseGoogleSearch] = useState(true);
@@ -67,6 +78,7 @@ export default function DealCoachTool({
       id: assistantId,
       role: 'assistant',
       text: '',
+      promptText,
       citations: [],
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
@@ -243,6 +255,36 @@ export default function DealCoachTool({
                       {c.title.slice(0, 42)} ↗
                     </a>
                   ))}
+                </div>
+              )}
+              {m.role === 'assistant' && m.text.trim() && onSaveNote && !streaming && (
+                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${savedMsgIds[m.id] ? 'btn-ok' : 'btn-secondary'}`}
+                    disabled={savedMsgIds[m.id] || savingMsgId === m.id}
+                    onClick={async () => {
+                      setSavingMsgId(m.id);
+                      try {
+                        await onSaveNote({
+                          prompt: m.promptText || `Deal Coach note for ${companyName}`,
+                          response: m.text,
+                          model: activeModel,
+                          citations: m.citations,
+                        });
+                        setSavedMsgIds((prev) => ({ ...prev, [m.id]: true }));
+                      } finally {
+                        setSavingMsgId(null);
+                      }
+                    }}
+                  >
+                    <CheckCircle2 size={12} />{' '}
+                    {savedMsgIds[m.id]
+                      ? 'Saved to Company Profile'
+                      : savingMsgId === m.id
+                        ? 'Saving…'
+                        : 'Save Note to Profile'}
+                  </button>
                 </div>
               )}
             </div>

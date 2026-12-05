@@ -6,6 +6,7 @@ import {
   BarChart3,
   Building2,
   CheckSquare,
+  FileSearch,
   FileText,
   Handshake,
   Inbox,
@@ -49,6 +50,7 @@ import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
 import CommandPalette from './CommandPalette';
 import CompaniesView from './CompaniesView';
 import CompanyDrawer from './CompanyDrawer';
+import CompanyProfileView from './CompanyProfileView';
 import ContactsView from './ContactsView';
 import DashboardView from './DashboardView';
 import DiscoveryView from './DiscoveryView';
@@ -66,6 +68,7 @@ type NavTab =
   | 'dashboard'
   | 'pipeline'
   | 'companies'
+  | 'company-profile'
   | 'contacts'
   | 'inbox'
   | 'outreach'
@@ -79,6 +82,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   dashboard: 'Management Dashboard',
   pipeline: 'Opportunity Pipeline',
   companies: 'Companies & Intake',
+  'company-profile': 'Company Research Profile',
   contacts: 'Contacts Directory',
   inbox: 'Shared Inbox',
   outreach: 'Outreach History',
@@ -95,6 +99,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [drawerCompanyId, setDrawerCompanyId] = useState<string | null>(null);
+  const [profileCompanyId, setProfileCompanyId] = useState<string>(
+    initialData.companies[0]?.id || ''
+  );
   const [drawerToolTab, setDrawerToolTab] = useState<CompanyDrawerToolTab>('scorer');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [composerState, setComposerState] = useState<{
@@ -228,9 +235,43 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     [data.discoveryMatches]
   );
 
+  const savedIntelCount = useMemo(
+    () =>
+      Object.values(data.companyIntel || {}).filter(
+        (intel) =>
+          Boolean(
+            intel?.fit_check ||
+              intel?.lead_score ||
+              intel?.deep_research ||
+              (intel?.deal_coach_notes && intel.deal_coach_notes.length > 0) ||
+              intel?.sequence
+          )
+      ).length,
+    [data.companyIntel]
+  );
+
+  const openCompanyProfile = useCallback((companyId: string) => {
+    setProfileCompanyId(companyId);
+    setDrawerCompanyId(null);
+    setActiveTab('company-profile');
+    setMobileMenuOpen(false);
+  }, []);
+
+  async function handleSaveCompanyIntel(companyId: string, payload: Record<string, unknown>) {
+    await apiMutate(`/api/companies/${companyId}/intel`, 'PATCH', payload);
+  }
+
   const drawerCompany = useMemo(
     () => data.companies.find((c) => c.id === drawerCompanyId) || null,
     [data.companies, drawerCompanyId]
+  );
+
+  const profileCompany = useMemo(
+    () =>
+      data.companies.find((c) => c.id === profileCompanyId) ||
+      data.companies[0] ||
+      null,
+    [data.companies, profileCompanyId]
   );
 
   function handleOpenReplyComposer(email: InboundEmail) {
@@ -392,6 +433,21 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             <span className="nav-count" title="Unworked companies in Company List">
               {unworkedCompanyCount}
             </span>
+          </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'company-profile' ? 'active' : ''}`}
+            onClick={() => navTo('company-profile')}
+          >
+            <span className="nav-item-left">
+              <FileSearch size={16} /> Company Profiles
+            </span>
+            {savedIntelCount > 0 && (
+              <span className="nav-count" title="Companies with saved research intel">
+                {savedIntelCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -601,18 +657,65 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               companies={data.companies}
               contacts={data.contacts}
               opportunities={data.opportunities}
+              companyIntel={data.companyIntel || {}}
               staleStageDays={data.settings.stale_stage_days}
               hasGeminiKey={data.settings.has_gemini_key}
               onOpenCompany={openCompanyDrawer}
+              onOpenCompanyProfile={openCompanyProfile}
               onOpenComposer={openComposer}
               onUpdateCompany={async (id, patch) => {
                 await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
                 showToast('Saved company record.');
               }}
+              onSaveCompanyIntel={async (companyId, payload) => {
+                await handleSaveCompanyIntel(companyId, payload);
+                showToast('Saved intel to Company Profile.');
+              }}
               onUpdateOpportunity={async (id, patch) => {
                 await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
                 showToast('Updated opportunity.');
               }}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'company-profile' && (
+            <CompanyProfileView
+              company={profileCompany}
+              companies={data.companies}
+              currentUser={data.currentUser}
+              team={data.team}
+              contacts={data.contacts}
+              opportunities={data.opportunities}
+              outreachLogs={data.outreachLogs}
+              companyIntel={data.companyIntel || {}}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onSelectCompany={(id) => setProfileCompanyId(id)}
+              onOpenCompanyDrawer={openCompanyDrawer}
+              onUpdateCompany={async (id, patch) => {
+                await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
+                showToast('Saved company record.');
+              }}
+              onCreateContact={async (payload) => {
+                const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
+                showToast('Contact saved.');
+                return res.contact;
+              }}
+              onUpdateContact={async (id, patch) => {
+                const res = await apiMutate<{ contact: Contact }>(`/api/contacts/${id}`, 'PATCH', patch);
+                showToast('Contact updated.');
+                return res.contact;
+              }}
+              onUpdateOpportunity={async (id, patch) => {
+                await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
+                showToast('Opportunity updated.');
+              }}
+              onUpdateOutreach={async (id, patch) => {
+                await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
+                showToast('Outreach updated.');
+              }}
+              onSaveCompanyIntel={handleSaveCompanyIntel}
+              onOpenComposer={openComposer}
               onToast={showToast}
             />
           )}
@@ -954,7 +1057,10 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         contacts={data.contacts}
         opportunities={data.opportunities}
         outreachLogs={data.outreachLogs}
+        companyIntel={drawerCompany ? (data.companyIntel || {})[drawerCompany.id] || null : null}
         hasGeminiKey={data.settings.has_gemini_key}
+        onOpenFullProfile={openCompanyProfile}
+        onSaveCompanyIntel={handleSaveCompanyIntel}
         onUpdateCompany={async (id: string, patch: Partial<Company>) => {
           await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
           showToast('Saved company record.');
@@ -1017,6 +1123,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         contacts={data.contacts}
         opportunities={data.opportunities}
         templates={data.templates}
+        companyIntel={data.companyIntel || {}}
         hasGeminiKey={data.settings.has_gemini_key}
         initialCompanyId={composerState.companyId}
         initialOpportunityId={composerState.opportunityId}
@@ -1099,6 +1206,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           className={`mobile-bottom-item ${
             mobileMenuOpen ||
             activeTab === 'inbox' ||
+            activeTab === 'company-profile' ||
             activeTab === 'contacts' ||
             activeTab === 'dashboard' ||
             activeTab === 'discovery' ||

@@ -16,15 +16,21 @@ import {
 import { getSupabaseAdmin, hasSupabaseServiceRole, isSupabaseConfigured } from './supabase';
 import type {
   Company,
+  CompanyContactSearchResult,
+  CompanyOfferFitCheck,
+  CompanyIntelProfile,
   Contact,
   CsvImportRecord,
   DiscoveryAlert,
   DiscoveryMatch,
+  FollowUpSequence,
   InboundEmail,
+  LeadDecisionScore,
   Opportunity,
   OutreachLog,
   OutreachTemplate,
   PartnerRecord,
+  ReplyClassificationResult,
   Role,
   SafeWorkspaceSettings,
   TeamMember,
@@ -1238,7 +1244,12 @@ export const db = {
 
   // ---------------- CSV IMPORTS ----------------
   async listCsvImports(): Promise<CsvImportRecord[]> {
-    const internalNames = ['__aces_partner_record__', '__aces_inbound_email__', '__aces_mail_config__'];
+    const internalNames = [
+      '__aces_partner_record__',
+      '__aces_inbound_email__',
+      '__aces_mail_config__',
+      '__aces_company_intel__',
+    ];
     const sb = getSupabaseAdmin();
     if (sb) {
       const { data, error } = await sb
@@ -1691,6 +1702,249 @@ export const db = {
     const store = readLocalDb();
     store.inbound_emails = (store.inbound_emails || []).filter((e) => e.id !== id);
     writeLocalDb(store);
+  },
+
+  // ---------------- COMPANY INTEL & SAVED TOOL SNAPSHOTS ----------------
+  async listCompanyIntel(): Promise<Record<string, CompanyIntelProfile>> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('company_intel')
+        .select('company_id, data, updated_at');
+      if (!primary.error) {
+        const map: Record<string, CompanyIntelProfile> = {};
+        for (const row of primary.data || []) {
+          const r = row as {
+            company_id: string;
+            data?: Partial<CompanyIntelProfile>;
+            updated_at: string;
+          };
+          if (!r.company_id) continue;
+          map[r.company_id] = {
+            ...(r.data || {}),
+            company_id: r.company_id,
+            updated_at: r.data?.updated_at || r.updated_at || new Date().toISOString(),
+          };
+        }
+        return map;
+      }
+
+      // Graceful fallback when migration 007 has not been applied yet
+      const fallback = await sb
+        .from('csv_imports')
+        .select('id, created_at, summary')
+        .eq('filename', '__aces_company_intel__')
+        .order('created_at', { ascending: false });
+      if (fallback.error) throw new Error(fallback.error.message);
+      const map: Record<string, CompanyIntelProfile> = {};
+      for (const row of fallback.data || []) {
+        const rec = (row as { id: string; created_at: string; summary?: Record<string, unknown> })
+          .summary as Partial<CompanyIntelProfile> | undefined;
+        if (!rec?.company_id || map[rec.company_id]) continue;
+        map[rec.company_id] = {
+          ...rec,
+          company_id: rec.company_id,
+          updated_at: rec.updated_at || (row as { created_at: string }).created_at,
+        };
+      }
+      return map;
+    }
+
+    return readLocalDb().company_intel || {};
+  },
+
+  async getCompanyIntel(companyId: string): Promise<CompanyIntelProfile | null> {
+    const all = await this.listCompanyIntel();
+    return all[companyId] || null;
+  },
+
+  async upsertCompanyIntel(
+    companyId: string,
+    patch: {
+      fit_check?: CompanyOfferFitCheck | null;
+      lead_score?: LeadDecisionScore | null;
+      deep_research?: {
+        report: string;
+        buying_signal_summary?: string;
+        agent?: string;
+        focus_prompt?: string;
+      } | null;
+      deal_coach_entry?: {
+        prompt: string;
+        response: string;
+        model?: string;
+        citations?: Array<{ title: string; url: string }>;
+      };
+      delete_deal_coach_id?: string;
+      contact_search?: CompanyContactSearchResult | null;
+      sequence?: FollowUpSequence | null;
+      reply_analysis_entry?: {
+        reply_excerpt: string;
+        result: ReplyClassificationResult;
+      };
+      delete_reply_analysis_id?: string;
+      research_status?: 'draft' | 'in_progress' | 'ready';
+    },
+    actor?: { id?: string | null; name?: string }
+  ): Promise<CompanyIntelProfile> {
+    const now = new Date().toISOString();
+    const existing = (await this.getCompanyIntel(companyId)) || {
+      company_id: companyId,
+      updated_at: now,
+    };
+
+    const meta = {
+      saved_at: now,
+      saved_by: actor?.name || 'ACES Team',
+      saved_by_id: actor?.id ?? null,
+    };
+
+    const next: CompanyIntelProfile = {
+      ...existing,
+      company_id: companyId,
+      updated_at: now,
+    };
+
+    if (patch.fit_check !== undefined) {
+      if (patch.fit_check === null) {
+        next.fit_check = null;
+      } else {
+        // Archive previous Fit Check summary into history so updates preserve timeline
+        if (existing.fit_check?.data) {
+          const prevEntry = {
+            saved_at: existing.fit_check.saved_at,
+            saved_by: existing.fit_check.saved_by,
+            verdict: existing.fit_check.data.verdict,
+            probability: existing.fit_check.data.can_aces_help_probability,
+            recommended_service_line: existing.fit_check.data.recommended_service_line,
+            honest_assessment: existing.fit_check.data.honest_assessment,
+          };
+          next.fit_check_history = [prevEntry, ...(existing.fit_check_history || [])].slice(0, 10);
+        }
+        next.fit_check = { ...meta, data: patch.fit_check };
+      }
+    }
+
+    if (patch.lead_score !== undefined) {
+      next.lead_score = patch.lead_score ? { ...meta, data: patch.lead_score } : null;
+    }
+
+    if (patch.deep_research !== undefined) {
+      next.deep_research = patch.deep_research
+        ? {
+            ...meta,
+            report: patch.deep_research.report,
+            buying_signal_summary: patch.deep_research.buying_signal_summary || '',
+            agent: patch.deep_research.agent || 'deep-research-preview-04-2026',
+            focus_prompt: patch.deep_research.focus_prompt || '',
+          }
+        : null;
+    }
+
+    if (patch.deal_coach_entry) {
+      const entry = {
+        id: genId(),
+        ...meta,
+        prompt: patch.deal_coach_entry.prompt.trim(),
+        response: patch.deal_coach_entry.response.trim(),
+        model: patch.deal_coach_entry.model || 'gemini-4-hydrogen',
+        citations: patch.deal_coach_entry.citations || [],
+      };
+      next.deal_coach_notes = [entry, ...(existing.deal_coach_notes || [])].slice(0, 20);
+    }
+    if (patch.delete_deal_coach_id) {
+      next.deal_coach_notes = (next.deal_coach_notes || []).filter(
+        (n) => n.id !== patch.delete_deal_coach_id
+      );
+    }
+
+    if (patch.contact_search !== undefined) {
+      next.contact_search = patch.contact_search ? { ...meta, data: patch.contact_search } : null;
+    }
+
+    if (patch.sequence !== undefined) {
+      next.sequence = patch.sequence ? { ...meta, data: patch.sequence } : null;
+    }
+
+    if (patch.reply_analysis_entry) {
+      const entry = {
+        id: genId(),
+        ...meta,
+        reply_excerpt: patch.reply_analysis_entry.reply_excerpt.trim().slice(0, 1000),
+        result: patch.reply_analysis_entry.result,
+      };
+      next.reply_analyses = [entry, ...(existing.reply_analyses || [])].slice(0, 20);
+    }
+    if (patch.delete_reply_analysis_id) {
+      next.reply_analyses = (next.reply_analyses || []).filter(
+        (r) => r.id !== patch.delete_reply_analysis_id
+      );
+    }
+
+    if (patch.research_status) {
+      next.research_status = patch.research_status;
+    }
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('company_intel')
+        .upsert(
+          {
+            company_id: companyId,
+            data: next,
+            updated_by: actor?.id ?? null,
+            updated_at: now,
+          },
+          { onConflict: 'company_id' }
+        )
+        .select('company_id, data, updated_at')
+        .single();
+      if (!primary.error) {
+        return next;
+      }
+
+      // Graceful fallback when migration 007 has not been run yet
+      const { data: rows } = await sb
+        .from('csv_imports')
+        .select('id, summary')
+        .eq('filename', '__aces_company_intel__');
+      const existingRow = (rows || []).find(
+        (r) =>
+          ((r as { summary?: { company_id?: string } }).summary?.company_id || '') === companyId
+      ) as { id: string } | undefined;
+
+      if (existingRow) {
+        const { error: updErr } = await sb
+          .from('csv_imports')
+          .update({
+            imported_by: actor?.id ?? null,
+            summary: next,
+          })
+          .eq('id', existingRow.id);
+        if (updErr) throw new Error(updErr.message);
+      } else {
+        const { error: insErr } = await sb.from('csv_imports').insert({
+          filename: '__aces_company_intel__',
+          imported_by: actor?.id ?? null,
+          total_rows: 1,
+          created_count: 1,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: next,
+        });
+        if (insErr) throw new Error(insErr.message);
+      }
+      return next;
+    }
+
+    const store = readLocalDb();
+    store.company_intel = {
+      ...(store.company_intel || {}),
+      [companyId]: next,
+    };
+    writeLocalDb(store);
+    return next;
   },
 
   // ---------------- WORKSPACE SETTINGS ----------------

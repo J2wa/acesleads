@@ -48,6 +48,7 @@ import {
 import type {
   Company,
   CompanyDrawerToolTab,
+  CompanyIntelProfile,
   CompanyOfferFitCheck,
   Contact,
   FollowUpSequence,
@@ -61,11 +62,25 @@ interface MyWorkViewProps {
   companies: Company[];
   contacts: Contact[];
   opportunities: Opportunity[];
+  companyIntel: Record<string, CompanyIntelProfile>;
   staleStageDays: number;
   hasGeminiKey: boolean;
   onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
+  onOpenCompanyProfile: (companyId: string) => void;
   onOpenComposer: (companyId: string, opportunityId?: string) => void;
   onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
+  onSaveCompanyIntel: (
+    companyId: string,
+    payload: {
+      fit_check?: CompanyOfferFitCheck | null;
+      deep_research?: {
+        report: string;
+        buying_signal_summary?: string;
+        agent?: string;
+      } | null;
+      company_patch?: Partial<Company>;
+    }
+  ) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onToast?: (msg: string, isError?: boolean) => void;
 }
@@ -76,11 +91,13 @@ export default function MyWorkView({
   companies,
   contacts,
   opportunities,
+  companyIntel,
   staleStageDays,
   hasGeminiKey,
   onOpenCompany,
+  onOpenCompanyProfile,
   onOpenComposer,
-  onUpdateCompany,
+  onSaveCompanyIntel,
   onUpdateOpportunity,
   onToast,
 }: MyWorkViewProps) {
@@ -206,7 +223,8 @@ export default function MyWorkView({
   }
 
   async function handleRunFitCheck(opp: Opportunity, forceRefresh = false) {
-    const existing = fitChecksByCompany[opp.company_id];
+    const existing =
+      fitChecksByCompany[opp.company_id] || companyIntel[opp.company_id]?.fit_check?.data;
     if (existing && !forceRefresh) {
       setOpenFitOppId((cur) => (cur === opp.id ? null : opp.id));
       return;
@@ -231,14 +249,15 @@ export default function MyWorkView({
         throw new Error(json.error || `Fit Check failed (HTTP ${res.status}).`);
       }
       setFitChecksByCompany((prev) => ({ ...prev, [opp.company_id]: json.fitCheck! }));
+      await onSaveCompanyIntel(opp.company_id, { fit_check: json.fitCheck }).catch(() => {});
       const coName = companyMap.get(opp.company_id)?.name || 'company';
       const pctStr = `${Math.round(json.fitCheck.can_aces_help_probability * 100)}%`;
       onToast?.(
         json.fitCheck.verdict === 'skip'
-          ? `Fit Check: SKIP ${coName} (${pctStr} fit — no strong ACES offer)`
+          ? `Fit Check saved: SKIP ${coName} (${pctStr} fit — no strong ACES offer)`
           : json.fitCheck.verdict === 'approach'
-            ? `Fit Check: GO on ${coName} (${pctStr} fit)`
-            : `Fit Check: Review ${coName} (${pctStr} fit)`
+            ? `Fit Check saved: GO on ${coName} (${pctStr} fit)`
+            : `Fit Check saved: Review ${coName} (${pctStr} fit)`
       );
     } catch (err) {
       setOpenFitOppId((cur) => (cur === opp.id ? null : cur));
@@ -258,7 +277,8 @@ export default function MyWorkView({
     const staleDays = daysBetween(opp.stage_entered_at);
     const isEditing = editingNextId === opp.id;
     const isSnoozing = snoozingId === opp.id;
-    const fitCheck = fitChecksByCompany[opp.company_id];
+    const savedFitMeta = companyIntel[opp.company_id]?.fit_check || null;
+    const fitCheck = fitChecksByCompany[opp.company_id] || savedFitMeta?.data;
     const isCheckingFit = checkingOppId === opp.id;
     const isFitOpen = openFitOppId === opp.id && Boolean(fitCheck);
 
@@ -331,6 +351,7 @@ export default function MyWorkView({
                       ? 'Skip · No Fit'
                       : 'Review'}{' '}
                   ({Math.round(fitCheck.can_aces_help_probability * 100)}%)
+                  {savedFitMeta?.saved_at ? ` · ${formatShortDate(savedFitMeta.saved_at)}` : ''}
                 </button>
               )}
               {staleDays >= staleStageDays && (
@@ -498,27 +519,45 @@ export default function MyWorkView({
             companyName={company.name}
             opportunityId={opp.id}
             fitCheck={fitCheck}
+            savedAt={savedFitMeta?.saved_at}
+            savedBy={savedFitMeta?.saved_by}
+            updatingFitCheck={isCheckingFit}
             hasGeminiKey={hasGeminiKey}
+            onRerunFitCheck={() => handleRunFitCheck(opp, true)}
+            onOpenProfile={() => onOpenCompanyProfile(company.id)}
             onSaveIntel={async (patch) => {
-              await onUpdateCompany(company.id, {
-                buying_signal: patch.buying_signal,
-                ...(patch.proposed_pitch ? { proposed_pitch: patch.proposed_pitch } : {}),
-                ...(patch.service_fit ? { service_fit: patch.service_fit } : {}),
+              await onSaveCompanyIntel(company.id, {
+                fit_check: patch.fit_check,
+                company_patch: {
+                  buying_signal: patch.buying_signal,
+                  ...(patch.proposed_pitch ? { proposed_pitch: patch.proposed_pitch } : {}),
+                  ...(patch.service_fit ? { service_fit: patch.service_fit } : {}),
+                },
               });
             }}
             onSaveAndDraft={async (patch) => {
-              await onUpdateCompany(company.id, {
-                buying_signal: patch.buying_signal,
-                ...(patch.proposed_pitch ? { proposed_pitch: patch.proposed_pitch } : {}),
-                ...(patch.service_line ? { service_fit: [patch.service_line] } : {}),
+              await onSaveCompanyIntel(company.id, {
+                fit_check: patch.fit_check,
+                company_patch: {
+                  buying_signal: patch.buying_signal,
+                  ...(patch.proposed_pitch ? { proposed_pitch: patch.proposed_pitch } : {}),
+                  ...(patch.service_line ? { service_fit: [patch.service_line] } : {}),
+                },
               });
               onOpenComposer(company.id, opp.id);
             }}
-            onSaveDeepDossier={async ({ notesAppend, buyingSignal }) => {
+            onSaveDeepDossier={async ({ notesAppend, buyingSignal, report, agent }) => {
               const updatedNotes = `${company.notes || ''}${notesAppend}`.trim();
-              await onUpdateCompany(company.id, {
-                notes: updatedNotes,
-                ...(buyingSignal ? { buying_signal: buyingSignal } : {}),
+              await onSaveCompanyIntel(company.id, {
+                deep_research: {
+                  report,
+                  buying_signal_summary: buyingSignal,
+                  agent,
+                },
+                company_patch: {
+                  notes: updatedNotes,
+                  ...(buyingSignal ? { buying_signal: buyingSignal } : {}),
+                },
               });
             }}
             onMarkLostNoFit={async (reason) => {

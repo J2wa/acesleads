@@ -31,6 +31,7 @@ import type {
   FollowUpSequence,
   FollowUpTouch,
   Opportunity,
+  SavedSequenceIntel,
   ServiceLine,
 } from '@/lib/types';
 
@@ -41,6 +42,8 @@ interface SequenceToolProps {
   defaultServiceLine: ServiceLine;
   opportunity?: Opportunity;
   hasGeminiKey: boolean;
+  savedSequence?: SavedSequenceIntel | null;
+  onSaveSequence?: (seq: FollowUpSequence) => Promise<void>;
   onScheduleNextTouch?: (
     opportunityId: string,
     patch: { next_action: string; next_action_date: string }
@@ -55,6 +58,8 @@ export default function SequenceTool({
   defaultServiceLine,
   opportunity,
   hasGeminiKey,
+  savedSequence,
+  onSaveSequence,
   onScheduleNextTouch,
   onToast,
 }: SequenceToolProps) {
@@ -62,16 +67,21 @@ export default function SequenceTool({
   const [extraInstructions, setExtraInstructions] = useState('');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
-  const [sequence, setSequence] = useState<FollowUpSequence | null>(null);
+  const [sequence, setSequence] = useState<FollowUpSequence | null>(
+    savedSequence?.data || null
+  );
 
   useEffect(() => {
     const sync = () => {
-      const found = loadFollowUpSequences().find((s) => s.company_id === companyId) || null;
+      const found =
+        loadFollowUpSequences().find((s) => s.company_id === companyId) ||
+        savedSequence?.data ||
+        null;
       setSequence(found);
     };
     sync();
     return subscribeFollowUpSequences(sync);
-  }, [companyId]);
+  }, [companyId, savedSequence]);
 
   async function handleGenerate() {
     setGenerating(true);
@@ -109,6 +119,9 @@ export default function SequenceTool({
       };
       saveFollowUpSequence(nextSeq);
       setSequence(nextSeq);
+      if (onSaveSequence) {
+        await onSaveSequence(nextSeq).catch(() => {});
+      }
 
       if (opportunity && onScheduleNextTouch && nextSeq.touches[0]) {
         await onScheduleNextTouch(opportunity.id, {
@@ -116,7 +129,7 @@ export default function SequenceTool({
           next_action_date: addDaysIsoDate(0),
         });
       }
-      onToast?.(`Generated 4-touch cadence (Day 1→3→7→14) for ${companyName}.`);
+      onToast?.(`Generated & saved 4-touch cadence (Day 1→3→7→14) for ${companyName}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not generate cadence.');
     } finally {

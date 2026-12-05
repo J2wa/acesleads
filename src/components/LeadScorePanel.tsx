@@ -15,6 +15,7 @@ import type {
   LeadDecisionAttachmentInput,
   LeadDecisionScore,
   LeadDecisionTriageVerdict,
+  SavedLeadScoreIntel,
   ServiceLine,
 } from '@/lib/types';
 
@@ -26,6 +27,8 @@ interface LeadScorePanelProps {
   currentPriority: '' | 'P0' | 'P1' | 'P2';
   currentFitTier: FitTier;
   currentServiceFit: ServiceLine[];
+  savedIntel?: SavedLeadScoreIntel | null;
+  onSaveIntel?: (score: LeadDecisionScore) => Promise<void>;
   onApplyRecommendation: (
     patch: {
       priority: 'P0' | 'P1' | 'P2';
@@ -84,14 +87,18 @@ export default function LeadScorePanel({
   currentPriority,
   currentFitTier,
   currentServiceFit,
+  savedIntel,
+  onSaveIntel,
   onApplyRecommendation,
   onToast,
 }: LeadScorePanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [scoring, setScoring] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [savedToProfile, setSavedToProfile] = useState(Boolean(savedIntel?.data));
   const [error, setError] = useState('');
-  const [score, setScore] = useState<LeadDecisionScore | null>(null);
+  const [score, setScore] = useState<LeadDecisionScore | null>(savedIntel?.data || null);
   const [attachment, setAttachment] = useState<LeadDecisionAttachmentInput | null>(null);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -149,6 +156,7 @@ export default function LeadScorePanel({
         return;
       }
       setScore(json.score);
+      setSavedToProfile(false);
       onToast?.(
         `Calibrated score ready for ${companyName}: ${json.score.recommended_priority} · ${json.score.outreach_readiness.normalized_score}/100`
       );
@@ -156,6 +164,17 @@ export default function LeadScorePanel({
       setError('Network error while contacting Gemini Decisions API.');
     } finally {
       setScoring(false);
+    }
+  }
+
+  async function handleSaveToProfile() {
+    if (!score || !onSaveIntel) return;
+    setSavingProfile(true);
+    try {
+      await onSaveIntel(score);
+      setSavedToProfile(true);
+    } finally {
+      setSavingProfile(false);
     }
   }
 
@@ -171,6 +190,10 @@ export default function LeadScorePanel({
         },
         saveImmediately
       );
+      if (saveImmediately && onSaveIntel) {
+        await onSaveIntel(score);
+        setSavedToProfile(true);
+      }
     } finally {
       setApplying(false);
     }
@@ -402,36 +425,56 @@ export default function LeadScorePanel({
           {/* Footer: apply buttons + token telemetry */}
           <div className="decision-footer">
             <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
+              {savedIntel?.saved_at && savedToProfile
+                ? `Saved ${new Date(savedIntel.saved_at).toLocaleDateString()}${savedIntel.saved_by ? ` (${savedIntel.saved_by})` : ''} · `
+                : ''}
               {score.model} · {score.usage.total_input_tokens.toLocaleString()} in /{' '}
               {score.usage.total_output_tokens} out tokens
               {score.attachment_included ? ` · + ${score.attachment_included}` : ''}
             </span>
 
-            {canEditCompany && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {onSaveIntel && (
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={applying || alreadyMatches}
-                  onClick={() => handleApply(false)}
-                >
-                  Apply to Form
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ok btn-sm"
-                  disabled={applying || alreadyMatches}
-                  onClick={() => handleApply(true)}
+                  className={`btn btn-sm ${savedToProfile ? 'btn-secondary' : 'btn-primary'}`}
+                  disabled={savingProfile || savedToProfile}
+                  onClick={handleSaveToProfile}
                 >
                   <CheckCircle2 size={13} />{' '}
-                  {alreadyMatches
-                    ? 'Qualification Applied'
-                    : applying
+                  {savedToProfile
+                    ? 'Saved to Profile'
+                    : savingProfile
                       ? 'Saving…'
-                      : 'Apply & Save'}
+                      : 'Save Score to Profile'}
                 </button>
-              </div>
-            )}
+              )}
+              {canEditCompany && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={applying || alreadyMatches}
+                    onClick={() => handleApply(false)}
+                  >
+                    Apply to Form
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ok btn-sm"
+                    disabled={applying || alreadyMatches}
+                    onClick={() => handleApply(true)}
+                  >
+                    <CheckCircle2 size={13} />{' '}
+                    {alreadyMatches
+                      ? 'Qualification Applied'
+                      : applying
+                        ? 'Saving…'
+                        : 'Apply & Save'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -26,20 +26,29 @@ interface MyWorkFitCheckCardProps {
   companyName: string;
   opportunityId: string;
   fitCheck: CompanyOfferFitCheck;
+  savedAt?: string;
+  savedBy?: string;
+  updatingFitCheck?: boolean;
   hasGeminiKey: boolean;
+  onRerunFitCheck?: () => Promise<void>;
+  onOpenProfile?: () => void;
   onSaveIntel: (patch: {
     buying_signal: string;
     proposed_pitch?: string;
     service_fit?: ServiceLine[];
+    fit_check: CompanyOfferFitCheck;
   }) => Promise<void>;
   onSaveAndDraft: (patch: {
     buying_signal: string;
     proposed_pitch: string;
     service_line?: ServiceLine;
+    fit_check: CompanyOfferFitCheck;
   }) => Promise<void>;
   onSaveDeepDossier: (patch: {
     notesAppend: string;
     buyingSignal?: string;
+    report: string;
+    agent?: string;
   }) => Promise<void>;
   onMarkLostNoFit: (reason: string) => Promise<void>;
   onPause30Days: () => Promise<void>;
@@ -55,7 +64,12 @@ export default function MyWorkFitCheckCard({
   companyId,
   companyName,
   fitCheck,
+  savedAt,
+  savedBy,
+  updatingFitCheck = false,
   hasGeminiKey,
+  onRerunFitCheck,
+  onOpenProfile,
   onSaveIntel,
   onSaveAndDraft,
   onSaveDeepDossier,
@@ -65,7 +79,7 @@ export default function MyWorkFitCheckCard({
   onToast,
 }: MyWorkFitCheckCardProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [savedIntel, setSavedIntel] = useState(false);
+  const [savedIntel, setSavedIntel] = useState(Boolean(savedAt));
 
   // Stage 2: Optional Full Deep Research (deep-research-preview-04-2026)
   const [deepJob, setDeepJob] = useState<DeepResearchPollResult | null>(null);
@@ -210,19 +224,47 @@ export default function MyWorkFitCheckCard({
           )}
 
           <span className="mono" style={{ fontSize: 11, color: 'var(--muted)' }}>
-            {fitCheck.grounded ? 'Live Google Search' : 'CRM Analysis'} · {fitCheck.decision_model}
+            {savedAt
+              ? `Saved ${new Date(savedAt).toLocaleDateString()}${savedBy ? ` · ${savedBy}` : ''}`
+              : `${fitCheck.grounded ? 'Live Google Search' : 'CRM Analysis'} · ${fitCheck.decision_model}`}
           </span>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          style={{ minHeight: 26, padding: '2px 6px' }}
-          onClick={onClose}
-          title="Hide fit check panel"
-        >
-          <X size={13} />
-        </button>
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+          {onRerunFitCheck && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
+              disabled={updatingFitCheck || !hasGeminiKey}
+              onClick={onRerunFitCheck}
+              title="Re-run Fit Check with latest web signals and update the saved intel"
+            >
+              <RefreshCw size={11} className={updatingFitCheck ? 'spin' : ''} />{' '}
+              {updatingFitCheck ? 'Updating…' : 'Update Fit Check'}
+            </button>
+          )}
+          {onOpenProfile && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ minHeight: 26, padding: '2px 8px', fontSize: 11.5 }}
+              onClick={onOpenProfile}
+              title="Open full Company Profile & PDF Export"
+            >
+              Profile ↗
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ minHeight: 26, padding: '2px 6px' }}
+            onClick={onClose}
+            title="Hide fit check panel"
+          >
+            <X size={13} />
+          </button>
+        </div>
       </div>
 
       <p style={{ margin: '6px 0 0', fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
@@ -351,6 +393,7 @@ export default function MyWorkFitCheckCard({
                       fitCheck.recommended_service_line !== 'none'
                         ? fitCheck.recommended_service_line
                         : undefined,
+                    fit_check: fitCheck,
                   });
                   setSavedIntel(true);
                 } finally {
@@ -364,7 +407,7 @@ export default function MyWorkFitCheckCard({
             <button
               type="button"
               className="btn btn-ok btn-sm"
-              disabled={busyAction !== null || savedIntel}
+              disabled={busyAction !== null}
               onClick={async () => {
                 setBusyAction('save');
                 try {
@@ -376,6 +419,7 @@ export default function MyWorkFitCheckCard({
                       fitCheck.recommended_service_line !== 'none'
                         ? [fitCheck.recommended_service_line]
                         : undefined,
+                    fit_check: fitCheck,
                   });
                   setSavedIntel(true);
                 } finally {
@@ -383,7 +427,8 @@ export default function MyWorkFitCheckCard({
                 }
               }}
             >
-              <CheckCircle2 size={12} /> {savedIntel ? 'Saved to Record' : 'Save to Record'}
+              <CheckCircle2 size={12} />{' '}
+              {savedIntel ? 'Saved to Profile (Update)' : 'Save Intel to Profile'}
             </button>
           </>
         )}
@@ -450,6 +495,8 @@ export default function MyWorkFitCheckCard({
                   await onSaveDeepDossier({
                     notesAppend: `${header}${deepJob.report}`,
                     buyingSignal: deepJob.buying_signal_summary || undefined,
+                    report: deepJob.report,
+                    agent: deepJob.agent,
                   });
                   setDeepSaved(true);
                 } finally {
@@ -458,7 +505,7 @@ export default function MyWorkFitCheckCard({
               }}
             >
               <CheckCircle2 size={12} />{' '}
-              {deepSaved ? 'Dossier Saved to Company' : 'Save Full Dossier to Notes & Buying Signal'}
+              {deepSaved ? 'Dossier Saved to Company Profile' : 'Save Full Dossier to Profile'}
             </button>
           </div>
           <div className="dossier-report-box">{deepJob.report}</div>

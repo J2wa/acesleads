@@ -58,6 +58,7 @@ interface ContactFinderPanelProps {
   onCreateContact?: (payload: Partial<Contact>) => Promise<Contact | void>;
   onUpdateContact?: (id: string, patch: Partial<Contact>) => Promise<Contact | void>;
   onUpdateCompany?: (id: string, patch: Partial<Company>) => Promise<void>;
+  onSaveSearchResult?: (result: CompanyContactSearchResult) => Promise<void>;
   onToast?: (msg: string, isError?: boolean) => void;
 }
 
@@ -90,6 +91,7 @@ export default function ContactFinderPanel({
   onCreateContact,
   onUpdateContact,
   onUpdateCompany,
+  onSaveSearchResult,
   onToast,
 }: ContactFinderPanelProps) {
   const [searching, setSearching] = useState(false);
@@ -139,10 +141,14 @@ export default function ContactFinderPanel({
         setError(json.error || 'AI contact search failed.');
         return;
       }
-      setResult(json.result as CompanyContactSearchResult);
-      const foundEmails = json.result?.emails?.length || 0;
-      const foundForms = json.result?.contact_forms?.length || 0;
-      const foundOpts = json.result?.outreach_options?.length || 0;
+      const found = json.result as CompanyContactSearchResult;
+      setResult(found);
+      if (onSaveSearchResult) {
+        await onSaveSearchResult(found).catch(() => {});
+      }
+      const foundEmails = found?.emails?.length || 0;
+      const foundForms = found?.contact_forms?.length || 0;
+      const foundOpts = found?.outreach_options?.length || 0;
       onToast?.(
         `AI found ${foundEmails} email${foundEmails === 1 ? '' : 's'}, ${foundForms} contact form${foundForms === 1 ? '' : 's'}, and ${foundOpts} outreach option${foundOpts === 1 ? '' : 's'} for ${company.name}.`
       );

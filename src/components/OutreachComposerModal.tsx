@@ -39,6 +39,7 @@ import {
 } from '@/lib/email-format';
 import type {
   Company,
+  CompanyIntelProfile,
   Contact,
   Opportunity,
   OutreachChannel,
@@ -94,6 +95,7 @@ interface OutreachComposerModalProps {
   contacts: Contact[];
   opportunities: Opportunity[];
   templates: OutreachTemplate[];
+  companyIntel?: Record<string, CompanyIntelProfile>;
   hasGeminiKey: boolean;
   initialCompanyId?: string;
   initialOpportunityId?: string;
@@ -122,6 +124,7 @@ export default function OutreachComposerModal({
   contacts,
   opportunities,
   templates,
+  companyIntel,
   hasGeminiKey,
   initialCompanyId,
   initialOpportunityId,
@@ -1191,6 +1194,45 @@ export default function OutreachComposerModal({
                   <strong>Buying Signal:</strong> {company.buying_signal}
                 </span>
               </div>
+            )}
+
+            {!externalMode && company && companyIntel?.[company.id]?.fit_check && (
+              <details
+                style={{
+                  padding: '9px 13px',
+                  borderRadius: 10,
+                  border: '1px solid var(--line-2)',
+                  background: '#f3fbf7',
+                  fontSize: 12.5,
+                }}
+              >
+                <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--ink)' }}>
+                  Saved Fit Check Intel ({companyIntel[company.id].fit_check!.data.verdict.toUpperCase()} ·{' '}
+                  {Math.round(
+                    companyIntel[company.id].fit_check!.data.can_aces_help_probability * 100
+                  )}
+                  % fit · saved{' '}
+                  {new Date(companyIntel[company.id].fit_check!.saved_at).toLocaleDateString()})
+                </summary>
+                <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <div>
+                    <strong>Assessment:</strong>{' '}
+                    {companyIntel[company.id].fit_check!.data.honest_assessment}
+                  </div>
+                  {companyIntel[company.id].fit_check!.data.what_they_need.length > 0 && (
+                    <div>
+                      <strong>Verified Needs:</strong>{' '}
+                      {companyIntel[company.id].fit_check!.data.what_they_need.join(' · ')}
+                    </div>
+                  )}
+                  {companyIntel[company.id].fit_check!.data.recommended_pilot_offer && (
+                    <div>
+                      <strong>Recommended Offer:</strong>{' '}
+                      {companyIntel[company.id].fit_check!.data.recommended_pilot_offer}
+                    </div>
+                  )}
+                </div>
+              </details>
             )}
 
             {/* Gemini AI Generation Controls */}

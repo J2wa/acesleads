@@ -47,6 +47,11 @@ interface ReplyClassifierToolProps {
     nextActionDate: string;
     outcome: string;
   }) => Promise<void>;
+  onSaveAnalysis?: (payload: {
+    companyId: string;
+    replyExcerpt: string;
+    result: ReplyClassificationResult;
+  }) => Promise<void>;
   onOpenComposerWithDraft?: (
     companyId: string,
     opportunityId: string | undefined,
@@ -81,6 +86,7 @@ export default function ReplyClassifierTool({
   fixedCompanyId,
   hasGeminiKey,
   onApplyClassification,
+  onSaveAnalysis,
   onOpenComposerWithDraft,
   onToast,
 }: ReplyClassifierToolProps) {
@@ -133,6 +139,13 @@ export default function ReplyClassifierTool({
         throw new Error(json.error || `Reply classification failed (HTTP ${res.status}).`);
       }
       setResult(json.result);
+      if (onSaveAnalysis) {
+        await onSaveAnalysis({
+          companyId,
+          replyExcerpt: replyText.trim(),
+          result: json.result,
+        }).catch(() => {});
+      }
       onToast?.(
         `Classified as ${REPLY_LABEL[json.result.reply_status]} (${pct(json.result.reply_status_confidence)} conf).`
       );

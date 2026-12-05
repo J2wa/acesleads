@@ -41,13 +41,19 @@ import { appendContactFormToNotes, parseMultipleEmails } from '@/lib/contact-uti
 import ContactFinderPanel from './ContactFinderPanel';
 import type {
   Company,
+  CompanyContactSearchResult,
   CompanyDrawerToolTab,
+  CompanyIntelProfile,
+  CompanyOfferFitCheck,
   Contact,
   FitTier,
+  FollowUpSequence,
+  LeadDecisionScore,
   Opportunity,
   OpportunityStage,
   OutreachChannel,
   OutreachLog,
+  ReplyClassificationResult,
   ServiceLine,
   TeamMember,
   TemplateServiceLine,
@@ -62,7 +68,35 @@ interface CompanyDrawerProps {
   contacts: Contact[];
   opportunities: Opportunity[];
   outreachLogs: OutreachLog[];
+  companyIntel?: CompanyIntelProfile | null;
   hasGeminiKey: boolean;
+  onOpenFullProfile?: (companyId: string) => void;
+  onSaveCompanyIntel?: (
+    companyId: string,
+    payload: {
+      fit_check?: CompanyOfferFitCheck | null;
+      lead_score?: LeadDecisionScore | null;
+      deep_research?: {
+        report: string;
+        buying_signal_summary?: string;
+        agent?: string;
+        focus_prompt?: string;
+      } | null;
+      deal_coach_entry?: {
+        prompt: string;
+        response: string;
+        model?: string;
+        citations?: Array<{ title: string; url: string }>;
+      };
+      contact_search?: CompanyContactSearchResult | null;
+      sequence?: FollowUpSequence | null;
+      reply_analysis_entry?: {
+        reply_excerpt: string;
+        result: ReplyClassificationResult;
+      };
+      company_patch?: Partial<Company>;
+    }
+  ) => Promise<void>;
   onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
   onDeleteCompany: (id: string) => Promise<void>;
   onCreateContact: (payload: Partial<Contact>) => Promise<Contact | void>;
@@ -94,7 +128,10 @@ export default function CompanyDrawer({
   contacts,
   opportunities,
   outreachLogs,
+  companyIntel,
   hasGeminiKey,
+  onOpenFullProfile,
+  onSaveCompanyIntel,
   onUpdateCompany,
   onDeleteCompany,
   onCreateContact,
@@ -344,7 +381,20 @@ export default function CompanyDrawer({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {onOpenFullProfile && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  onClose();
+                  onOpenFullProfile(company.id);
+                }}
+                title="Open full Company Research Profile page with all saved tool intel & PDF export"
+              >
+                <FileSearch size={13} /> Full Profile &amp; PDF
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -359,6 +409,77 @@ export default function CompanyDrawer({
         </div>
 
         <div className="drawer-body">
+          {/* Saved Research Intel Summary Strip */}
+          {companyIntel &&
+            (companyIntel.fit_check ||
+              companyIntel.lead_score ||
+              companyIntel.deep_research ||
+              (companyIntel.deal_coach_notes && companyIntel.deal_coach_notes.length > 0) ||
+              companyIntel.sequence) && (
+              <div
+                className="banner"
+                style={{
+                  background: 'var(--blue-tint)',
+                  borderColor: 'var(--line-2)',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+                  <strong style={{ color: 'var(--ink)' }}>Saved Intel:</strong>
+                  {companyIntel.fit_check && (
+                    <span
+                      className={`pill ${
+                        companyIntel.fit_check.data.verdict === 'approach'
+                          ? 'pill-ok'
+                          : companyIntel.fit_check.data.verdict === 'skip'
+                            ? 'pill-danger'
+                            : 'pill-warn'
+                      }`}
+                      style={{ fontSize: 11 }}
+                    >
+                      Fit Check ({companyIntel.fit_check.data.verdict.toUpperCase()}) ·{' '}
+                      {formatShortDate(companyIntel.fit_check.saved_at)}
+                    </span>
+                  )}
+                  {companyIntel.lead_score && (
+                    <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                      Score {companyIntel.lead_score.data.outreach_readiness.normalized_score}/100 ·{' '}
+                      {formatShortDate(companyIntel.lead_score.saved_at)}
+                    </span>
+                  )}
+                  {companyIntel.deep_research && (
+                    <span className="pill pill-ok" style={{ fontSize: 11 }}>
+                      Dossier · {formatShortDate(companyIntel.deep_research.saved_at)}
+                    </span>
+                  )}
+                  {companyIntel.deal_coach_notes && companyIntel.deal_coach_notes.length > 0 && (
+                    <span className="pill" style={{ fontSize: 11 }}>
+                      {companyIntel.deal_coach_notes.length} Coach Note(s)
+                    </span>
+                  )}
+                  {companyIntel.sequence && (
+                    <span className="pill" style={{ fontSize: 11 }}>
+                      4-Touch Sequence · {formatShortDate(companyIntel.sequence.saved_at)}
+                    </span>
+                  )}
+                </div>
+                {onOpenFullProfile && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      onClose();
+                      onOpenFullProfile(company.id);
+                    }}
+                  >
+                    Open Full Profile &amp; PDF ↗
+                  </button>
+                )}
+              </div>
+            )}
           {/* Coordination Banner — Prevents double outreach */}
           <div className={`banner ${latestLog ? 'banner-ok' : ''}`}>
             <MessageSquare size={16} style={{ flexShrink: 0, marginTop: 2 }} />
@@ -493,6 +614,15 @@ export default function CompanyDrawer({
                 currentPriority={priority}
                 currentFitTier={fitTier}
                 currentServiceFit={serviceFit}
+                savedIntel={companyIntel?.lead_score}
+                onSaveIntel={
+                  onSaveCompanyIntel
+                    ? async (score) => {
+                        await onSaveCompanyIntel(company.id, { lead_score: score });
+                        onToast?.(`Saved Lead Score to ${company.name}'s profile.`);
+                      }
+                    : undefined
+                }
                 onApplyRecommendation={async (patch, saveImmediately) => {
                   setPriority(patch.priority);
                   setFitTier(patch.fit_tier);
@@ -518,6 +648,14 @@ export default function CompanyDrawer({
                 companyId={company.id}
                 companyName={company.name}
                 hasGeminiKey={hasGeminiKey}
+                onSaveNote={
+                  onSaveCompanyIntel
+                    ? async (entry) => {
+                        await onSaveCompanyIntel(company.id, { deal_coach_entry: entry });
+                        onToast?.(`Saved Deal Coach note to ${company.name}'s profile.`);
+                      }
+                    : undefined
+                }
               />
             )}
 
@@ -527,14 +665,36 @@ export default function CompanyDrawer({
                 companyName={company.name}
                 hasGeminiKey={hasGeminiKey}
                 canEditCompany={canEditCompany}
-                onSaveDossier={async ({ notesAppend, buyingSignal: nextSignal }) => {
+                savedDossier={companyIntel?.deep_research}
+                onSaveDossier={async ({
+                  notesAppend,
+                  buyingSignal: nextSignal,
+                  report,
+                  agent,
+                  focusPrompt,
+                }) => {
                   const updatedNotes = `${notes || ''}${notesAppend}`.trim();
                   setNotes(updatedNotes);
                   if (nextSignal) setBuyingSignal(nextSignal);
-                  await onUpdateCompany(company.id, {
-                    notes: updatedNotes,
-                    ...(nextSignal ? { buying_signal: nextSignal } : {}),
-                  });
+                  if (onSaveCompanyIntel) {
+                    await onSaveCompanyIntel(company.id, {
+                      deep_research: {
+                        report,
+                        buying_signal_summary: nextSignal,
+                        agent,
+                        focus_prompt: focusPrompt,
+                      },
+                      company_patch: {
+                        notes: updatedNotes,
+                        ...(nextSignal ? { buying_signal: nextSignal } : {}),
+                      },
+                    });
+                  } else {
+                    await onUpdateCompany(company.id, {
+                      notes: updatedNotes,
+                      ...(nextSignal ? { buying_signal: nextSignal } : {}),
+                    });
+                  }
                 }}
                 onToast={onToast}
               />
@@ -548,6 +708,15 @@ export default function CompanyDrawer({
                 outreachLogs={companyLogs}
                 fixedCompanyId={company.id}
                 hasGeminiKey={hasGeminiKey}
+                onSaveAnalysis={
+                  onSaveCompanyIntel
+                    ? async ({ companyId: cid, replyExcerpt, result }) => {
+                        await onSaveCompanyIntel(cid, {
+                          reply_analysis_entry: { reply_excerpt: replyExcerpt, result },
+                        });
+                      }
+                    : undefined
+                }
                 onApplyClassification={async ({
                   latestOutreachLogId,
                   opportunityId,
@@ -588,6 +757,14 @@ export default function CompanyDrawer({
                 defaultServiceLine={serviceFit[0] || company.service_fit[0] || 'annotation_data'}
                 opportunity={companyOpps[0]}
                 hasGeminiKey={hasGeminiKey}
+                savedSequence={companyIntel?.sequence}
+                onSaveSequence={
+                  onSaveCompanyIntel
+                    ? async (seq) => {
+                        await onSaveCompanyIntel(company.id, { sequence: seq });
+                      }
+                    : undefined
+                }
                 onScheduleNextTouch={async (oppId, patch) => {
                   await onUpdateOpportunity(oppId, patch);
                 }}
