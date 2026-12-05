@@ -37,6 +37,7 @@ import {
   SERVICE_LINES,
   STAGE_LABEL_MAP,
 } from '@/lib/constants';
+import { appendContactFormToNotes, parseMultipleEmails } from '@/lib/contact-utils';
 import ContactFinderPanel from './ContactFinderPanel';
 import type {
   Company,
@@ -131,6 +132,8 @@ export default function CompanyDrawer({
   const [ctEmail, setCtEmail] = useState('');
   const [ctLinkedin, setCtLinkedin] = useState('');
   const [ctWhatsapp, setCtWhatsapp] = useState('');
+  const [ctPhone, setCtPhone] = useState('');
+  const [ctContactForm, setCtContactForm] = useState('');
   const [ctChannel, setCtChannel] = useState<Contact['preferred_channel']>('email');
   const [ctErr, setCtErr] = useState('');
 
@@ -192,21 +195,61 @@ export default function CompanyDrawer({
     if (!company || !ctName.trim()) return;
     setCtErr('');
     try {
+      const parsedEmails = parseMultipleEmails(ctEmail);
+      const primaryEmail = parsedEmails[0] || ctEmail.trim();
+      const extraEmails = parsedEmails.slice(1);
+
       await onCreateContact({
         company_id: company.id,
         full_name: ctName.trim(),
         role: ctRole.trim(),
-        email: ctEmail.trim(),
+        email: primaryEmail,
         linkedin_url: ctLinkedin.trim(),
         whatsapp: ctWhatsapp.trim(),
+        phone: ctPhone.trim(),
         preferred_channel: ctChannel,
         is_primary: companyContacts.length === 0,
       });
+
+      // Save any additional comma-separated emails as separate searchable contacts on the same company
+      const existingEmails = new Set(
+        companyContacts.map((c) => (c.email || '').trim().toLowerCase()).filter(Boolean)
+      );
+      if (primaryEmail) existingEmails.add(primaryEmail.toLowerCase());
+
+      for (const extraEmail of extraEmails) {
+        if (existingEmails.has(extraEmail)) continue;
+        await onCreateContact({
+          company_id: company.id,
+          full_name: `${ctName.trim()} (Alt Email)`,
+          role: ctRole.trim() || 'Additional Email',
+          email: extraEmail,
+          preferred_channel: 'email',
+          is_primary: false,
+          notes: `Additional email added with ${ctName.trim()}.`,
+        });
+        existingEmails.add(extraEmail);
+      }
+
+      if (ctContactForm.trim()) {
+        const nextNotes = appendContactFormToNotes(
+          company.notes || notes || '',
+          ctContactForm.trim(),
+          ctRole.trim() || 'Contact Form'
+        );
+        if (nextNotes !== (company.notes || '')) {
+          await onUpdateCompany(company.id, { notes: nextNotes });
+          setNotes(nextNotes);
+        }
+      }
+
       setCtName('');
       setCtRole('');
       setCtEmail('');
       setCtLinkedin('');
       setCtWhatsapp('');
+      setCtPhone('');
+      setCtContactForm('');
       setShowAddContact(false);
     } catch (err) {
       setCtErr(err instanceof Error ? err.message : 'Failed to add contact.');
@@ -835,9 +878,8 @@ export default function CompanyDrawer({
                     onChange={(e) => setCtRole(e.target.value)}
                   />
                   <input
-                    type="email"
                     className="input"
-                    placeholder="Work email"
+                    placeholder="Work email(s) — comma-separated for multiple"
                     value={ctEmail}
                     onChange={(e) => setCtEmail(e.target.value)}
                   />
@@ -849,9 +891,21 @@ export default function CompanyDrawer({
                   />
                   <input
                     className="input"
-                    placeholder="WhatsApp / Phone"
+                    placeholder="WhatsApp"
                     value={ctWhatsapp}
                     onChange={(e) => setCtWhatsapp(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="Phone number"
+                    value={ctPhone}
+                    onChange={(e) => setCtPhone(e.target.value)}
+                  />
+                  <input
+                    className="input"
+                    placeholder="Contact Form / Vendor Portal URL"
+                    value={ctContactForm}
+                    onChange={(e) => setCtContactForm(e.target.value)}
                   />
                   <select
                     className="select"

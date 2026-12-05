@@ -124,6 +124,21 @@ export interface Opportunity {
   updated_at: string;
 }
 
+export type OutreachContactMethodType =
+  | 'email'
+  | 'contact_form'
+  | 'linkedin'
+  | 'whatsapp'
+  | 'phone'
+  | 'vendor_portal'
+  | 'other';
+
+export interface OutreachContactMethod {
+  type: OutreachContactMethodType;
+  value: string;
+  label?: string;
+}
+
 export interface OutreachLog {
   id: string;
   company_id: string;
@@ -142,6 +157,8 @@ export interface OutreachLog {
   created_at: string;
   sent_from_email?: string;
   recipient_email?: string;
+  recipient_emails?: string[];
+  contact_methods?: OutreachContactMethod[];
   is_external?: boolean;
   external_source?: string;
   is_archived?: boolean;

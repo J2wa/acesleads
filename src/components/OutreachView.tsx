@@ -151,7 +151,9 @@ export default function OutreachView({
       if (q) {
         const companyName = comp?.name.toLowerCase() || '';
         const contactName = l.contact_id ? contactMap.get(l.contact_id)?.full_name.toLowerCase() || '' : '';
-        const hay = `${companyName} ${contactName} ${l.subject} ${l.pitch_summary} ${l.outcome} ${l.sent_from_email || ''} ${l.recipient_email || ''} ${l.external_source || ''}`.toLowerCase();
+        const extraEmails = (l.recipient_emails || []).join(' ');
+        const extraMethods = (l.contact_methods || []).map((m) => `${m.type} ${m.label || ''} ${m.value}`).join(' ');
+        const hay = `${companyName} ${contactName} ${l.subject} ${l.pitch_summary} ${l.outcome} ${l.sent_from_email || ''} ${l.recipient_email || ''} ${extraEmails} ${extraMethods} ${l.external_source || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -616,6 +618,45 @@ export default function OutreachView({
                     </span>
                   </div>
                 </div>
+
+                {((log.recipient_emails && log.recipient_emails.length > 1) ||
+                  (log.contact_methods && log.contact_methods.length > 0)) && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="muted" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                      Sent to / Methods:
+                    </span>
+                    {log.contact_methods && log.contact_methods.length > 0
+                      ? log.contact_methods.map((m) => {
+                          const isLink = /^https?:\/\//i.test(m.value);
+                          return isLink ? (
+                            <a
+                              key={`${m.type}:${m.value}`}
+                              href={m.value}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="pill pill-ok"
+                              style={{ fontSize: 11, textDecoration: 'none' }}
+                            >
+                              {m.label || m.type.replace('_', ' ')} ↗
+                            </a>
+                          ) : (
+                            <span
+                              key={`${m.type}:${m.value}`}
+                              className={`pill ${m.type === 'email' ? 'pill-blue mono' : 'mono'}`}
+                              style={{ fontSize: 11 }}
+                            >
+                              {m.type !== 'email' ? `${m.label || m.type}: ` : ''}
+                              {m.value}
+                            </span>
+                          );
+                        })
+                      : (log.recipient_emails || []).map((em) => (
+                          <span key={em} className="pill pill-blue mono" style={{ fontSize: 11 }}>
+                            {em}
+                          </span>
+                        ))}
+                  </div>
+                )}
 
                 {log.subject && (
                   <div style={{ fontWeight: 700, color: 'var(--ink)', fontSize: 14 }}>

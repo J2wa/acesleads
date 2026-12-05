@@ -194,3 +194,34 @@ export function appendContactFormToNotes(
     : `Contact Form: ${cleanUrl}`;
   return existingNotes?.trim() ? `${existingNotes.trim()}\n${cleanLabel}` : cleanLabel;
 }
+
+export function appendContactMethodToNotes(
+  existingNotes: string,
+  label: string,
+  value: string
+): string {
+  const cleanVal = (value || '').trim();
+  if (!cleanVal) return existingNotes;
+  if ((existingNotes || '').toLowerCase().includes(cleanVal.toLowerCase())) {
+    return existingNotes;
+  }
+  const cleanLabel = (label || 'Contact Method').trim();
+  const line = `${cleanLabel}: ${cleanVal}`;
+  return existingNotes?.trim() ? `${existingNotes.trim()}\n${line}` : line;
+}
+
+export function parseMultipleEmails(raw: string): string[] {
+  if (!raw) return [];
+  const matches = raw.match(EMAIL_REGEX) || [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of matches) {
+    const clean = m.trim().toLowerCase();
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+}
+

@@ -6,8 +6,11 @@ import {
   Copy,
   ExternalLink,
   Globe,
+  Link2,
   Mail,
   Pencil,
+  Phone,
+  Plus,
   RefreshCw,
   Send,
   Sparkles,
@@ -27,6 +30,7 @@ import {
   SERVICE_LINES,
   todayIsoDate,
 } from '@/lib/constants';
+import { parseMultipleEmails } from '@/lib/contact-utils';
 import {
   ACES_WEBSITE_DISPLAY,
   ACES_WEBSITE_URL,
@@ -38,6 +42,8 @@ import type {
   Contact,
   Opportunity,
   OutreachChannel,
+  OutreachContactMethod,
+  OutreachContactMethodType,
   OutreachTemplate,
   OutreachTone,
   ReplyStatus,
@@ -164,6 +170,13 @@ export default function OutreachComposerModal({
   const [subject, setSubject] = useState(initialDraft?.subject || '');
   const [body, setBody] = useState(initialDraft?.body || '');
   const [pitchSummary, setPitchSummary] = useState(initialDraft?.pitchSummary || '');
+
+  // Multiple contact emails & methods for this outreach (and optional auto-save to company)
+  const [outreachMethods, setOutreachMethods] = useState<OutreachContactMethod[]>([]);
+  const [newMethodType, setNewMethodType] = useState<OutreachContactMethodType>('email');
+  const [newMethodValue, setNewMethodValue] = useState('');
+  const [newMethodLabel, setNewMethodLabel] = useState('');
+  const [saveMethodsToCompany, setSaveMethodsToCompany] = useState(true);
 
   // Modifiable email footer for Joshua, teammates, or any other person
   const [includeLogoFooter, setIncludeLogoFooter] = useState(true);
@@ -492,8 +505,109 @@ export default function OutreachComposerModal({
     onToast('Copied message to clipboard.');
   }
 
+  const effectiveContactMethods: OutreachContactMethod[] = [];
+  {
+    const seen = new Set<string>();
+    const add = (m: OutreachContactMethod) => {
+      const val = m.type === 'email' ? m.value.trim().toLowerCase() : m.value.trim();
+      if (!val) return;
+      const key = `${m.type}:${val.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      effectiveContactMethods.push(
+        m.label?.trim()
+          ? { type: m.type, value: val, label: m.label.trim() }
+          : { type: m.type, value: val }
+      );
+    };
+
+    if (!externalMode && selectedContact?.email?.trim()) {
+      add({
+        type: 'email',
+        value: selectedContact.email.trim(),
+        label: selectedContact.full_name,
+      });
+    }
+    if (externalMode && recipientEmail.trim()) {
+      for (const em of parseMultipleEmails(recipientEmail)) {
+        add({
+          type: 'email',
+          value: em,
+          label: externalContactName.trim() || undefined,
+        });
+      }
+    }
+    for (const m of outreachMethods) add(m);
+  }
+
+  const effectiveRecipientEmails = effectiveContactMethods
+    .filter((m) => m.type === 'email')
+    .map((m) => m.value.toLowerCase());
+
+  function toggleOutreachMethod(method: OutreachContactMethod) {
+    const val = method.type === 'email' ? method.value.trim().toLowerCase() : method.value.trim();
+    if (!val) return;
+    const key = `${method.type}:${val.toLowerCase()}`;
+    setOutreachMethods((prev) => {
+      const exists = prev.some((m) => `${m.type}:${m.value.toLowerCase()}` === key);
+      if (exists) {
+        return prev.filter((m) => `${m.type}:${m.value.toLowerCase()}` !== key);
+      }
+      return [...prev, { ...method, value: val }];
+    });
+  }
+
+  function removeOutreachMethod(method: OutreachContactMethod) {
+    const key = `${method.type}:${method.value.toLowerCase()}`;
+    setOutreachMethods((prev) =>
+      prev.filter((m) => `${m.type}:${m.value.toLowerCase()}` !== key)
+    );
+    if (
+      !externalMode &&
+      method.type === 'email' &&
+      selectedContact?.email?.trim().toLowerCase() === method.value.toLowerCase()
+    ) {
+      setContactId('');
+    }
+  }
+
+  function handleAddOutreachMethod() {
+    const raw = newMethodValue.trim();
+    if (!raw) return;
+    const label = newMethodLabel.trim();
+
+    if (newMethodType === 'email') {
+      const parsed = parseMultipleEmails(raw);
+      if (parsed.length === 0) {
+        onToast('Enter one or more valid email addresses.', true);
+        return;
+      }
+      setOutreachMethods((prev) => {
+        const next = [...prev];
+        for (const em of parsed) {
+          const key = `email:${em}`;
+          if (!next.some((m) => `${m.type}:${m.value.toLowerCase()}` === key)) {
+            next.push(label ? { type: 'email', value: em, label } : { type: 'email', value: em });
+          }
+        }
+        return next;
+      });
+    } else {
+      const key = `${newMethodType}:${raw.toLowerCase()}`;
+      setOutreachMethods((prev) => {
+        if (prev.some((m) => `${m.type}:${m.value.toLowerCase()}` === key)) return prev;
+        return [
+          ...prev,
+          label ? { type: newMethodType, value: raw, label } : { type: newMethodType, value: raw },
+        ];
+      });
+    }
+    setNewMethodValue('');
+    setNewMethodLabel('');
+  }
+
   async function handleOpenGmail() {
-    const to = externalMode ? recipientEmail.trim() : selectedContact?.email || '';
+    const to = effectiveRecipientEmails.join(', ');
     const footerOpts = getFooterOptions();
     const formatted = formatEmailBody(body, {
       companyName: activeCompanyName,
@@ -548,6 +662,40 @@ export default function OutreachComposerModal({
       }
     }
 
+    // If user typed a value in the inline method input without clicking "Add", include it automatically!
+    const finalMethods: OutreachContactMethod[] = [...effectiveContactMethods];
+    if (newMethodValue.trim()) {
+      if (newMethodType === 'email') {
+        for (const em of parseMultipleEmails(newMethodValue)) {
+          if (!finalMethods.some((m) => m.type === 'email' && m.value.toLowerCase() === em)) {
+            finalMethods.push(
+              newMethodLabel.trim()
+                ? { type: 'email', value: em, label: newMethodLabel.trim() }
+                : { type: 'email', value: em }
+            );
+          }
+        }
+      } else {
+        const val = newMethodValue.trim();
+        if (
+          !finalMethods.some(
+            (m) => m.type === newMethodType && m.value.toLowerCase() === val.toLowerCase()
+          )
+        ) {
+          finalMethods.push(
+            newMethodLabel.trim()
+              ? { type: newMethodType, value: val, label: newMethodLabel.trim() }
+              : { type: newMethodType, value: val }
+          );
+        }
+      }
+    }
+    const finalEmails = Array.from(
+      new Set(
+        finalMethods.filter((m) => m.type === 'email').map((m) => m.value.toLowerCase())
+      )
+    );
+
     setSaving(true);
     setError('');
     try {
@@ -580,9 +728,10 @@ export default function OutreachComposerModal({
         outcome: outcome.trim(),
         sent_at: externalMode ? sentIso : undefined,
         sent_from_email: sentFromEmail.trim().toLowerCase(),
-        recipient_email: externalMode
-          ? recipientEmail.trim().toLowerCase()
-          : (selectedContact?.email || '').trim().toLowerCase(),
+        recipient_email: finalEmails[0] || '',
+        recipient_emails: finalEmails,
+        contact_methods: finalMethods,
+        save_methods_to_company: saveMethodsToCompany,
         is_external: externalMode,
         external_source: externalMode ? externalSource.trim() : '',
         advance_opportunity_stage: externalMode ? false : advanceStage,
@@ -696,11 +845,10 @@ export default function OutreachComposerModal({
                   />
                 </div>
                 <div className="field">
-                  <label>Recipient Email (optional)</label>
+                  <label>Recipient Email(s) (optional — comma-separated for multiple)</label>
                   <input
-                    type="email"
                     className="input"
-                    placeholder="alex@novarobotics.ai"
+                    placeholder="alex@novarobotics.ai, partnerships@novarobotics.ai"
                     value={recipientEmail}
                     onChange={(e) => setRecipientEmail(e.target.value)}
                   />
@@ -741,6 +889,7 @@ export default function OutreachComposerModal({
                       const nextCid = e.target.value;
                       setCompanyId(nextCid);
                       setOpportunityId('');
+                      setOutreachMethods([]);
                       const cContacts = contacts.filter((c) => c.company_id === nextCid);
                       setContactId(cContacts[0]?.id || '');
                     }}
@@ -754,7 +903,7 @@ export default function OutreachComposerModal({
                 </div>
 
                 <div className="field">
-                  <label>Contact</label>
+                  <label>Primary Contact</label>
                   <select
                     className="select"
                     value={contactId}
@@ -835,9 +984,11 @@ export default function OutreachComposerModal({
                 company={company}
                 companyContacts={companyContacts}
                 selectedContactId={contactId}
+                selectedMethods={effectiveContactMethods}
                 hasGeminiKey={hasGeminiKey}
                 compact
                 onSelectContactId={(id) => setContactId(id)}
+                onToggleMethod={toggleOutreachMethod}
                 onSelectChannel={(ch) => setChannel(ch)}
                 onOpenContactFormWithDraft={async (url) => {
                   const formatted = body.trim()
@@ -868,6 +1019,171 @@ export default function OutreachComposerModal({
                 onToast={onToast}
               />
             )}
+
+            {/* Multiple Contact Emails & Outreach Methods Tracker */}
+            <div
+              style={{
+                padding: '12px 14px',
+                borderRadius: 10,
+                border: '1px solid var(--line)',
+                background: '#fafbfe',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 9,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+                  Recipients &amp; Contact Methods Used ({effectiveContactMethods.length})
+                </div>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 11.5,
+                    color: 'var(--muted)',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={saveMethodsToCompany}
+                    onChange={(e) => setSaveMethodsToCompany(e.target.checked)}
+                  />
+                  Also save new emails &amp; methods to company Contacts / Profile
+                </label>
+              </div>
+
+              {effectiveContactMethods.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {effectiveContactMethods.map((m) => (
+                    <span
+                      key={`${m.type}:${m.value}`}
+                      className={`pill ${
+                        m.type === 'email'
+                          ? 'pill-blue'
+                          : m.type === 'contact_form' || m.type === 'vendor_portal'
+                            ? 'pill-ok'
+                            : ''
+                      }`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 11.5,
+                        padding: '3px 8px',
+                      }}
+                    >
+                      {m.type === 'email' ? (
+                        <Mail size={11} />
+                      ) : m.type === 'contact_form' || m.type === 'vendor_portal' ? (
+                        <Globe size={11} />
+                      ) : m.type === 'phone' || m.type === 'whatsapp' ? (
+                        <Phone size={11} />
+                      ) : (
+                        <Link2 size={11} />
+                      )}
+                      <span className="mono">{m.value}</span>
+                      {m.label && !m.value.toLowerCase().includes(m.label.toLowerCase()) && (
+                        <span style={{ opacity: 0.78 }}>({m.label})</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeOutreachMethod(m)}
+                        style={{
+                          border: 0,
+                          background: 'none',
+                          padding: 0,
+                          marginLeft: 2,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          opacity: 0.7,
+                        }}
+                        title="Remove from this outreach"
+                      >
+                        <X size={11} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="multi-method-row">
+                <select
+                  className="select"
+                  style={{ fontSize: 12, padding: '6px 8px' }}
+                  value={newMethodType}
+                  onChange={(e) =>
+                    setNewMethodType(e.target.value as OutreachContactMethodType)
+                  }
+                >
+                  <option value="email">Email(s)</option>
+                  <option value="contact_form">Contact Form</option>
+                  <option value="linkedin">LinkedIn</option>
+                  <option value="whatsapp">WhatsApp</option>
+                  <option value="phone">Phone</option>
+                  <option value="vendor_portal">Vendor Portal</option>
+                  <option value="other">Other Method</option>
+                </select>
+                <input
+                  className="input"
+                  style={{ fontSize: 12.5, padding: '6px 9px' }}
+                  placeholder={
+                    newMethodType === 'email'
+                      ? 'Add email(s): founder@co.ai, ops@co.ai'
+                      : newMethodType === 'contact_form' || newMethodType === 'vendor_portal'
+                        ? 'https://company.com/contact'
+                        : newMethodType === 'linkedin'
+                          ? 'https://linkedin.com/in/...'
+                          : newMethodType === 'whatsapp' || newMethodType === 'phone'
+                            ? '+1 555-0199'
+                            : 'Handle, Slack, Telegram, etc.'
+                  }
+                  value={newMethodValue}
+                  onChange={(e) => setNewMethodValue(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddOutreachMethod();
+                    }
+                  }}
+                />
+                <input
+                  className="input"
+                  style={{ fontSize: 12.5, padding: '6px 9px' }}
+                  placeholder="Name / label (opt.)"
+                  value={newMethodLabel}
+                  onChange={(e) => setNewMethodLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddOutreachMethod();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleAddOutreachMethod}
+                >
+                  <Plus size={12} /> Add
+                </button>
+              </div>
+              <div className="muted" style={{ fontSize: 11.5 }}>
+                {!externalMode
+                  ? 'Click any saved contact chip above to toggle it, or add extra emails/forms/channels here. Gmail Compose will include all selected emails.'
+                  : 'Add multiple recipient emails, contact form URLs, LinkedIn, WhatsApp, or phone numbers — all will be saved on the outreach and company.'}
+              </div>
+            </div>
 
             {!externalMode && company?.buying_signal && (
               <div className="banner" style={{ padding: '10px 13px', fontSize: 12.5 }}>

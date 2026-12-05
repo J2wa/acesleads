@@ -877,6 +877,8 @@ export const db = {
     const bodyWithMeta = embedOutreachMetaInBody(input.body || '', {
       sent_from_email: input.sent_from_email,
       recipient_email: input.recipient_email,
+      recipient_emails: input.recipient_emails,
+      contact_methods: input.contact_methods,
       is_external: input.is_external,
       external_source: input.external_source,
       is_archived: input.is_archived,
@@ -928,6 +930,8 @@ export const db = {
     const hasMetaChange =
       cleanPatch.sent_from_email !== undefined ||
       cleanPatch.recipient_email !== undefined ||
+      cleanPatch.recipient_emails !== undefined ||
+      cleanPatch.contact_methods !== undefined ||
       cleanPatch.is_external !== undefined ||
       cleanPatch.external_source !== undefined ||
       cleanPatch.is_archived !== undefined ||
@@ -938,6 +942,8 @@ export const db = {
       const dbPatch: Record<string, unknown> = { ...cleanPatch };
       delete dbPatch.sent_from_email;
       delete dbPatch.recipient_email;
+      delete dbPatch.recipient_emails;
+      delete dbPatch.contact_methods;
       delete dbPatch.is_external;
       delete dbPatch.external_source;
       delete dbPatch.is_archived;
@@ -960,6 +966,14 @@ export const db = {
             cleanPatch.recipient_email !== undefined
               ? cleanPatch.recipient_email
               : prev?.recipient_email,
+          recipient_emails:
+            cleanPatch.recipient_emails !== undefined
+              ? cleanPatch.recipient_emails
+              : prev?.recipient_emails,
+          contact_methods:
+            cleanPatch.contact_methods !== undefined
+              ? cleanPatch.contact_methods
+              : prev?.contact_methods,
           is_external:
             cleanPatch.is_external !== undefined ? cleanPatch.is_external : prev?.is_external,
           external_source:

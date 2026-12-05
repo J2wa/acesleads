@@ -171,11 +171,13 @@ export async function ingestInboundEmail(input: InboundEmailInput): Promise<Inge
     }
   }
 
-  // Match to most recent outreach log (exact recipient_email match first, then same company email outreach)
+  // Match to most recent outreach log (exact recipient_email/recipient_emails match first, then same company email outreach)
   const matchedOutreach =
     outreachLogs.find(
       (l) =>
-        l.recipient_email && normalizeEmail(l.recipient_email) === fromEmail
+        (l.recipient_email && normalizeEmail(l.recipient_email) === fromEmail) ||
+        (Array.isArray(l.recipient_emails) &&
+          l.recipient_emails.some((em) => normalizeEmail(em) === fromEmail))
     ) ||
     (matchedCompany
       ? outreachLogs.find(
