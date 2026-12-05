@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowUpRight, Lock, Mail, ShieldCheck } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Lock, Mail, Play, ShieldCheck } from 'lucide-react';
 import AcesLoader, { InteractiveAcesLogo } from '@/components/AcesLoader';
 import { getSupabaseBrowser } from '@/lib/supabase';
 
@@ -131,6 +132,18 @@ export default function LoginPage() {
             Built for the ACES Intelligence team to answer three questions every morning: which
             companies to contact, who owns each opportunity, and what happens next.
           </p>
+
+          <div className="login-demo-actions">
+            <Link id="login-hero-demo-btn" href="/demo" className="btn btn-primary">
+              <Play size={14} /> Try Interactive Leads Demo
+            </Link>
+            <a
+              href="https://business.acesintelligence.xyz/?solution=AI+Lead+%26+CRM+System#contact"
+              className="btn btn-secondary"
+            >
+              Request Custom CRM <ArrowUpRight size={14} />
+            </a>
+          </div>
 
           {/* Illustrative Pipeline Console echoing acesintelligence.xyz review console */}
           <div className="login-console" aria-hidden="true">
@@ -341,6 +354,16 @@ export default function LoginPage() {
               Need external collaborator access? Ask an ACES Admin to add your email in{' '}
               <strong>Access &amp; Roles</strong>.
             </div>
+          </div>
+
+          <div className="login-demo-callout">
+            <div>
+              <strong>Visiting for a Leads System demo?</strong>
+              <span>No login required — explore our sample pipeline, AI drafts &amp; follow-up queue.</span>
+            </div>
+            <Link id="login-card-demo-btn" href="/demo" className="btn btn-primary btn-sm">
+              Open Demo <ArrowRight size={13} />
+            </Link>
           </div>
         </div>
       </section>
