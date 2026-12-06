@@ -1,7 +1,14 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk } from '@/lib/api-helpers';
-import { normalizeDomain, normalizeEmail, todayIsoDate } from '@/lib/constants';
+import {
+  ALL_SERVICE_LINE_IDS,
+  inferRecommendedOutcomeOffer,
+  normalizeDomain,
+  normalizeEmail,
+  normalizeServiceLine,
+  todayIsoDate,
+} from '@/lib/constants';
 import { db } from '@/lib/db';
 import type { ServiceLine } from '@/lib/types';
 
@@ -23,12 +30,7 @@ const FREE_EMAIL_DOMAINS = new Set([
   'ymail.com',
 ]);
 
-const VALID_SERVICE_LINES = new Set<ServiceLine>([
-  'annotation_data',
-  'model_evaluation',
-  'business_systems',
-  'ai_agents',
-]);
+const VALID_SERVICE_LINES = new Set<ServiceLine>(ALL_SERVICE_LINE_IDS);
 
 interface InboundLeadPayload {
   submissionId?: string;
@@ -74,8 +76,9 @@ function inferServiceLines(
   message: string,
   explicit?: ServiceLine
 ): ServiceLine[] {
-  if (explicit && VALID_SERVICE_LINES.has(explicit)) {
-    return [explicit];
+  const normalizedExplicit = normalizeServiceLine(explicit);
+  if (normalizedExplicit && VALID_SERVICE_LINES.has(normalizedExplicit)) {
+    return [normalizedExplicit];
   }
 
   const text = `${sourceSite} ${serviceFocus} ${message}`.toLowerCase();
@@ -89,10 +92,16 @@ function inferServiceLines(
       lines.push('ai_agents');
     }
   } else {
-    if (/eval|rlhf|medical|legal|speech|voice|reasoning|rubric|red-team|benchmark/.test(text)) {
+    if (/clinical|medical|soap|healthcare|md|rn|pt|legal|attorney|lawyer|redlin|citation|compliance|domain\s*expert|pod/.test(text)) {
+      lines.push('domain_expert_pods');
+    }
+    if (/egocentric|30fps|vla|robot|manipulation|trajectory|trajectories|gui\s*agent|data\s*collection|capture/.test(text)) {
+      lines.push('data_collection');
+    }
+    if (/eval|rlhf|speech|voice|mos|cmos|turn-taking|reasoning|rubric|red-team|benchmark|hallucination/.test(text)) {
       lines.push('model_evaluation');
     }
-    if (/annotat|label|multimodal|vlm|dataset|data collection|sft|video|audio|multilingual/.test(text)) {
+    if (/annotat|label|gold\s*dataset|multimodal|vlm|ocr|chart|series-swap|dataset|sft|video|audio|multilingual/.test(text)) {
       lines.push('annotation_data');
     }
     if (/business ai|business system|pos|booking|payroll|wholesale/.test(text)) {
@@ -237,7 +246,7 @@ export async function POST(req: NextRequest) {
         proposed_pitch:
           primaryServiceLine === 'business_systems' || primaryServiceLine === 'ai_agents'
             ? 'Schedule discovery call & share interactive ACES workflow prototype'
-            : 'Offer 50-sample Proof Before Scale pilot with rubric feedback within 3 business days',
+            : inferRecommendedOutcomeOffer(serviceLines, `${serviceFocus} ${message}`).pitchLine,
         service_fit: serviceLines,
         fit_tier: 'high',
         priority: 'P0',

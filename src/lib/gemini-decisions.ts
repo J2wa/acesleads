@@ -151,27 +151,27 @@ export async function scoreLeadWithGeminiDecisions(
       priority: {
         type: 'choice',
         instructions:
-          'Assign the outreach queue priority tier for this lead for ACES Intelligence (a B2B provider of multimodal AI data annotation, domain-expert model evaluation/RLHF, internal business web systems, and custom AI agents). Use company.buying_signal, company.recent_funding, computed_signals, and any attached document or screenshot.',
+          'Assign the outreach queue priority tier for this lead for ACES Intelligence (4 flagship AI pillars: Data Collection [Multimodal & VLA], Annotation & Gold Datasets, Managed Model Evaluation [<24h Manila Overnight SLA], and Domain Expert Pods [PRC-licensed MD/RN/PT & Bar-admitted attorneys]). Use company.buying_signal, company.recent_funding, computed_signals, and any attached document or screenshot.',
         criteria: {
-          P0: 'Top priority: strong verified buying signal or fresh funding, high alignment with ACES services, and actionable timing or reachable contact.',
-          P1: 'Standard priority: clear relevance to at least one ACES service line with moderate buying signal or partial contact readiness.',
-          P2: 'Exploratory priority: weak or speculative buying signal, early research needed, or unclear fit for ACES services.',
+          P0: 'Top priority: Seed–Series C funding, recent model/voice/agent/VLM launch, or active hiring for AI Evaluation Engineer / Data Ops / RLHF / Clinical Safety Lead with strong alignment to ACES AI pillars.',
+          P1: 'Standard priority: clear relevance to at least one ACES AI pillar with moderate buying signal or partial contact readiness.',
+          P2: 'Exploratory priority: weak or speculative buying signal, early research needed, or unclear fit for ACES AI pillars.',
         },
       },
       fit_tier: {
         type: 'choice',
         instructions:
-          'Classify the overall Ideal Customer Profile (ICP) fit tier of this company for ACES Intelligence services (data annotation, model evaluation/RLHF, business workflow systems, custom AI agents).',
+          'Classify the overall Ideal Customer Profile (ICP) fit tier of this company for ACES Intelligence 4 flagship AI pillars across Voice & Conversational AI, Clinical & Healthcare AI, Legal & Compliance AI, and Multimodal VLM / Document AI & Robotics/VLA.',
         criteria: {
-          high: 'Strong ICP match: directly builds AI models, multimodal datasets, robotics/speech/vision systems, or explicitly needs domain-expert evaluation, workflow tooling, or AI agents.',
-          medium: 'Moderate ICP match: plausible need for ACES data, evaluation, internal tooling, or AI agent services, but scope or urgency is less explicit.',
-          exploratory: 'Exploratory or weak ICP match: limited evidence of current need for ACES services or outside core target verticals.',
+          high: 'Strong ICP match: directly builds Voice/Conversational AI, Clinical/Healthcare AI, Legal/Compliance AI, Multimodal VLM/Document AI, GUI Agents, or Robotics/VLA needing managed evals, gold datasets, multimodal capture, or domain expert pods.',
+          medium: 'Moderate ICP match: plausible need for ACES data collection, gold datasets, model evaluation, or domain expert pods, but scope or urgency is less explicit.',
+          exploratory: 'Exploratory or weak ICP match: limited evidence of current need for ACES AI pillars, non-AI SMB business, or outside core verticals.',
         },
       },
       outreach_readiness: {
         type: 'score',
         instructions:
-          'Rate how ready this lead is for an ACES Intelligence sales representative to send targeted B2B outreach right now, considering buying signal strength, service-fit clarity, and computed_signals.has_any_contact_channel.',
+          'Rate how ready this lead is for an ACES Intelligence sales representative to send outcome-first B2B outreach right now, considering buying signal strength (funding/launch/hiring), AI pillar clarity, and computed_signals.has_any_contact_channel.',
         criteria: OUTREACH_READINESS_RUBRIC,
       },
       worth_immediate_outreach: {
@@ -180,53 +180,53 @@ export async function scoreLeadWithGeminiDecisions(
           'Should an ACES Intelligence rep prioritize contacting or following up with this company this week?',
         criteria: {
           true_description:
-            'There is a credible buying signal or relevant AI/workflow need and enough context to send a tailored pitch now.',
+            'There is a credible AI buying signal (Seed–Series C funding, recent model/voice/agent launch, or AI Eval/Data Ops/RLHF/Clinical Safety hiring) and enough context to pitch a 50-Sample Proof Before Scale (3 days) or Managed Eval Retainer.',
           false_description:
-            'The lead lacks a clear buying signal, is a poor fit, or needs further research before outreach.',
+            'The lead lacks a clear buying signal, is a direct data-labeling competitor, is a poor fit, or needs further research before outreach.',
+        },
+      },
+      fit_data_collection: {
+        type: 'noul',
+        instructions:
+          'Is this company a strong fit for ACES Intelligence "Data Collection (Multimodal & VLA)" (30fps egocentric video & manipulation demos, GUI agent trajectories, Taglish/SEA & multilingual voice capture, acoustic noise recordings)?',
+        criteria: {
+          true_description:
+            'Company trains robotics/VLA policies, world models, GUI/computer-use agents, or multilingual speech models requiring bespoke real-world multimodal or voice capture.',
+          false_description:
+            'No meaningful indication that the company needs bespoke multimodal, VLA, trajectory, or voice data collection.',
         },
       },
       fit_annotation_data: {
         type: 'noul',
         instructions:
-          'Is this company a strong fit for ACES Intelligence "Annotation & Data Collection" (multimodal speech, Tagalog/SEA multilingual, video, egocentric robotics capture, audio/music QA, or SFT datasets)?',
+          'Is this company a strong fit for ACES Intelligence "Annotation & Gold Datasets" (AI-pre-labeled + structured disagreement adjudication for chart/OCR series-swap grounding, ASR diarization, temporal video action tags, or SFT Gold Dataset Packs)?',
         criteria: {
           true_description:
-            'Company trains, fine-tunes, or ships AI/ML models requiring labeled multimodal, speech, multilingual, video, robotics, or domain datasets.',
+            'Company ships or fine-tunes VLMs, Document AI, speech, or multimodal models requiring high-IAA adjudicated gold datasets or SFT packs.',
           false_description:
-            'No meaningful indication that the company needs training data annotation or data collection.',
+            'No meaningful indication that the company needs gold dataset annotation or structured disagreement adjudication.',
         },
       },
       fit_model_evaluation: {
         type: 'noul',
         instructions:
-          'Is this company a strong fit for ACES Intelligence "Model Evaluation" (RLHF, VLM/LLM reasoning benchmarks, rubric co-design, and domain-expert evaluation in medical, legal, finance, engineering, or education)?',
+          'Is this company a strong fit for ACES Intelligence "Managed Model Evaluation" (MOS/CMOS voice evals, accents/code-switching & turn-taking latency QA, hallucination & citation audits, VLM reasoning benchmarks, or <24h Manila overnight pre-release eval retainers)?',
         criteria: {
           true_description:
-            'Company develops or deploys foundation models, domain AI assistants, or high-stakes AI products that benefit from human rubric evaluation or RLHF.',
+            'Company ships voice agents, LLMs, VLMs, or vertical AI products requiring ongoing human pre-release evaluations, RLHF, or regression suites.',
           false_description:
-            'No meaningful indication that the company needs human model evaluation or RLHF.',
+            'No meaningful indication that the company needs managed model evaluation or RLHF.',
         },
       },
-      fit_business_systems: {
+      fit_domain_expert_pods: {
         type: 'noul',
         instructions:
-          'Is this company a strong fit for ACES Intelligence "Business Systems" (internal business web applications, workflow tooling, QA dashboards, CRM/ops tooling, or operational automation)?',
+          'Is this company a strong fit for ACES Intelligence "Domain Expert Pods" (dedicated PRC-licensed MD/RN/PT clinicians for SOAP/clinical safety audits & medical VLMs, or Bar-admitted attorneys for citation grounding, contract redlining & regulatory policy red-teaming)?',
         criteria: {
           true_description:
-            'Company signals operational bottlenecks, manual workflows, internal tooling needs, or custom web dashboard/CRM requirements.',
+            'Company builds clinical/healthcare AI, legal/compliance AI, or high-stakes regulated AI requiring credentialed MD/RN/PT or Bar-admitted attorney specialist pods.',
           false_description:
-            'No meaningful indication that the company needs custom internal business systems or workflow tooling.',
-        },
-      },
-      fit_ai_agents: {
-        type: 'noul',
-        instructions:
-          'Is this company a strong fit for ACES Intelligence "AI Agents" (custom autonomous AI agents or digital employees for inbox triage, research, reporting, customer ops, or follow-ups)?',
-        criteria: {
-          true_description:
-            'Company is adopting or would directly benefit from custom AI agents to automate repetitive knowledge work, triage, or research workflows.',
-          false_description:
-            'No meaningful indication that the company needs custom AI agents.',
+            'No meaningful indication that the company needs credentialed domain expert pods.',
         },
       },
     },
@@ -288,12 +288,12 @@ export async function scoreLeadWithGeminiDecisions(
   const immediateConfidence =
     immediateAns?.type === 'noul' ? clampProb(immediateAns.confidence) : 0.5;
 
-  // 5) Service-line probabilities (4 independent noul checks)
+  // 5) Service-line probabilities (4 flagship AI pillar noul checks)
   const serviceKeyPairs: Array<{ key: string; serviceLine: ServiceLine }> = [
+    { key: 'fit_data_collection', serviceLine: 'data_collection' },
     { key: 'fit_annotation_data', serviceLine: 'annotation_data' },
     { key: 'fit_model_evaluation', serviceLine: 'model_evaluation' },
-    { key: 'fit_business_systems', serviceLine: 'business_systems' },
-    { key: 'fit_ai_agents', serviceLine: 'ai_agents' },
+    { key: 'fit_domain_expert_pods', serviceLine: 'domain_expert_pods' },
   ];
 
   const serviceFitScores: LeadDecisionServiceFitItem[] = serviceKeyPairs

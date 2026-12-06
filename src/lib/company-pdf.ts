@@ -1,4 +1,8 @@
-import { CHANNEL_LABEL_MAP, SERVICE_LINE_MAP, STAGE_LABEL_MAP } from './constants';
+import {
+  CHANNEL_LABEL_MAP,
+  getServiceLineMeta,
+  STAGE_LABEL_MAP,
+} from './constants';
 import { extractCompanyReachOptions } from './contact-utils';
 import type {
   Company,
@@ -443,7 +447,7 @@ export function buildCompanyProfilePdfBytes(payload: CompanyProfileExportPayload
   doc.addKeyValue('Priority / Fit Tier', [company.priority || 'Unset', company.fit_tier].filter(Boolean).join(' | '));
   doc.addKeyValue(
     'Service Fit',
-    (company.service_fit || []).map((s) => SERVICE_LINE_MAP[s]?.label || s).join(', ') || 'None'
+    (company.service_fit || []).map((s) => getServiceLineMeta(s).label).join(', ') || 'None'
   );
   doc.addKeyValue(
     'Recent Funding',
@@ -472,7 +476,7 @@ export function buildCompanyProfilePdfBytes(payload: CompanyProfileExportPayload
     const prob = Math.round(Math.max(0, Math.min(1, fc.can_aces_help_probability)) * 100);
     const serviceLabel =
       fc.recommended_service_line !== 'none'
-        ? SERVICE_LINE_MAP[fc.recommended_service_line]?.label || fc.recommended_service_line
+        ? getServiceLineMeta(fc.recommended_service_line).label
         : 'No strong ACES service fit';
     doc.addSectionHeader(
       '2. Saved ACES Fit Check',
@@ -525,9 +529,9 @@ export function buildCompanyProfilePdfBytes(payload: CompanyProfileExportPayload
     if (sc.service_fit_scores?.length > 0) {
       doc.addParagraph('Calibrated Service Line Fit:', { bold: true });
       for (const sf of sc.service_fit_scores) {
-        const meta = SERVICE_LINE_MAP[sf.service_line];
+        const meta = getServiceLineMeta(sf.service_line);
         doc.addBullet(
-          `${meta?.label || sf.service_line}: ${Math.round(sf.probability * 100)}%${sf.recommended ? ' (Recommended)' : ''}`
+          `${meta.label}: ${Math.round(sf.probability * 100)}%${sf.recommended ? ' (Recommended)' : ''}`
         );
       }
     }
@@ -730,7 +734,7 @@ export function openPrintableCompanyProfile(payload: CompanyProfileExportPayload
     <h2>Saved ACES Fit Check (${escapeHtml(new Date(intel!.fit_check!.saved_at).toLocaleString())})</h2>
     <div style="margin-bottom:8px;">
       <span class="pill ${fc.verdict === 'approach' ? 'pill-ok' : fc.verdict === 'skip' ? 'pill-danger' : 'pill-warn'}">${escapeHtml(fc.verdict.toUpperCase())} · ${Math.round(fc.can_aces_help_probability * 100)}% fit</span>
-      ${fc.recommended_service_line !== 'none' ? `<span class="pill">${escapeHtml(SERVICE_LINE_MAP[fc.recommended_service_line]?.label || fc.recommended_service_line)}</span>` : ''}
+      ${fc.recommended_service_line !== 'none' ? `<span class="pill">${escapeHtml(getServiceLineMeta(fc.recommended_service_line).label)}</span>` : ''}
     </div>
     <p style="font-size:13.5px;font-weight:600;margin:6px 0;">${escapeHtml(fc.honest_assessment)}</p>
     <p style="font-size:13px;color:#5a6680;margin:4px 0 10px;">${escapeHtml(fc.company_summary)}</p>
@@ -748,7 +752,7 @@ export function openPrintableCompanyProfile(payload: CompanyProfileExportPayload
     <span class="pill">${escapeHtml(sc.recommended_priority)}</span>
     <span class="pill pill-ok">${sc.outreach_readiness.normalized_score}/100 Readiness</span>
     <p style="font-size:13px;">${escapeHtml(sc.triage_summary)}</p>
-    ${sc.service_fit_scores?.length ? `<ul>${sc.service_fit_scores.map((sf) => `<li><strong>${escapeHtml(SERVICE_LINE_MAP[sf.service_line]?.label || sf.service_line)}:</strong> ${Math.round(sf.probability * 100)}%${sf.recommended ? ' (Recommended)' : ''}</li>`).join('')}</ul>` : ''}
+    ${sc.service_fit_scores?.length ? `<ul>${sc.service_fit_scores.map((sf) => `<li><strong>${escapeHtml(getServiceLineMeta(sf.service_line).label)}:</strong> ${Math.round(sf.probability * 100)}%${sf.recommended ? ' (Recommended)' : ''}</li>`).join('')}</ul>` : ''}
   </div>`
       : ''
   }

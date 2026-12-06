@@ -84,7 +84,7 @@ create table if not exists public.outreach_templates (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   service_line text not null
-    check (service_line in ('annotation_data', 'model_evaluation', 'business_systems', 'ai_agents', 'general')),
+    check (service_line in ('data_collection', 'annotation_data', 'model_evaluation', 'domain_expert_pods', 'business_systems', 'ai_agents', 'general')),
   channel text not null
     check (channel in ('email', 'linkedin', 'whatsapp', 'call', 'vendor_application')),
   subject_template text,
@@ -103,7 +103,7 @@ create table if not exists public.opportunities (
   stage text not null default 'new'
     check (stage in ('new', 'qualified', 'contacted', 'in_discussion', 'proposal_pilot', 'won', 'lost')),
   service_line text not null
-    check (service_line in ('annotation_data', 'model_evaluation', 'business_systems', 'ai_agents')),
+    check (service_line in ('data_collection', 'annotation_data', 'model_evaluation', 'domain_expert_pods', 'business_systems', 'ai_agents')),
   estimated_value numeric(12, 2) not null default 0,
   next_action text,
   next_action_date date,
@@ -153,7 +153,7 @@ create table if not exists public.discovery_alerts (
   name text not null,
   query_keywords text not null,
   service_line text not null
-    check (service_line in ('annotation_data', 'model_evaluation', 'business_systems', 'ai_agents')),
+    check (service_line in ('data_collection', 'annotation_data', 'model_evaluation', 'domain_expert_pods', 'business_systems', 'ai_agents')),
   active boolean not null default true,
   created_by uuid references public.team_members(id) on delete set null,
   last_run_at timestamptz,
@@ -170,7 +170,7 @@ create table if not exists public.discovery_matches (
   snippet text,
   buying_signal text not null,
   service_line text not null
-    check (service_line in ('annotation_data', 'model_evaluation', 'business_systems', 'ai_agents')),
+    check (service_line in ('data_collection', 'annotation_data', 'model_evaluation', 'domain_expert_pods', 'business_systems', 'ai_agents')),
   status text not null default 'pending' check (status in ('pending', 'qualified', 'dismissed')),
   reviewed_by uuid references public.team_members(id) on delete set null,
   created_at timestamptz not null default now()

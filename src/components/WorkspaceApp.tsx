@@ -46,6 +46,7 @@ import type {
   PartnerRecord,
   Role,
   SavedOutreachDraftIntel,
+  TemplateServiceLine,
   WorkspacePayload,
 } from '@/lib/types';
 import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
@@ -117,7 +118,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
       subject?: string;
       body?: string;
       pitchSummary?: string;
-      serviceLine?: 'annotation_data' | 'model_evaluation' | 'business_systems' | 'ai_agents' | 'general';
+      serviceLine?: TemplateServiceLine;
     };
   }>({ open: false });
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
@@ -381,7 +382,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
       subject?: string;
       body?: string;
       pitchSummary?: string;
-      serviceLine?: 'annotation_data' | 'model_evaluation' | 'business_systems' | 'ai_agents' | 'general';
+      serviceLine?: TemplateServiceLine;
     }
   ) => {
     setComposerState({ open: true, companyId, opportunityId, initialDraft });
