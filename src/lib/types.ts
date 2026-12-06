@@ -807,6 +807,22 @@ export interface SavedReplyAnalysisEntry extends SavedToolMeta {
   result: ReplyClassificationResult;
 }
 
+export interface SavedOutreachDraftIntel extends SavedToolMeta {
+  opportunity_id?: string | null;
+  contact_id?: string | null;
+  channel: OutreachChannel;
+  service_line: TemplateServiceLine;
+  tone: OutreachTone;
+  template_id?: string;
+  extra_instructions?: string;
+  subject: string;
+  body: string;
+  pitch_summary: string;
+  sent_from_email?: string;
+  contact_methods?: OutreachContactMethod[];
+  model?: string;
+}
+
 export interface CompanyIntelProfile {
   company_id: string;
   fit_check?: SavedFitCheckIntel | null;
@@ -817,9 +833,11 @@ export interface CompanyIntelProfile {
   contact_search?: SavedContactSearchIntel | null;
   sequence?: SavedSequenceIntel | null;
   reply_analyses?: SavedReplyAnalysisEntry[];
+  outreach_draft?: SavedOutreachDraftIntel | null;
   research_status?: 'draft' | 'in_progress' | 'ready';
   updated_at: string;
 }
+
 
 
 

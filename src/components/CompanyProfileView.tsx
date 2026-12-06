@@ -397,7 +397,8 @@ export default function CompanyProfileView({
               className="btn btn-primary btn-sm"
               onClick={() => onOpenComposer(activeCompany.id, companyOpps[0]?.id)}
             >
-              <Send size={13} /> Draft Outreach
+              <Send size={13} />{' '}
+              {intel?.outreach_draft ? 'Resume Saved Draft' : 'Draft Outreach'}
             </button>
             <button
               type="button"
@@ -408,6 +409,62 @@ export default function CompanyProfileView({
             </button>
           </div>
         </div>
+
+        {intel?.outreach_draft && (
+          <div
+            style={{
+              marginTop: 12,
+              padding: '12px 14px',
+              borderRadius: 12,
+              background: '#eef6ff',
+              border: '1px solid var(--line-2)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: 12,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 240 }}>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                <span className="pill pill-blue" style={{ fontSize: 11 }}>
+                  Autosaved Outreach Draft (Unsent)
+                </span>
+                <span className="muted mono" style={{ fontSize: 11.5 }}>
+                  Saved {formatDateTime(intel.outreach_draft.saved_at)}
+                  {intel.outreach_draft.saved_by ? ` by ${intel.outreach_draft.saved_by}` : ''}
+                </span>
+              </div>
+              {intel.outreach_draft.subject && (
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>
+                  Subject: {intel.outreach_draft.subject}
+                </div>
+              )}
+              {intel.outreach_draft.body && (
+                <div
+                  className="muted"
+                  style={{
+                    fontSize: 12.5,
+                    marginTop: 3,
+                    whiteSpace: 'pre-wrap',
+                    maxHeight: 62,
+                    overflow: 'hidden',
+                  }}
+                >
+                  {intel.outreach_draft.body.slice(0, 220)}
+                  {intel.outreach_draft.body.length > 220 ? '…' : ''}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onOpenComposer(activeCompany.id, intel.outreach_draft?.opportunity_id || companyOpps[0]?.id)}
+            >
+              <Send size={13} /> Resume &amp; Send Draft
+            </button>
+          </div>
+        )}
 
         {/* Research Readiness Bar & 6-Step Checklist */}
         <div className="profile-readiness-box">

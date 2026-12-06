@@ -780,7 +780,7 @@ export default function ContactsView({
 
       {/* Add / Edit Contact Modal */}
       {modalOpen && (
-        <div className="overlay" onClick={() => setModalOpen(false)}>
+        <div className="overlay">
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>

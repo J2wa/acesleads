@@ -1155,7 +1155,7 @@ export default function PartnersView({
 
       {/* Add / Edit Partner Modal */}
       {modalOpen && (
-        <div className="overlay" onClick={() => setModalOpen(false)}>
+        <div className="overlay">
           <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>

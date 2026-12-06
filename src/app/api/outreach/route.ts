@@ -323,6 +323,20 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // Clear pending autosaved draft for this company now that outreach has been logged
+    try {
+      const existingIntel = await db.getCompanyIntel(resolvedCompanyId);
+      if (existingIntel?.outreach_draft) {
+        await db.upsertCompanyIntel(
+          resolvedCompanyId,
+          { outreach_draft: null },
+          { id: user.id, name: user.full_name }
+        );
+      }
+    } catch {
+      // Non-fatal: outreach log already succeeded
+    }
+
     return jsonOk({ log, savedMethodsCount }, 201);
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to log outreach.';

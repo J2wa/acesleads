@@ -33,6 +33,7 @@ import type {
   ReplyClassificationResult,
   Role,
   SafeWorkspaceSettings,
+  SavedOutreachDraftIntel,
   TeamMember,
   WorkspaceSettings,
 } from './types';
@@ -1783,6 +1784,7 @@ export const db = {
         result: ReplyClassificationResult;
       };
       delete_reply_analysis_id?: string;
+      outreach_draft?: Omit<SavedOutreachDraftIntel, 'saved_at' | 'saved_by' | 'saved_by_id'> | null;
       research_status?: 'draft' | 'in_progress' | 'ready';
     },
     actor?: { id?: string | null; name?: string }
@@ -1879,6 +1881,34 @@ export const db = {
       next.reply_analyses = (next.reply_analyses || []).filter(
         (r) => r.id !== patch.delete_reply_analysis_id
       );
+    }
+
+    if (patch.outreach_draft !== undefined) {
+      if (
+        patch.outreach_draft === null ||
+        (!patch.outreach_draft.subject?.trim() && !patch.outreach_draft.body?.trim())
+      ) {
+        next.outreach_draft = null;
+      } else {
+        next.outreach_draft = {
+          ...meta,
+          opportunity_id: patch.outreach_draft.opportunity_id ?? null,
+          contact_id: patch.outreach_draft.contact_id ?? null,
+          channel: patch.outreach_draft.channel || 'email',
+          service_line: patch.outreach_draft.service_line || 'annotation_data',
+          tone: patch.outreach_draft.tone || 'founder_pitch',
+          template_id: patch.outreach_draft.template_id || '',
+          extra_instructions: patch.outreach_draft.extra_instructions || '',
+          subject: (patch.outreach_draft.subject || '').trim(),
+          body: patch.outreach_draft.body || '',
+          pitch_summary: (patch.outreach_draft.pitch_summary || '').trim(),
+          sent_from_email: (patch.outreach_draft.sent_from_email || '').trim().toLowerCase(),
+          contact_methods: Array.isArray(patch.outreach_draft.contact_methods)
+            ? patch.outreach_draft.contact_methods
+            : [],
+          model: patch.outreach_draft.model || '',
+        };
+      }
     }
 
     if (patch.research_status) {

@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
+  Clock,
   Copy,
   ExternalLink,
   Globe,
@@ -14,6 +16,7 @@ import {
   RefreshCw,
   Send,
   Sparkles,
+  Trash2,
   UserPlus,
   Wand2,
   X,
@@ -48,9 +51,12 @@ import type {
   OutreachTemplate,
   OutreachTone,
   ReplyStatus,
+  SavedOutreachDraftIntel,
   TemplateServiceLine,
   TeamMember,
 } from '@/lib/types';
+
+type DraftPayloadInput = Omit<SavedOutreachDraftIntel, 'saved_at' | 'saved_by' | 'saved_by_id'>;
 
 interface SavedFooterPreset {
   id: string;
@@ -64,6 +70,7 @@ interface SavedFooterPreset {
 
 const LAST_FROM_EMAIL_KEY = 'aces_last_sent_from_email';
 const CUSTOM_FOOTERS_KEY = 'aces_custom_email_footers';
+const DRAFT_STORAGE_PREFIX = 'aces_outreach_draft_v1_';
 
 function loadLastFromEmail(fallback: string): string {
   if (typeof window === 'undefined') return fallback;
@@ -83,6 +90,64 @@ function loadSavedFooterPresets(): SavedFooterPreset[] {
     return Array.isArray(parsed) ? (parsed as SavedFooterPreset[]) : [];
   } catch {
     return [];
+  }
+}
+
+function loadLocalDraft(companyId: string): SavedOutreachDraftIntel | null {
+  if (typeof window === 'undefined' || !companyId) return null;
+  try {
+    const raw = window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${companyId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedOutreachDraftIntel;
+    if (!parsed || (!parsed.subject?.trim() && !parsed.body?.trim())) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function saveLocalDraft(companyId: string, draft: SavedOutreachDraftIntel | null) {
+  if (typeof window === 'undefined' || !companyId) return;
+  try {
+    if (!draft || (!draft.subject?.trim() && !draft.body?.trim())) {
+      window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${companyId}`);
+    } else {
+      window.localStorage.setItem(`${DRAFT_STORAGE_PREFIX}${companyId}`, JSON.stringify(draft));
+    }
+  } catch {
+    // ignore storage quota / privacy errors
+  }
+}
+
+function buildDraftFingerprint(companyId: string, draft: DraftPayloadInput): string {
+  return JSON.stringify({
+    companyId,
+    opportunity_id: draft.opportunity_id || '',
+    contact_id: draft.contact_id || '',
+    channel: draft.channel,
+    service_line: draft.service_line,
+    tone: draft.tone,
+    template_id: draft.template_id || '',
+    extra_instructions: draft.extra_instructions || '',
+    subject: draft.subject,
+    body: draft.body,
+    pitch_summary: draft.pitch_summary,
+    sent_from_email: draft.sent_from_email || '',
+    contact_methods: draft.contact_methods || [],
+  });
+}
+
+function formatSavedTimestamp(iso: string | null): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
   }
 }
 
@@ -109,6 +174,7 @@ interface OutreachComposerModalProps {
     serviceLine?: TemplateServiceLine;
   };
   onSaveOutreach: (payload: Record<string, unknown>) => Promise<void>;
+  onAutosaveDraft?: (companyId: string, draft: DraftPayloadInput | null) => Promise<void>;
   onCreateContact?: (payload: Partial<Contact>) => Promise<Contact | void>;
   onUpdateContact?: (id: string, patch: Partial<Contact>) => Promise<Contact | void>;
   onUpdateCompany?: (id: string, patch: Partial<Company>) => Promise<void>;
@@ -132,6 +198,7 @@ export default function OutreachComposerModal({
   initialExternalMode = false,
   initialDraft,
   onSaveOutreach,
+  onAutosaveDraft,
   onCreateContact,
   onUpdateContact,
   onUpdateCompany,
@@ -144,6 +211,14 @@ export default function OutreachComposerModal({
     defaultContacts.find((c) => c.is_primary) || defaultContacts[0];
   const defaultCompany = companies.find((c) => c.id === defaultCompanyId);
 
+  const hasExplicitInitialDraft = Boolean(
+    initialDraft && (initialDraft.subject?.trim() || initialDraft.body?.trim())
+  );
+  const initialSavedDraft: SavedOutreachDraftIntel | null =
+    !initialExternalMode && !hasExplicitInitialDraft && defaultCompanyId
+      ? companyIntel?.[defaultCompanyId]?.outreach_draft || loadLocalDraft(defaultCompanyId)
+      : null;
+
   // External outreach (outside website) tracking mode
   const [externalMode, setExternalMode] = useState(initialExternalMode);
   const [externalCompanyName, setExternalCompanyName] = useState('');
@@ -154,32 +229,85 @@ export default function OutreachComposerModal({
   const [sentDate, setSentDate] = useState(todayIsoDate());
 
   // Email sender tracking ("What email address we used to send")
-  const [sentFromEmail, setSentFromEmail] = useState(() =>
-    loadLastFromEmail(currentUser.email || '')
+  const [sentFromEmail, setSentFromEmail] = useState(
+    () => initialSavedDraft?.sent_from_email || loadLastFromEmail(currentUser.email || '')
   );
 
   // Standard CRM linking
   const [companyId, setCompanyId] = useState(defaultCompanyId);
-  const [opportunityId, setOpportunityId] = useState(initialOpportunityId || '');
-  const [contactId, setContactId] = useState(initialContactId || defaultPrimaryContact?.id || '');
-  const [assignedToId, setAssignedToId] = useState(currentUser.id);
-  const [channel, setChannel] = useState<OutreachChannel>(initialDraft?.channel || 'email');
-  const [serviceLine, setServiceLine] = useState<TemplateServiceLine>(
-    initialDraft?.serviceLine || defaultCompany?.service_fit[0] || 'annotation_data'
+  const [opportunityId, setOpportunityId] = useState(
+    initialOpportunityId || initialSavedDraft?.opportunity_id || ''
   );
-  const [tone, setTone] = useState<OutreachTone>('founder_pitch');
-  const [templateId, setTemplateId] = useState('');
-  const [extraInstructions, setExtraInstructions] = useState('');
-  const [subject, setSubject] = useState(initialDraft?.subject || '');
-  const [body, setBody] = useState(initialDraft?.body || '');
-  const [pitchSummary, setPitchSummary] = useState(initialDraft?.pitchSummary || '');
+  const [contactId, setContactId] = useState(
+    initialContactId || initialSavedDraft?.contact_id || defaultPrimaryContact?.id || ''
+  );
+  const [assignedToId, setAssignedToId] = useState(currentUser.id);
+  const [channel, setChannel] = useState<OutreachChannel>(
+    initialDraft?.channel || initialSavedDraft?.channel || 'email'
+  );
+  const [serviceLine, setServiceLine] = useState<TemplateServiceLine>(
+    initialDraft?.serviceLine ||
+      initialSavedDraft?.service_line ||
+      defaultCompany?.service_fit[0] ||
+      'annotation_data'
+  );
+  const [tone, setTone] = useState<OutreachTone>(initialSavedDraft?.tone || 'founder_pitch');
+  const [templateId, setTemplateId] = useState(initialSavedDraft?.template_id || '');
+  const [extraInstructions, setExtraInstructions] = useState(
+    initialSavedDraft?.extra_instructions || ''
+  );
+  const [subject, setSubject] = useState(
+    initialDraft?.subject || initialSavedDraft?.subject || ''
+  );
+  const [body, setBody] = useState(initialDraft?.body || initialSavedDraft?.body || '');
+  const [pitchSummary, setPitchSummary] = useState(
+    initialDraft?.pitchSummary || initialSavedDraft?.pitch_summary || ''
+  );
 
   // Multiple contact emails & methods for this outreach (and optional auto-save to company)
-  const [outreachMethods, setOutreachMethods] = useState<OutreachContactMethod[]>([]);
+  const [outreachMethods, setOutreachMethods] = useState<OutreachContactMethod[]>(
+    initialSavedDraft?.contact_methods || []
+  );
   const [newMethodType, setNewMethodType] = useState<OutreachContactMethodType>('email');
   const [newMethodValue, setNewMethodValue] = useState('');
   const [newMethodLabel, setNewMethodLabel] = useState('');
   const [saveMethodsToCompany, setSaveMethodsToCompany] = useState(true);
+
+  // Autosave tracking state
+  const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(
+    initialSavedDraft ? 'saved' : 'idle'
+  );
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(
+    initialSavedDraft?.saved_at || null
+  );
+  const [lastSavedBy, setLastSavedBy] = useState<string>(initialSavedDraft?.saved_by || '');
+  const [lastDraftModel, setLastDraftModel] = useState<string>(initialSavedDraft?.model || '');
+  const [restoredBanner, setRestoredBanner] = useState<boolean>(Boolean(initialSavedDraft));
+
+  const lastSavedFingerprintRef = useRef<string>(
+    initialSavedDraft && defaultCompanyId
+      ? buildDraftFingerprint(defaultCompanyId, {
+          opportunity_id: initialOpportunityId || initialSavedDraft.opportunity_id || null,
+          contact_id:
+            initialContactId || initialSavedDraft.contact_id || defaultPrimaryContact?.id || null,
+          channel: initialSavedDraft.channel || 'email',
+          service_line:
+            initialSavedDraft.service_line || defaultCompany?.service_fit[0] || 'annotation_data',
+          tone: initialSavedDraft.tone || 'founder_pitch',
+          template_id: initialSavedDraft.template_id || '',
+          extra_instructions: initialSavedDraft.extra_instructions || '',
+          subject: initialSavedDraft.subject || '',
+          body: initialSavedDraft.body || '',
+          pitch_summary: initialSavedDraft.pitch_summary || '',
+          sent_from_email:
+            initialSavedDraft.sent_from_email || loadLastFromEmail(currentUser.email || ''),
+          contact_methods: initialSavedDraft.contact_methods || [],
+          model: initialSavedDraft.model || '',
+        })
+      : ''
+  );
+  const autosaveTimerRef = useRef<number | null>(null);
+  const submittingRef = useRef(false);
 
   // Modifiable email footer for Joshua, teammates, or any other person
   const [includeLogoFooter, setIncludeLogoFooter] = useState(true);
@@ -231,6 +359,117 @@ export default function OutreachComposerModal({
     set.add('hello@acesintelligence.xyz');
     return Array.from(set);
   }, [activeTeam, currentUser.email]);
+
+  const persistDraftNow = useCallback(
+    async (targetCompanyId: string, draft: DraftPayloadInput | null) => {
+      if (!targetCompanyId) return;
+      const nowIso = new Date().toISOString();
+      if (!draft || (!draft.subject.trim() && !draft.body.trim())) {
+        saveLocalDraft(targetCompanyId, null);
+        lastSavedFingerprintRef.current = '';
+        setAutosaveStatus('idle');
+        setLastSavedAt(null);
+        setLastSavedBy('');
+        setRestoredBanner(false);
+        if (onAutosaveDraft) {
+          try {
+            await onAutosaveDraft(targetCompanyId, null);
+          } catch {
+            // ignore clear failure
+          }
+        }
+        return;
+      }
+
+      const fp = buildDraftFingerprint(targetCompanyId, draft);
+      lastSavedFingerprintRef.current = fp;
+      saveLocalDraft(targetCompanyId, {
+        ...draft,
+        saved_at: nowIso,
+        saved_by: currentUser.full_name,
+        saved_by_id: currentUser.id,
+      });
+
+      if (!onAutosaveDraft) {
+        setAutosaveStatus('saved');
+        setLastSavedAt(nowIso);
+        setLastSavedBy(currentUser.full_name);
+        return;
+      }
+
+      setAutosaveStatus('saving');
+      try {
+        await onAutosaveDraft(targetCompanyId, draft);
+        setAutosaveStatus('saved');
+        setLastSavedAt(nowIso);
+        setLastSavedBy(currentUser.full_name);
+      } catch {
+        // Local backup is still preserved
+        setAutosaveStatus('error');
+      }
+    },
+    [currentUser.full_name, currentUser.id, onAutosaveDraft]
+  );
+
+  // Debounced autosave while editing an unsent draft for a CRM company
+  useEffect(() => {
+    if (!open || externalMode || !companyId || submittingRef.current) return;
+    if (!subject.trim() && !body.trim()) return;
+
+    const payload: DraftPayloadInput = {
+      opportunity_id: opportunityId || null,
+      contact_id: contactId || null,
+      channel,
+      service_line: serviceLine,
+      tone,
+      template_id: templateId,
+      extra_instructions: extraInstructions,
+      subject,
+      body,
+      pitch_summary: pitchSummary,
+      sent_from_email: sentFromEmail,
+      contact_methods: outreachMethods,
+      model: lastDraftModel,
+    };
+
+    const fp = buildDraftFingerprint(companyId, payload);
+    if (fp === lastSavedFingerprintRef.current) return;
+
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+    }
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      if (!submittingRef.current) {
+        void persistDraftNow(companyId, payload);
+      }
+    }, 900);
+
+    return () => {
+      if (autosaveTimerRef.current) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
+  }, [
+    open,
+    externalMode,
+    companyId,
+    opportunityId,
+    contactId,
+    channel,
+    serviceLine,
+    tone,
+    templateId,
+    extraInstructions,
+    subject,
+    body,
+    pitchSummary,
+    sentFromEmail,
+    outreachMethods,
+    lastDraftModel,
+    persistDraftNow,
+  ]);
 
   if (!open) return null;
 
@@ -342,19 +581,38 @@ export default function OutreachComposerModal({
       buying_signal: company?.buying_signal || 'your recent AI initiative',
       sender_name: footerSenderName,
     };
+    const nextSubject = fillTemplateVars(tpl.subject_template || '', vars);
+    const filled = fillTemplateVars(tpl.body_template, vars);
+    const nextBody = formatEmailBody(filled, {
+      companyName: activeCompanyName,
+      recipientName: activeRecipientName,
+      channel: tpl.channel,
+      ...getFooterOptions(),
+    });
+    const nextSummary = `Used template "${tpl.name}" for ${activeCompanyName}`;
     setChannel(tpl.channel);
     setServiceLine(tpl.service_line);
-    setSubject(fillTemplateVars(tpl.subject_template || '', vars));
-    const filled = fillTemplateVars(tpl.body_template, vars);
-    setBody(
-      formatEmailBody(filled, {
-        companyName: activeCompanyName,
-        recipientName: activeRecipientName,
+    setSubject(nextSubject);
+    setBody(nextBody);
+    setPitchSummary(nextSummary);
+    setRestoredBanner(false);
+    if (!externalMode && companyId) {
+      void persistDraftNow(companyId, {
+        opportunity_id: opportunityId || null,
+        contact_id: contactId || null,
         channel: tpl.channel,
-        ...getFooterOptions(),
-      })
-    );
-    setPitchSummary(`Used template "${tpl.name}" for ${activeCompanyName}`);
+        service_line: tpl.service_line,
+        tone,
+        template_id: tplId,
+        extra_instructions: extraInstructions,
+        subject: nextSubject,
+        body: nextBody,
+        pitch_summary: nextSummary,
+        sent_from_email: sentFromEmail,
+        contact_methods: outreachMethods,
+        model: '',
+      });
+    }
   }
 
   async function handleGenerateGemini() {
@@ -395,19 +653,42 @@ export default function OutreachComposerModal({
         setError(json.error || 'Gemini generation failed.');
         return;
       }
-      setSubject(json.generated.subject || '');
+      const nextSubject = json.generated.subject || '';
       const formatted = formatEmailBody(json.generated.body || '', {
         companyName: activeCompanyName,
         recipientName: activeRecipientName,
         channel,
         ...getFooterOptions(),
       });
+      const nextSummary = json.generated.pitch_summary || '';
+      setSubject(nextSubject);
       setBody(formatted);
-      setPitchSummary(json.generated.pitch_summary || '');
+      setPitchSummary(nextSummary);
+      setLastDraftModel(json.model || '');
+      setRestoredBanner(false);
+
+      if (!externalMode && company?.id) {
+        void persistDraftNow(company.id, {
+          opportunity_id: opportunityId || null,
+          contact_id: contactId || null,
+          channel,
+          service_line: serviceLine,
+          tone,
+          template_id: templateId,
+          extra_instructions: extraInstructions,
+          subject: nextSubject,
+          body: formatted,
+          pitch_summary: nextSummary,
+          sent_from_email: sentFromEmail,
+          contact_methods: outreachMethods,
+          model: json.model || '',
+        });
+      }
+
       onToast(
         isRegenerate
-          ? `Regenerated ${channel} draft in Joshua's voice (${json.model})`
-          : `Drafted ${channel} pitch in Joshua's voice (${json.model})`
+          ? `Regenerated ${channel} draft in Joshua's voice (${json.model}) · Autosaved`
+          : `Drafted ${channel} pitch in Joshua's voice (${json.model}) · Autosaved`
       );
     } catch {
       setError('Network error while contacting Gemini.');
@@ -446,6 +727,7 @@ export default function OutreachComposerModal({
         setError(json.error || 'Gemini rephrase failed.');
         return;
       }
+      const nextSubject = json.generated.subject || subject;
       if (json.generated.subject) setSubject(json.generated.subject);
       const formatted = formatEmailBody(json.generated.body || body, {
         companyName: activeCompanyName,
@@ -453,9 +735,31 @@ export default function OutreachComposerModal({
         channel,
         ...getFooterOptions(),
       });
+      const nextSummary = json.generated.pitch_summary || pitchSummary;
       setBody(formatted);
       if (json.generated.pitch_summary) setPitchSummary(json.generated.pitch_summary);
-      onToast(`Revised & formatted your draft in Joshua's voice (${json.model})`);
+      setLastDraftModel(json.model || '');
+      setRestoredBanner(false);
+
+      if (!externalMode && company?.id) {
+        void persistDraftNow(company.id, {
+          opportunity_id: opportunityId || null,
+          contact_id: contactId || null,
+          channel,
+          service_line: serviceLine,
+          tone,
+          template_id: templateId,
+          extra_instructions: extraInstructions,
+          subject: nextSubject,
+          body: formatted,
+          pitch_summary: nextSummary,
+          sent_from_email: sentFromEmail,
+          contact_methods: outreachMethods,
+          model: json.model || '',
+        });
+      }
+
+      onToast(`Revised & formatted your draft in Joshua's voice (${json.model}) · Autosaved`);
     } catch {
       setError('Network error while rephrasing draft.');
     } finally {
@@ -701,6 +1005,11 @@ export default function OutreachComposerModal({
 
     setSaving(true);
     setError('');
+    submittingRef.current = true;
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
     try {
       const sentIso = sentDate
         ? new Date(`${sentDate}T12:00:00`).toISOString()
@@ -741,16 +1050,137 @@ export default function OutreachComposerModal({
         next_action: !externalMode && opportunityId ? nextAction.trim() : undefined,
         next_action_date: !externalMode && opportunityId ? nextActionDate : undefined,
       });
+      if (!externalMode && companyId) {
+        saveLocalDraft(companyId, null);
+        lastSavedFingerprintRef.current = '';
+      }
       onClose();
     } catch (err) {
+      submittingRef.current = false;
       setError(err instanceof Error ? err.message : 'Failed to log outreach.');
     } finally {
       setSaving(false);
     }
   }
 
+  function flushCurrentDraftIfDirty() {
+    if (externalMode || !companyId || submittingRef.current) return;
+    if (!subject.trim() && !body.trim()) return;
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    const payload: DraftPayloadInput = {
+      opportunity_id: opportunityId || null,
+      contact_id: contactId || null,
+      channel,
+      service_line: serviceLine,
+      tone,
+      template_id: templateId,
+      extra_instructions: extraInstructions,
+      subject,
+      body,
+      pitch_summary: pitchSummary,
+      sent_from_email: sentFromEmail,
+      contact_methods: outreachMethods,
+      model: lastDraftModel,
+    };
+    const fp = buildDraftFingerprint(companyId, payload);
+    if (fp !== lastSavedFingerprintRef.current) {
+      void persistDraftNow(companyId, payload);
+    }
+  }
+
+  function handleSafeClose() {
+    flushCurrentDraftIfDirty();
+    if (!externalMode && companyId && (subject.trim() || body.trim())) {
+      onToast(`Autosaved draft kept for ${activeCompanyName} — reopen anytime to send.`);
+    }
+    onClose();
+  }
+
+  async function handleDiscardDraft() {
+    if (autosaveTimerRef.current) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    setSubject('');
+    setBody('');
+    setPitchSummary('');
+    setTemplateId('');
+    setExtraInstructions('');
+    setLastDraftModel('');
+    setRestoredBanner(false);
+    if (!externalMode && companyId) {
+      await persistDraftNow(companyId, null);
+      onToast(`Cleared saved draft for ${activeCompanyName}.`);
+    }
+  }
+
+  function handleSwitchCompany(nextCid: string) {
+    flushCurrentDraftIfDirty();
+    setCompanyId(nextCid);
+    const nextComp = companies.find((c) => c.id === nextCid);
+    const cContacts = contacts.filter((c) => c.company_id === nextCid);
+    const cPrimary = cContacts.find((c) => c.is_primary) || cContacts[0];
+    const saved = nextCid
+      ? companyIntel?.[nextCid]?.outreach_draft || loadLocalDraft(nextCid)
+      : null;
+
+    if (saved) {
+      setOpportunityId(saved.opportunity_id || '');
+      setContactId(saved.contact_id || cPrimary?.id || '');
+      setChannel(saved.channel || 'email');
+      setServiceLine(saved.service_line || nextComp?.service_fit[0] || 'annotation_data');
+      setTone(saved.tone || 'founder_pitch');
+      setTemplateId(saved.template_id || '');
+      setExtraInstructions(saved.extra_instructions || '');
+      setSubject(saved.subject || '');
+      setBody(saved.body || '');
+      setPitchSummary(saved.pitch_summary || '');
+      setOutreachMethods(saved.contact_methods || []);
+      if (saved.sent_from_email) setSentFromEmail(saved.sent_from_email);
+      setLastDraftModel(saved.model || '');
+      setAutosaveStatus('saved');
+      setLastSavedAt(saved.saved_at || null);
+      setLastSavedBy(saved.saved_by || '');
+      setRestoredBanner(true);
+      lastSavedFingerprintRef.current = buildDraftFingerprint(nextCid, {
+        opportunity_id: saved.opportunity_id || null,
+        contact_id: saved.contact_id || cPrimary?.id || null,
+        channel: saved.channel || 'email',
+        service_line: saved.service_line || nextComp?.service_fit[0] || 'annotation_data',
+        tone: saved.tone || 'founder_pitch',
+        template_id: saved.template_id || '',
+        extra_instructions: saved.extra_instructions || '',
+        subject: saved.subject || '',
+        body: saved.body || '',
+        pitch_summary: saved.pitch_summary || '',
+        sent_from_email: saved.sent_from_email || sentFromEmail,
+        contact_methods: saved.contact_methods || [],
+        model: saved.model || '',
+      });
+    } else {
+      setOpportunityId('');
+      setContactId(cPrimary?.id || '');
+      setServiceLine(nextComp?.service_fit[0] || 'annotation_data');
+      setTemplateId('');
+      setExtraInstructions('');
+      setSubject('');
+      setBody('');
+      setPitchSummary('');
+      setOutreachMethods([]);
+      setLastDraftModel('');
+      setAutosaveStatus('idle');
+      setLastSavedAt(null);
+      setLastSavedBy('');
+      setRestoredBanner(false);
+      lastSavedFingerprintRef.current = '';
+    }
+  }
+
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
@@ -764,14 +1194,87 @@ export default function OutreachComposerModal({
                 : 'Draft & record outreach'}
             </h3>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
-            <X size={17} />
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {!externalMode && companyId && (autosaveStatus === 'saving' || (autosaveStatus === 'saved' && (subject.trim() || body.trim()))) && (
+              <span
+                className={`pill ${autosaveStatus === 'saving' ? 'pill-warn' : 'pill-ok'}`}
+                style={{ fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                title="Drafts are automatically saved for this company until you mark outreach as sent."
+              >
+                {autosaveStatus === 'saving' ? (
+                  <>
+                    <Clock size={11} /> Saving draft…
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={11} /> Draft autosaved
+                    {lastSavedAt ? ` · ${formatSavedTimestamp(lastSavedAt)}` : ''}
+                  </>
+                )}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={handleSafeClose}
+              title="Close composer (any unsent draft stays autosaved)"
+            >
+              <X size={17} />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSave}>
           <div className="modal-body">
             {error && <div className="banner banner-danger">{error}</div>}
+
+            {!externalMode && companyId && (subject.trim() || body.trim()) && (autosaveStatus === 'saved' || autosaveStatus === 'error') && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  padding: '8px 12px',
+                  borderRadius: 10,
+                  background: restoredBanner ? '#eef6ff' : '#f3fbf7',
+                  border: '1px solid var(--line-2)',
+                  fontSize: 12,
+                }}
+              >
+                <span style={{ color: 'var(--ink-2)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <CheckCircle2 size={13} style={{ color: 'var(--ok)', flexShrink: 0 }} />
+                  {restoredBanner ? (
+                    <>
+                      <strong>Resumed autosaved draft</strong> for <strong>{activeCompanyName}</strong>
+                      {lastSavedAt ? ` (saved ${formatSavedTimestamp(lastSavedAt)}` : ''}
+                      {lastSavedBy ? ` by ${lastSavedBy}` : ''}
+                      {lastSavedAt ? ')' : ''} — not marked as sent yet.
+                    </>
+                  ) : autosaveStatus === 'error' ? (
+                    <>
+                      Draft saved locally in your browser for <strong>{activeCompanyName}</strong>{' '}
+                      (will sync on next edit).
+                    </>
+                  ) : (
+                    <>
+                      <strong>Autosaved draft</strong> for <strong>{activeCompanyName}</strong>
+                      {lastSavedAt ? ` · ${formatSavedTimestamp(lastSavedAt)}` : ''} — stays saved
+                      until you click <strong>Save Outreach Log</strong>.
+                    </>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ minHeight: 24, padding: '2px 8px', fontSize: 11.5, color: 'var(--danger)' }}
+                  onClick={handleDiscardDraft}
+                >
+                  <Trash2 size={12} /> Discard Draft
+                </button>
+              </div>
+            )}
 
             {/* Mode Switcher: CRM Company vs External Outreach (Outside Website) */}
             <div
@@ -888,18 +1391,12 @@ export default function OutreachComposerModal({
                   <select
                     className="select"
                     value={companyId}
-                    onChange={(e) => {
-                      const nextCid = e.target.value;
-                      setCompanyId(nextCid);
-                      setOpportunityId('');
-                      setOutreachMethods([]);
-                      const cContacts = contacts.filter((c) => c.company_id === nextCid);
-                      setContactId(cContacts[0]?.id || '');
-                    }}
+                    onChange={(e) => handleSwitchCompany(e.target.value)}
                   >
                     {companies.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
+                        {companyIntel?.[c.id]?.outreach_draft ? ' (Draft Saved)' : ''}
                       </option>
                     ))}
                   </select>
@@ -1746,8 +2243,10 @@ export default function OutreachComposerModal({
           </div>
 
           <div className="modal-foot">
-            <button type="button" className="btn btn-ghost" onClick={onClose}>
-              Cancel
+            <button type="button" className="btn btn-ghost" onClick={handleSafeClose}>
+              {!externalMode && companyId && (subject.trim() || body.trim())
+                ? 'Close (Keep Draft)'
+                : 'Cancel'}
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
               <Send size={14} />{' '}

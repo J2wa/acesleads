@@ -473,8 +473,16 @@ export default function MyWorkView({
               type="button"
               className="btn btn-primary btn-sm"
               onClick={() => onOpenComposer(opp.company_id, opp.id)}
+              title={
+                companyIntel?.[opp.company_id]?.outreach_draft
+                  ? `Resume autosaved draft: "${companyIntel[opp.company_id].outreach_draft!.subject || 'Untitled draft'}"`
+                  : 'Open Gemini AI Outreach Composer'
+              }
             >
-              <Send size={13} /> Outreach / AI Draft
+              <Send size={13} />{' '}
+              {companyIntel?.[opp.company_id]?.outreach_draft
+                ? 'Resume Saved Draft'
+                : 'Outreach / AI Draft'}
             </button>
             <button
               type="button"

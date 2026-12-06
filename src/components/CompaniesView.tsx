@@ -1649,7 +1649,7 @@ export default function CompaniesView({
 
       {/* ==================== ADD COMPANY MODAL ==================== */}
       {showAddModal && (
-        <div className="overlay" onClick={() => setShowAddModal(false)}>
+        <div className="overlay">
           <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
@@ -2032,7 +2032,7 @@ export default function CompaniesView({
 
       {/* ==================== WEB / INSTAGRAM / FACEBOOK AI SCRAPER MODAL ==================== */}
       {showScrapeModal && (
-        <div className="overlay" onClick={() => setShowScrapeModal(false)}>
+        <div className="overlay">
           <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
@@ -2716,7 +2716,7 @@ export default function CompaniesView({
 
       {/* ==================== BATCH CSV IMPORT MODAL ==================== */}
       {showCsvModal && (
-        <div className="overlay" onClick={() => setShowCsvModal(false)}>
+        <div className="overlay">
           <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>

@@ -8,6 +8,7 @@ import type {
   FollowUpSequence,
   LeadDecisionScore,
   ReplyClassificationResult,
+  SavedOutreachDraftIntel,
 } from '@/lib/types';
 
 export async function GET(
@@ -59,6 +60,7 @@ export async function PATCH(
         result: ReplyClassificationResult;
       };
       delete_reply_analysis_id?: string;
+      outreach_draft?: Omit<SavedOutreachDraftIntel, 'saved_at' | 'saved_by' | 'saved_by_id'> | null;
       research_status?: 'draft' | 'in_progress' | 'ready';
       company_patch?: Partial<
         Pick<
@@ -80,6 +82,7 @@ export async function PATCH(
         sequence: body.sequence,
         reply_analysis_entry: body.reply_analysis_entry,
         delete_reply_analysis_id: body.delete_reply_analysis_id,
+        outreach_draft: body.outreach_draft,
         research_status: body.research_status,
       },
       { id: user.id, name: user.full_name }

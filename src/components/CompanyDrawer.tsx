@@ -317,7 +317,17 @@ export default function CompanyDrawer({
   }
 
   return (
-    <div className="overlay overlay-drawer" onClick={onClose}>
+    <div
+      className="overlay overlay-drawer"
+      onMouseDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
+          return;
+        }
+        onClose();
+      }}
+    >
       <aside className="drawer" onClick={(e) => e.stopPropagation()}>
         <div className="drawer-head">
           <div>
@@ -400,7 +410,8 @@ export default function CompanyDrawer({
               className="btn btn-primary btn-sm"
               onClick={() => onOpenComposer(company.id, companyOpps[0]?.id)}
             >
-              <Send size={13} /> Draft with Gemini
+              <Send size={13} />{' '}
+              {companyIntel?.outreach_draft ? 'Resume Saved Draft' : 'Draft with Gemini'}
             </button>
             <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
               <X size={18} />
@@ -415,7 +426,8 @@ export default function CompanyDrawer({
               companyIntel.lead_score ||
               companyIntel.deep_research ||
               (companyIntel.deal_coach_notes && companyIntel.deal_coach_notes.length > 0) ||
-              companyIntel.sequence) && (
+              companyIntel.sequence ||
+              companyIntel.outreach_draft) && (
               <div
                 className="banner"
                 style={{
@@ -429,6 +441,17 @@ export default function CompanyDrawer({
               >
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
                   <strong style={{ color: 'var(--ink)' }}>Saved Intel:</strong>
+                  {companyIntel.outreach_draft && (
+                    <button
+                      type="button"
+                      className="pill pill-blue"
+                      style={{ fontSize: 11, border: 0, cursor: 'pointer' }}
+                      onClick={() => onOpenComposer(company.id, companyOpps[0]?.id)}
+                      title={`Resume unsent draft: "${companyIntel.outreach_draft.subject || 'Untitled draft'}"`}
+                    >
+                      Unsent Draft · {formatShortDate(companyIntel.outreach_draft.saved_at)} ↗
+                    </button>
+                  )}
                   {companyIntel.fit_check && (
                     <span
                       className={`pill ${

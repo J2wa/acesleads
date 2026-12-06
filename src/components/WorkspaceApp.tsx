@@ -39,11 +39,13 @@ import {
 import type {
   Company,
   CompanyDrawerToolTab,
+  CompanyIntelProfile,
   Contact,
   InboundEmail,
   Opportunity,
   PartnerRecord,
   Role,
+  SavedOutreachDraftIntel,
   WorkspacePayload,
 } from '@/lib/types';
 import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
@@ -244,7 +246,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               intel?.lead_score ||
               intel?.deep_research ||
               (intel?.deal_coach_notes && intel.deal_coach_notes.length > 0) ||
-              intel?.sequence
+              intel?.sequence ||
+              intel?.outreach_draft
           )
       ).length,
     [data.companyIntel]
@@ -260,6 +263,36 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   async function handleSaveCompanyIntel(companyId: string, payload: Record<string, unknown>) {
     await apiMutate(`/api/companies/${companyId}/intel`, 'PATCH', payload);
   }
+
+  const handleAutosaveDraft = useCallback(
+    async (
+      companyId: string,
+      draft: Omit<SavedOutreachDraftIntel, 'saved_at' | 'saved_by' | 'saved_by_id'> | null
+    ) => {
+      const res = await fetch(`/api/companies/${companyId}/intel`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ outreach_draft: draft }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        intel?: CompanyIntelProfile;
+        error?: string;
+      };
+      if (!res.ok) {
+        throw new Error(json.error || `Autosave failed (${res.status})`);
+      }
+      if (json.intel) {
+        setData((prev) => ({
+          ...prev,
+          companyIntel: {
+            ...(prev.companyIntel || {}),
+            [companyId]: json.intel!,
+          },
+        }));
+      }
+    },
+    []
+  );
 
   const drawerCompany = useMemo(
     () => data.companies.find((c) => c.id === drawerCompanyId) || null,
@@ -741,6 +774,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               companies={data.companies}
               opportunities={data.opportunities}
               partners={data.partners}
+              companyIntel={data.companyIntel || {}}
               staleStageDays={data.settings.stale_stage_days}
               onOpenCompany={openCompanyDrawer}
               onGoToCompanies={() => navTo('companies')}
@@ -1134,6 +1168,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           await apiMutate('/api/outreach', 'POST', payload);
           showToast('Outreach logged to shared timeline.');
         }}
+        onAutosaveDraft={handleAutosaveDraft}
         onCreateContact={async (payload: Partial<Contact>) => {
           const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
           showToast('Contact saved to company.');

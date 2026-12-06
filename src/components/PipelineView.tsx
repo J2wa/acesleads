@@ -32,6 +32,7 @@ import {
 import { findMatchingPartnerForCompany } from '@/lib/workflow';
 import type {
   Company,
+  CompanyIntelProfile,
   Opportunity,
   OpportunityStage,
   PartnerRecord,
@@ -45,6 +46,7 @@ interface PipelineViewProps {
   companies: Company[];
   opportunities: Opportunity[];
   partners: PartnerRecord[];
+  companyIntel?: Record<string, CompanyIntelProfile>;
   staleStageDays: number;
   onOpenCompany: (companyId: string) => void;
   onGoToCompanies: () => void;
@@ -62,6 +64,7 @@ export default function PipelineView({
   companies,
   opportunities,
   partners,
+  companyIntel,
   staleStageDays,
   onOpenCompany,
   onGoToCompanies,
@@ -635,15 +638,27 @@ export default function PipelineView({
                                 </button>
                               )
                             )}
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              style={{ padding: '4px 8px', minHeight: 26 }}
-                              title="Draft outreach with Gemini"
-                              onClick={() => onOpenComposer(opp.company_id, opp.id)}
-                            >
-                              <Send size={12} />
-                            </button>
+                            {companyIntel?.[opp.company_id]?.outreach_draft ? (
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ padding: '4px 8px', minHeight: 26, fontSize: 11 }}
+                                title={`Resume autosaved draft: "${companyIntel[opp.company_id].outreach_draft!.subject || 'Untitled draft'}" (not yet logged as sent)`}
+                                onClick={() => onOpenComposer(opp.company_id, opp.id)}
+                              >
+                                <Send size={11} /> Resume Draft
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '4px 8px', minHeight: 26 }}
+                                title="Draft outreach with Gemini"
+                                onClick={() => onOpenComposer(opp.company_id, opp.id)}
+                              >
+                                <Send size={12} />
+                              </button>
+                            )}
                             {canEdit && (
                               <select
                                 aria-label="Move opportunity stage"
@@ -741,6 +756,19 @@ export default function PipelineView({
                           </div>
                           <strong style={{ color: 'var(--ink)' }}>{opp.title}</strong>
                         </button>
+                        {companyIntel?.[opp.company_id]?.outreach_draft && (
+                          <div style={{ marginTop: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              style={{ padding: '2px 8px', minHeight: 22, fontSize: 11 }}
+                              title={`Resume autosaved draft: "${companyIntel[opp.company_id].outreach_draft!.subject || 'Untitled draft'}"`}
+                              onClick={() => onOpenComposer(opp.company_id, opp.id)}
+                            >
+                              <Send size={10} /> Draft saved · Resume
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td style={{ minWidth: 250, maxWidth: 320 }}>
                         {company &&
@@ -860,7 +888,7 @@ export default function PipelineView({
 
       {/* New Opportunity Modal */}
       {showNewModal && (
-        <div className="overlay" onClick={() => setShowNewModal(false)}>
+        <div className="overlay">
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
               <div>
