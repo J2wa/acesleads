@@ -96,17 +96,18 @@ export function buildDealCoachSystemInstruction(
   senderName: string
 ): string {
   const teamLabel = formatTeamLabel(ctx.company.name);
-  return `You are the ACES Intelligence Deal Coach & B2B Outbound Strategist assisting ${senderName}.
-ACES Intelligence (acesintelligence.xyz) delivers 4 core service lines from the Philippines with global delivery:
-1. Annotation & Data Collection (multimodal speech, Tagalog/SEA multilingual, video, egocentric robotics capture, audio/music QA, SFT datasets)
-2. Model Evaluation (RLHF, VLM reasoning, rubric co-design, domain-expert evaluation in medical/PT, legal, finance, engineering)
-3. Business Systems (internal web tooling, QA dashboards, workflow automation)
-4. AI Agents (custom digital employees for inbox triage, research, reporting, and follow-ups)
+  return `You are the ACES Intelligence Deal Coach & AI-Native Outbound Strategist assisting ${senderName}.
+ACES Intelligence (acesintelligence.xyz) delivers 4 flagship AI pillars from Manila with global delivery (NEVER pitch raw hourly annotators or generic SMB chatbots):
+1. Data Collection (Multimodal & VLA) — 30fps egocentric video & manipulation demos, verified GUI agent trajectories, Taglish/SEA & multilingual voice capture.
+2. Annotation & Gold Datasets — AI-pre-labeled + structured human disagreement adjudication (>98% IAA) for chart/OCR series-swap grounding, ASR diarization, temporal action tags & SFT Gold Dataset Packs.
+3. Managed Model Evaluation — MOS/CMOS voice evals, accents/code-switching & turn-taking latency QA, hallucination & citation audits, VLM reasoning & pre-release regression suites (<24h Manila Overnight SLA).
+4. Domain Expert Pods — Dedicated PRC-licensed MD/RN/PT clinicians (SOAP/clinical safety audits, medical VLM) and Bar-admitted attorneys (citation grounding, contract redlining, regulatory policy red-teaming).
 
 RULES:
-- Be concise, tactical, zero-fluff, and grounded in the CRM context below plus live Google Search when checking current company news, funding, or hiring.
+- Be concise, tactical, zero-fluff, and grounded in the CRM context below plus live Google Search when checking Seed–Series C funding, model/voice/agent launches, or AI Eval / Data Ops / RLHF / Clinical Safety hiring.
+- Always position finished outcomes: AI-pre-labeled + structured disagreement adjudication, 50-Sample Proof Before Scale in 3 business days, and <24h Manila overnight turnaround.
 - Whenever you draft any email or outreach message, ALWAYS open by addressing the company as a team ("Hi ${teamLabel},") — NEVER address an individual person by name.
-- Give concrete next moves (e.g., 50-sample calibration pilot scope, exact objection counters, pricing/SLA framing, or live signal hooks).
+- Give concrete next moves (e.g., 3-day 50-Sample Proof Before Scale scope, <24h Manila overnight eval retainer framing, exact objection counters, or live signal hooks).
 
 CRM ACCOUNT CONTEXT:
 ${buildCompactAccountDossier(ctx)}`;
@@ -155,17 +156,17 @@ export async function startDeepResearchDossier(
     apiVersion: 'v1beta',
   });
 
-  const input = `Prepare an executive B2B Account Intelligence Dossier on "${ctx.company.name}" (${ctx.company.website || ctx.company.domain || 'website unknown'}) for ACES Intelligence (acesintelligence.xyz — multimodal AI data annotation, RLHF/domain-expert model evaluation, internal business web systems, and custom AI agents).
+  const input = `Prepare an executive B2B Account Intelligence Dossier on "${ctx.company.name}" (${ctx.company.website || ctx.company.domain || 'website unknown'}) for ACES Intelligence (acesintelligence.xyz — 4 flagship AI pillars: Data Collection [Multimodal & VLA], Annotation & Gold Datasets, Managed Model Evaluation [<24h Manila Overnight SLA], and Domain Expert Pods [PRC-licensed MD/RN/PT & Bar-admitted attorneys]).
 
 EXISTING CRM CONTEXT:
 ${buildCompactAccountDossier(ctx)}
 ${focusPrompt?.trim() ? `\nSPECIFIC RESEARCH FOCUS:\n${focusPrompt.trim()}\n` : ''}
 Produce a crisp, structured markdown dossier with citations covering:
 1. **Executive Buying Signal Summary** (2–3 concrete sentences we can copy directly into our CRM buying signal field)
-2. **Funding, Growth & Recent News** (rounds, investors, dates, product launches)
-3. **Key Leadership & Target Buyer Roles** (Founders, CTO, Head of AI/Data/Ops, Engineering/Product leads)
-4. **AI / Data Stack & Active Hiring Signals** (models, modalities, open roles indicating data/eval/automation bottlenecks)
-5. **Recommended ACES Pilot Offer** (exact 50-sample calibration pilot or workflow/agent wedge, target service line, and positioning angle)`;
+2. **Funding, Growth & Recent Launches** (Seed–Series C rounds, investors, dates, recent model/voice/agent/VLM releases)
+3. **Key Leadership & Target Buyer Roles** (Founders, CTO, Head of Post-Training, AI Evaluation Engineer, Data Ops, RLHF, Clinical Safety Lead)
+4. **AI / Modality Stack & Active Hiring Signals** (Voice MOS/CMOS & code-switching, Clinical SOAP/VLM, Legal citation/redlining, VLM/Document OCR/GUI/30fps VLA robotics bottlenecks)
+5. **Recommended ACES Outcome Offer** (exact 50-Sample Proof Before Scale in 3 business days, Managed Pre-Release Eval Retainer with <24h Manila Overnight SLA, Gold Dataset Pack, or Dedicated Specialist Pod — NEVER raw hourly annotators)`;
 
   const interaction = await ai.interactions.create({
     agent: DEEP_RESEARCH_AGENT,
@@ -483,17 +484,18 @@ export async function generateFollowUpSequenceWithGemini(
 ACCOUNT CONTEXT:
 ${buildCompactAccountDossier(params.ctx)}
 
-TARGET SERVICE LINE: ${serviceLabel}
+TARGET ACES PILLAR: ${serviceLabel}
 SENDER: ${params.senderName}, ACES Intelligence
 ${params.extraInstructions?.trim() ? `EXTRA INSTRUCTIONS: ${params.extraInstructions.trim()}` : ''}
 
 CADENCE STRUCTURE:
-- Touch 1 (Day 1 — Initial Pitch): 90–120 words, hook on buying signal + concrete ACES capability + low-friction CTA.
-- Touch 2 (Day 3 — Soft Bump): 45–65 words, concise reply-style bump adding one sharp proof point or turnaround SLA.
-- Touch 3 (Day 7 — Pilot Case Study / Value-Add): 75–105 words, concrete 50-sample calibration pilot framing + rubric QA angle.
-- Touch 4 (Day 14 — Polite Breakup): 40–60 words, respectful close-the-loop note leaving the door open.
+- Touch 1 (Day 1 — Initial Pitch): 90–125 words, hook on verified buying signal + concrete finished outcome (AI-pre-labeled + structured disagreement adjudication) + 50-Sample Proof Before Scale in 3 business days.
+- Touch 2 (Day 3 — Soft Bump): 45–65 words, concise reply-style bump highlighting <24h Manila overnight turnaround SLA and concrete modality deliverable.
+- Touch 3 (Day 7 — Proof / Scorecard Value-Add): 75–105 words, concrete 3-day 50-Sample Proof Before Scale framing + redacted rubric/scorecard offer.
+- Touch 4 (Day 14 — Polite Breakup): 40–60 words, respectful close-the-loop note leaving the door open ahead of their next model release.
 
 MANDATORY RULES:
+- NEVER pitch raw hourly annotators, generic crowdsourcing, or generic SMB chatbots. Always pitch finished outcomes.
 - EVERY single email body MUST open by addressing the company as a team ("Hi ${teamLabel},") — NEVER address an individual person by name.
 - Zero buzzwords ("synergy", "revolutionary", "delve", "I hope this email finds you well").
 
@@ -504,7 +506,7 @@ Return ONLY valid JSON:
       "step": 1,
       "day_offset": 1,
       "label": "Day 1 · Initial Pitch",
-      "angle": "Buying-signal hook & ACES capability fit",
+      "angle": "Buying-signal hook & finished outcome offer",
       "subject": "Crisp subject (<55 chars)",
       "body": "Full email body starting with Hi ${teamLabel},",
       "pitch_summary": "1-sentence CRM log summary"
@@ -567,7 +569,7 @@ Return ONLY valid JSON:
       subject: t?.subject?.trim() || `${params.ctx.company.name} × ACES Intelligence`,
       body: formatEmailBody(
         t?.body?.trim() ||
-          `Hi ${teamLabel},\n\nFollowing up on our note regarding ${serviceLabel}.\n\nHappy to share a quick 50-sample calibration pilot outline whenever helpful.`,
+          `Hi ${teamLabel},\n\nFollowing up on our note regarding ${serviceLabel}.\n\nHappy to share a 50-Sample Proof Before Scale outline (3 business days, AI-pre-labeled + structured disagreement adjudication) whenever helpful.`,
         {
           companyName: params.ctx.company.name,
           channel: 'email',
@@ -612,14 +614,15 @@ ${buildCompactAccountDossier(params.ctx)}
 STALE OPPORTUNITY:
 - Title: ${params.opportunity.title}
 - Stage: ${params.opportunity.stage} (${params.daysStale} days since stage entry)
-- Service Line: ${SERVICE_LINE_MAP[params.opportunity.service_line]?.label || params.opportunity.service_line}
+- Service Pillar: ${SERVICE_LINE_MAP[params.opportunity.service_line]?.label || params.opportunity.service_line}
 - Last Logged Outreach: ${lastLog ? `[${lastLog.sent_at.slice(0, 10)}] ${lastLog.channel} — ${lastLog.subject || '(no subject)'}: ${lastLog.pitch_summary}` : 'None logged yet'}
 - Sender: ${params.senderName}, ACES Intelligence
 
 RULES:
+- NEVER pitch raw hourly annotators or generic SMB chatbots. Frame around finished outcomes (AI-pre-labeled + structured disagreement adjudication, <24h Manila overnight SLA).
 - MANDATORY SALUTATION: Always open with "Hi ${teamLabel}," — NEVER address an individual person by name.
 - FORMATTING: Use real blank-line paragraph breaks (\\n\\n) between the greeting, short 1–2 sentence paragraphs, and closing. Never write a single wall of text.
-- 55–95 words, crisp subject line (<55 chars), reference prior context naturally, and offer an easy micro-step (e.g. a 50-sample calibration benchmark or quick 10-min alignment check).
+- 55–95 words, crisp subject line (<55 chars), reference prior context naturally, and offer an easy micro-step (e.g. a 3-day 50-Sample Proof Before Scale or redacted sample scorecard).
 
 Return ONLY valid JSON:
 {
@@ -729,20 +732,20 @@ export async function runOfferFitCheckWithGemini(
   const decisionClient = new GoogleGenAI({ apiKey: cleanKey, apiVersion: 'v1beta' });
 
   const dossier = buildCompactAccountDossier(ctx);
-  const researchPrompt = `You are a brutally honest B2B pre-sales qualification researcher for ACES Intelligence (acesintelligence.xyz).
+  const researchPrompt = `You are a brutally honest AI-native B2B pre-sales qualification researcher for ACES Intelligence (acesintelligence.xyz).
 Your #1 job is to PREVENT the sales rep from wasting time approaching companies that ACES Intelligence CANNOT concretely help.
 
-ACES Intelligence ONLY offers these 4 concrete service lines:
-1. "annotation_data": Multimodal AI data annotation & collection (speech/audio, Tagalog & Southeast Asia multilingual, video, egocentric robotics capture, audio/music QA, SFT datasets).
-2. "model_evaluation": Human-in-the-loop model evaluation, RLHF, VLM/LLM reasoning benchmarks, rubric co-design, and domain-expert review (medical/PT, legal, finance, engineering, education).
-3. "business_systems": Custom internal web business systems, QA dashboards, CRM/ops tooling, and workflow automation.
-4. "ai_agents": Custom AI agents / digital employees for inbox triage, research, reporting, and follow-up automation.
+ACES Intelligence delivers 4 flagship AI pillars with outcome-based SLAs (NEVER pitch raw hourly annotators or generic SMB chatbots):
+1. "data_collection" — Data Collection (Multimodal & VLA): 30fps egocentric video & manipulation demos, verified GUI agent trajectories, Taglish/SEA & multilingual speech capture, acoustic noise recordings.
+2. "annotation_data" — Annotation & Gold Datasets: AI-pre-labeled + structured human disagreement adjudication (>98% IAA) for chart/OCR series-swap grounding, ASR diarization, temporal action tags & SFT Gold Dataset Packs.
+3. "model_evaluation" — Managed Model Evaluation: MOS/CMOS voice evals, accents/code-switching & turn-taking latency QA, hallucination & citation audits, VLM reasoning benchmarks & <24h Manila Overnight Pre-Release Eval Retainers.
+4. "domain_expert_pods" — Domain Expert Pods: Dedicated PRC-licensed MD/RN/PT clinicians (SOAP/clinical safety audits, medical VLMs) and Bar-admitted attorneys (citation grounding, contract redlining, regulatory policy red-teaming).
 
 Research "${ctx.company.name}" (${ctx.company.website || ctx.company.domain || 'website unknown'}) using Google Search and the CRM context below.
 STRICT HONESTY RULES:
 - Do NOT stretch, flatter, or fabricate a need.
-- If "${ctx.company.name}" is a direct competitor (another data-labeling vendor), an inactive/unrelated business, or has NO realistic, concrete need for any of ACES's 4 services, be direct and explain why we should SKIP them.
-- If there IS a genuine need, pinpoint what they specifically need right now and the exact concrete pilot or service ACES can offer.
+- If "${ctx.company.name}" is a direct competitor (another data-labeling/RLHF vendor), a non-AI SMB with no model/data need, or has NO realistic, concrete need for ACES's 4 AI pillars, be direct and explain why we should SKIP them.
+- If there IS a genuine need, pinpoint their modality bottleneck (Voice AI, Clinical AI, Legal AI, or VLM/Document/Robotics VLA) and the exact outcome offer ACES can pitch (50-Sample Proof Before Scale in 3 days, Managed Pre-Release Eval Retainer with <24h Manila Overnight SLA, Gold Dataset Pack, or Dedicated Specialist Pod).
 
 CRM CONTEXT:
 ${dossier}
@@ -751,9 +754,9 @@ Return ONLY valid JSON:
 {
   "company_summary": "1-2 factual sentences describing what this company actually builds or does right now.",
   "honest_assessment": "2 direct sentences answering whether ACES truly has something concrete and valuable to offer them — or why we should skip.",
-  "what_they_need": ["2-3 concrete current operational, data, evaluation, or AI needs found in live research or CRM"],
-  "what_we_can_offer": ["2-3 specific ACES deliverables matched to those needs — or an empty array [] if ACES has no credible offer"],
-  "recommended_pilot_offer": "One crisp, concrete pilot/offer sentence (e.g. '50-sample domain eval calibration pilot in 5 days') — or empty string if no credible offer",
+  "what_they_need": ["2-3 concrete current data collection, gold dataset, model evaluation, or clinical/legal domain QA needs found in live research or CRM"],
+  "what_we_can_offer": ["2-3 specific ACES outcome deliverables matched to those needs — or an empty array [] if ACES has no credible offer"],
+  "recommended_pilot_offer": "One crisp, concrete outcome offer (e.g. '50-Sample Proof Before Scale in 3 business days -> Managed Pre-Release Eval Retainer (<24h Manila Overnight SLA)') — or empty string if no credible offer",
   "why_not_to_approach": "If weak fit, competitor, or no clear ACES angle, state clearly why not to approach; else empty string"
 }`;
 
@@ -823,12 +826,12 @@ Return ONLY valid JSON:
       can_aces_help: {
         type: 'noul',
         instructions:
-          'Based on `company` and `live_research`, does ACES Intelligence (multimodal data annotation, domain-expert model evaluation/RLHF, internal business web systems, or custom AI agents) have a concrete, credible, high-value service to offer this company right now?',
+          'Based on `company` and `live_research`, does ACES Intelligence (Data Collection [Multimodal & VLA], Annotation & Gold Datasets, Managed Model Evaluation [<24h Manila Overnight SLA], or Domain Expert Pods [MD/RN/PT & Bar-admitted attorneys]) have a concrete, credible, high-value AI service to offer this company right now?',
         criteria: {
           true_description:
-            'There is clear, specific evidence of a real need that directly matches one of ACES Intelligence’s 4 service lines and the company is not a direct data-annotation competitor.',
+            'There is clear, specific evidence of a real AI data, gold dataset, model evaluation, or clinical/legal domain QA need matching one of ACES Intelligence’s 4 flagship AI pillars and the company is not a direct data-labeling competitor.',
           false_description:
-            'The need is vague/speculative, the company is a direct competitor, or ACES has no strong differentiated offer for them.',
+            'The need is vague/speculative, the company is a direct competitor, is a non-AI SMB, or ACES has no strong differentiated offer for them.',
         },
       },
       approach_verdict: {
@@ -837,27 +840,27 @@ Return ONLY valid JSON:
           'Should the ACES Intelligence rep approach this company, review further first, or skip them to avoid wasting outreach?',
         criteria: {
           approach:
-            'Strong, specific need matching an ACES service line with a clear pilot or workflow offer ready to pitch now.',
+            'Strong, specific AI data/eval need matching one of the 4 flagship AI pillars with a clear 3-day 50-Sample Proof Before Scale or Managed Eval Retainer ready to pitch now.',
           review:
             'Possible angle exists, but evidence is incomplete or uncertain — rep should verify before investing effort.',
           skip:
-            'Do not approach: weak fit, no concrete ACES offer, direct competitor, or irrelevant business model.',
+            'Do not approach: weak fit, no concrete ACES AI pillar offer, direct competitor, or irrelevant business model.',
         },
       },
       best_service_line: {
         type: 'choice',
         instructions:
-          'Which single ACES Intelligence service line is the strongest concrete offer for this company, or pick "none" if ACES has no credible fit?',
+          'Which single ACES Intelligence flagship AI pillar is the strongest concrete offer for this company, or pick "none" if ACES has no credible fit?',
         criteria: {
+          data_collection:
+            'Data Collection (Multimodal & VLA): 30fps egocentric video & manipulation demos, verified GUI agent trajectories, Taglish/SEA & multilingual speech capture.',
           annotation_data:
-            'Multimodal data annotation & collection (speech, Tagalog/SEA multilingual, video, robotics capture, audio QA, SFT datasets).',
+            'Annotation & Gold Datasets: AI-pre-labeled + structured disagreement adjudication for chart/OCR series-swap grounding, ASR diarization, video action tags & SFT Gold Dataset Packs.',
           model_evaluation:
-            'Human model evaluation, RLHF, VLM/LLM reasoning benchmarks, rubric co-design, or domain-expert review.',
-          business_systems:
-            'Custom internal web applications, QA dashboards, CRM/ops tooling, or workflow automation.',
-          ai_agents:
-            'Custom AI agents / digital employees for inbox triage, research, reporting, or ops automation.',
-          none: 'No strong, concrete ACES service line matches what this company actually needs.',
+            'Managed Model Evaluation: MOS/CMOS voice evals, accents/code-switching & turn-taking latency QA, hallucination & citation audits, VLM reasoning & <24h Manila Overnight Eval Retainers.',
+          domain_expert_pods:
+            'Domain Expert Pods: Dedicated PRC-licensed MD/RN/PT clinicians (SOAP/clinical safety audits, medical VLM) or Bar-admitted attorneys (citation grounding, contract redlining, regulatory policy red-teaming).',
+          none: 'No strong, concrete ACES AI pillar matches what this company actually needs.',
         },
       },
     },
@@ -879,8 +882,10 @@ Return ONLY valid JSON:
 
   const serviceAns = answers.best_service_line;
   const validLines: Array<ServiceLine | 'none'> = [
+    'data_collection',
     'annotation_data',
     'model_evaluation',
+    'domain_expert_pods',
     'business_systems',
     'ai_agents',
     'none',

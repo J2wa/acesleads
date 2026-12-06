@@ -1,7 +1,12 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { normalizeDomain, normalizeEmail, todayIsoDate } from './constants';
+import {
+  normalizeDomain,
+  normalizeEmail,
+  todayIsoDate,
+  toSupabaseLegacyServiceLine,
+} from './constants';
 import { normalizeGeminiModel } from './gemini';
 import { createSeedData, type LocalDbSchema } from './seed-data';
 import {
@@ -741,15 +746,26 @@ export const db = {
     const now = new Date().toISOString();
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb
+      const insertPayload = {
+        ...input,
+        estimated_value: Number(input.estimated_value || 0),
+        stage_entered_at: now,
+      };
+      let { data, error } = await sb
         .from('opportunities')
-        .insert({
-          ...input,
-          estimated_value: Number(input.estimated_value || 0),
-          stage_entered_at: now,
-        })
+        .insert(insertPayload)
         .select('*')
         .single();
+      if (error && /check constraint|23514/i.test(`${error.code || ''} ${error.message}`)) {
+        const legacyLine = toSupabaseLegacyServiceLine(input.service_line);
+        if (legacyLine !== input.service_line) {
+          ({ data, error } = await sb
+            .from('opportunities')
+            .insert({ ...insertPayload, service_line: legacyLine })
+            .select('*')
+            .single());
+        }
+      }
       if (error) throw new Error(error.message);
       return {
         ...(data as Opportunity),
@@ -787,12 +803,27 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb
+      let { data, error } = await sb
         .from('opportunities')
         .update(nextPatch)
         .eq('id', id)
         .select('*')
         .single();
+      if (
+        error &&
+        patch.service_line &&
+        /check constraint|23514/i.test(`${error.code || ''} ${error.message}`)
+      ) {
+        const legacyLine = toSupabaseLegacyServiceLine(patch.service_line);
+        if (legacyLine !== patch.service_line) {
+          ({ data, error } = await sb
+            .from('opportunities')
+            .update({ ...nextPatch, service_line: legacyLine })
+            .eq('id', id)
+            .select('*')
+            .single());
+        }
+      }
       if (error) throw new Error(error.message);
       return {
         ...(data as Opportunity),
@@ -1108,11 +1139,21 @@ export const db = {
     const now = new Date().toISOString();
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb
+      let { data, error } = await sb
         .from('outreach_templates')
         .insert(input)
         .select('*')
         .single();
+      if (error && /check constraint|23514/i.test(`${error.code || ''} ${error.message}`)) {
+        const legacyLine = toSupabaseLegacyServiceLine(input.service_line);
+        if (legacyLine !== input.service_line) {
+          ({ data, error } = await sb
+            .from('outreach_templates')
+            .insert({ ...input, service_line: legacyLine })
+            .select('*')
+            .single());
+        }
+      }
       if (error) throw new Error(error.message);
       return data as OutreachTemplate;
     }
@@ -1135,12 +1176,27 @@ export const db = {
     delete cleanPatch.created_at;
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb
+      let { data, error } = await sb
         .from('outreach_templates')
         .update(cleanPatch)
         .eq('id', id)
         .select('*')
         .single();
+      if (
+        error &&
+        patch.service_line &&
+        /check constraint|23514/i.test(`${error.code || ''} ${error.message}`)
+      ) {
+        const legacyLine = toSupabaseLegacyServiceLine(patch.service_line);
+        if (legacyLine !== patch.service_line) {
+          ({ data, error } = await sb
+            .from('outreach_templates')
+            .update({ ...cleanPatch, service_line: legacyLine })
+            .eq('id', id)
+            .select('*')
+            .single());
+        }
+      }
       if (error) throw new Error(error.message);
       return data as OutreachTemplate;
     }
@@ -1184,11 +1240,21 @@ export const db = {
     const now = new Date().toISOString();
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb
+      let { data, error } = await sb
         .from('discovery_alerts')
         .insert(input)
         .select('*')
         .single();
+      if (error && /check constraint|23514/i.test(`${error.code || ''} ${error.message}`)) {
+        const legacyLine = toSupabaseLegacyServiceLine(input.service_line);
+        if (legacyLine !== input.service_line) {
+          ({ data, error } = await sb
+            .from('discovery_alerts')
+            .insert({ ...input, service_line: legacyLine })
+            .select('*')
+            .single());
+        }
+      }
       if (error) throw new Error(error.message);
       return data as DiscoveryAlert;
     }
@@ -1250,11 +1316,21 @@ export const db = {
     const domain = normalizeDomain(input.domain || input.website);
     const sb = getSupabaseAdmin();
     if (sb) {
-      const { data, error } = await sb
+      let { data, error } = await sb
         .from('discovery_matches')
         .insert({ ...input, domain })
         .select('*')
         .single();
+      if (error && /check constraint|23514/i.test(`${error.code || ''} ${error.message}`)) {
+        const legacyLine = toSupabaseLegacyServiceLine(input.service_line);
+        if (legacyLine !== input.service_line) {
+          ({ data, error } = await sb
+            .from('discovery_matches')
+            .insert({ ...input, domain, service_line: legacyLine })
+            .select('*')
+            .single());
+        }
+      }
       if (error) throw new Error(error.message);
       return data as DiscoveryMatch;
     }

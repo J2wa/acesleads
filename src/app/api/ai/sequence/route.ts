@@ -1,15 +1,11 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
+import { ALL_SERVICE_LINE_IDS } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { generateFollowUpSequenceWithGemini } from '@/lib/gemini-tools';
 import type { ServiceLine } from '@/lib/types';
 
-const VALID_SERVICES: ServiceLine[] = [
-  'annotation_data',
-  'model_evaluation',
-  'business_systems',
-  'ai_agents',
-];
+const VALID_SERVICES: ServiceLine[] = ALL_SERVICE_LINE_IDS;
 
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();

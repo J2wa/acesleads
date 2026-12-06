@@ -1,10 +1,17 @@
-import { addDaysIsoDate, normalizeEmail } from './constants';
+import {
+  addDaysIsoDate,
+  ALL_SERVICE_LINE_IDS,
+  inferRecommendedOutcomeOffer,
+  normalizeEmail,
+  normalizeServiceLine,
+} from './constants';
 import type { FitTier, LeadPriority, ServiceLine } from './types';
 
 export const ACES_MASTER_TEMPLATE_CSV = `ID,Company,Vertical,Priority,HQ,Recent_Funding,Funding_Date,Key_Contacts_Or_Titles,Website,Annotation_Need,Recommended_Pilot_Offer,Wave
-1,Lute,Robotics / Physical AI,P0,Warsaw & San Mateo CA,$20M Pre-Seed & Seed,Nov 25 2026,"Paweł Budzianowski (CEO); Krzysztof Walas (CTO)",https://lute.ai,Multimodal vision + tactile sequence labeling & robot data QA,48-hr pilot: 500 vision/tactile clips labeled + IAA report,Week 1 (Dec 2-6)
-2,Embo,Robotics / World Models,P0,San Francisco CA,$110M Seed (a16z/Nvidia),Nov 23 2026,"Danijar Hafner (Founder & CEO); Head of ML Data",https://embo.com,Fine-grained motor-skill video segmentation & trajectory labeling,Dedicated 5-person pod for 1-week trajectory & video QA,Week 1 (Dec 2-6)
-5,Deepslate,Voice / Multilingual AI,P0,Berlin Germany,€7.7M (~$8.8M) Seed,Oct 1 2026,"Paskal Paesler (CEO); Jan Brachthäuser (CTO)",https://deepslate.ai,European speech-to-speech datasets & prosody QA across 27 languages,10 hrs multilingual transcription/diarization + eval rubric,Week 1 (Dec 2-6)`;
+1,Lute,Robotics / VLA & Physical AI,P0,Warsaw & San Mateo CA,$20M Pre-Seed & Seed,Nov 25 2026,"Paweł Budzianowski (CEO); Krzysztof Walas (CTO)",https://lute.ai,30fps egocentric video & manipulation demos plus tactile sequence QA,50-Sample Proof Before Scale (3 days) + Gold Dataset Pack (>98% adjudicated IAA),Week 1 (Dec 2-6)
+2,Deepslate,Voice & Conversational AI,P0,Berlin Germany,€7.7M (~$8.8M) Seed,Oct 1 2026,"Paskal Paesler (CEO); Jan Brachthäuser (CTO)",https://deepslate.ai,MOS/CMOS voice evals plus accent/code-switching and turn-taking latency QA,Managed Pre-Release Eval Retainer (<24h Manila Overnight SLA) starting with 50-Sample Proof (3 days),Week 1 (Dec 2-6)
+3,MedSight,Clinical & Healthcare AI,P0,San Francisco CA,$18M Series A,Nov 10 2026,"Dr. Hannah Cho (VP Clinical AI); Clinical Safety Lead",https://medsight.health,PRC-licensed MD/RN/PT safety audits & SOAP note hallucination QA for medical VLM,Dedicated Specialist Pod + 50-Sample Proof Before Scale (3 days),Week 1 (Dec 2-6)
+4,LexBridge,Legal & Compliance AI,P0,London UK,$24M Series B,Oct 28 2026,"Claire Bennett (VP Product); AI Evaluation Engineer",https://lexbridge.co,Bar-admitted attorney citation grounding & contract redlining evals,Dedicated Specialist Pod + Managed Pre-Release Eval Retainer (<24h Manila Overnight SLA),Week 1 (Dec 2-6)`;
 
 export interface BatchCsvRowInput {
   external_id?: string;
@@ -64,12 +71,7 @@ export interface ParsedContactEntry {
   is_primary: boolean;
 }
 
-const VALID_SERVICES = new Set<ServiceLine>([
-  'annotation_data',
-  'model_evaluation',
-  'business_systems',
-  'ai_agents',
-]);
+const VALID_SERVICES = new Set<ServiceLine>(ALL_SERVICE_LINE_IDS);
 
 function normalizeHeaderKey(header: string): string {
   return header.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -171,17 +173,26 @@ export function inferServiceFitFromBatchRow(row: {
 }): ServiceLine[] {
   const out = new Set<ServiceLine>();
 
+  // 1. Honor explicit service_fit tokens (including both new 4-pillar labels/IDs and legacy stored values)
   if (row.service_fit) {
-    for (const token of row.service_fit.toLowerCase().split(/[;|,]+/).map((s) => s.trim())) {
-      if (VALID_SERVICES.has(token as ServiceLine)) {
-        out.add(token as ServiceLine);
-      } else if (/(annot|data|speech|video|label|segment|lidar|ocr|audio|caption)/.test(token)) {
+    for (const token of row.service_fit.split(/[;|,]+/).map((s) => s.trim()).filter(Boolean)) {
+      const normalized = normalizeServiceLine(token);
+      if (normalized && VALID_SERVICES.has(normalized)) {
+        out.add(normalized);
+        continue;
+      }
+      const lowerToken = token.toLowerCase();
+      if (/(collect|egocentric|vla|capture|30fps|teleop|trajectory|trajectories)/.test(lowerToken)) {
+        out.add('data_collection');
+      } else if (/(annot|gold|label|segment|lidar|ocr|caption|sft|dataset)/.test(lowerToken)) {
         out.add('annotation_data');
-      } else if (/(eval|rlhf|rubric|qa|red-team|verif|grade|rank|audit)/.test(token)) {
+      } else if (/(pod|domain\s*expert|clinician|md|rn|pt|attorney|lawyer|specialist)/.test(lowerToken)) {
+        out.add('domain_expert_pods');
+      } else if (/(eval|rlhf|rubric|qa|red-team|verif|grade|rank|audit|mos|cmos)/.test(lowerToken)) {
         out.add('model_evaluation');
-      } else if (/(system|platform|workflow|integrat|tool|ops)/.test(token)) {
+      } else if (/(business\s*system|erp|crm|pos|payroll)/.test(lowerToken)) {
         out.add('business_systems');
-      } else if (/(agent|assistant|browser|copilot|desktop)/.test(token)) {
+      } else if (/(digital\s*employee|smb\s*agent|ai_agents)/.test(lowerToken)) {
         out.add('ai_agents');
       }
     }
@@ -189,35 +200,94 @@ export function inferServiceFitFromBatchRow(row: {
 
   const combined = `${row.industry || ''} ${row.buying_signal || ''} ${row.proposed_pitch || ''}`.toLowerCase();
 
-  if (
-    /(label|annotat|segment|transcri|diariz|speech|audio|video|frame|lidar|cuboid|ocr|dataset|clip|bounding|trajectory|trajectories|imagery|pathology|radiology|mri|tactile|multimodal|curation|sft|accent|dialect|tagging)/.test(
+  // 2. Domain Expert Pods: Clinical/Healthcare (MD/RN/PT), Legal/Compliance (Bar-admitted JD), high-stakes STEM/Finance
+  const isClinicalOrLegal =
+    /(clinical|healthcare|health\s*ai|medical|soap\s*note|ambient\s*scribe|triage|radiology|pathology|mri|physician|doctor|nurse|physical\s*therap|clinician|hipaa|fda|legal|law\s*firm|attorney|lawyer|bar-admitted|contract\s*redlin|citation\s*ground|regulatory|compliance|litigation|paralegal|domain\s*expert|specialist\s*pod)/.test(
       combined
-    )
-  ) {
-    out.add('annotation_data');
+    );
+  if (isClinicalOrLegal) {
+    out.add('domain_expert_pods');
   }
 
-  if (
-    /(eval|rlhf|rubric|qa|preference|ranking|grading|graded|red-team|hallucination|verification|verify|benchmark|mos|safety|supervision|reliability|audit)/.test(
+  // 3. Data Collection (Multimodal & VLA): Robotics/VLA, 30fps egocentric video, manipulation demos, GUI trajectories, multilingual voice capture
+  const isCollection =
+    /(data\s*collection|egocentric|30fps|vla|robot|embodied|manipulation|world\s*model|teleop|tactile|capture|gui\s*agent|computer-use|browser-agent|desktop\s*gui|trajectory|trajectories|demonstration|demos|speech\s*capture|voice\s*capture|multilingual\s*corpus|taglish\s*corpus|acoustic\s*recording)/.test(
       combined
-    )
-  ) {
+    );
+  if (isCollection) {
+    out.add('data_collection');
+  }
+
+  // 4. Managed Model Evaluation: Voice MOS/CMOS, turn-taking latency, hallucination QA, citation grounding, RLHF, red-teaming, pre-release evals
+  const isEvaluation =
+    /(eval|rlhf|rubric|mos|cmos|turn-taking|latency|acoustic\s*noise|code-switch|accent|prosody|hallucination|citation|redlin|red-team|safety\s*audit|preference|ranking|grading|graded|verification|verify|benchmark|regression|pre-release|adjudicat|qa|audit|reliability)/.test(
+      combined
+    );
+  if (isEvaluation) {
     out.add('model_evaluation');
   }
 
-  if (/(agent|agentic|assistant|browser-agent|web-agent|desktop gui|computer-use)/.test(combined)) {
-    out.add('ai_agents');
+  // 5. Annotation & Gold Datasets: Chart/OCR series-swap grounding, VLM/Document AI, ASR transcription/diarization, segmentation, SFT gold packs
+  const isAnnotation =
+    /(annotat|gold\s*dataset|label|segment|transcri|diariz|ocr|chart|series-swap|document\s*ai|vlm|bounding|cuboid|lidar|frame-level|action\s*tag|sft|curation|tagging|multimodal\s*dataset|dataset\s*pack)/.test(
+      combined
+    );
+  if (isAnnotation) {
+    out.add('annotation_data');
   }
 
-  if (/(tool partner|saas|workflow delivery|enterprise governance|home health ai os)/.test(combined)) {
+  // Voice AI without explicit capture/annotation defaults to Managed Model Evaluation + Data Collection
+  if (
+    out.size === 0 &&
+    /(voice\s*ai|speech|audio|asr|tts|conversational\s*ai|tagalog|taglish)/.test(combined)
+  ) {
+    out.add('model_evaluation');
+    out.add('data_collection');
+  }
+
+  // Legacy business systems fallback ONLY when no flagship AI pillar matched and legacy ops tooling is signaled
+  if (
+    out.size === 0 &&
+    /(business\s*system|pos|payroll|erp|dispatch\s*tracker|booking\s*system|internal\s*crm)/.test(
+      combined
+    )
+  ) {
     out.add('business_systems');
   }
 
   if (out.size === 0) {
+    out.add('model_evaluation');
     out.add('annotation_data');
   }
 
-  return Array.from(out);
+  // Order pillars cleanly so the highest-intent primary pillar is index 0
+  const priorityOrder: ServiceLine[] = isClinicalOrLegal
+    ? ['domain_expert_pods', 'model_evaluation', 'annotation_data', 'data_collection', 'business_systems', 'ai_agents']
+    : isCollection
+      ? ['data_collection', 'annotation_data', 'model_evaluation', 'domain_expert_pods', 'business_systems', 'ai_agents']
+      : isEvaluation
+        ? ['model_evaluation', 'domain_expert_pods', 'annotation_data', 'data_collection', 'business_systems', 'ai_agents']
+        : ['annotation_data', 'data_collection', 'model_evaluation', 'domain_expert_pods', 'business_systems', 'ai_agents'];
+
+  return Array.from(out).sort((a, b) => priorityOrder.indexOf(a) - priorityOrder.indexOf(b));
+}
+
+export function inferRecommendedOfferFromBatchRow(
+  row: {
+    industry?: string;
+    buying_signal?: string;
+    proposed_pitch?: string;
+  },
+  serviceFit?: ServiceLine[]
+): string {
+  const explicit = (row.proposed_pitch || '').trim();
+  if (explicit) return explicit;
+  const fit = serviceFit && serviceFit.length > 0 ? serviceFit : inferServiceFitFromBatchRow(row);
+  const offer = inferRecommendedOutcomeOffer(
+    fit,
+    `${row.industry || ''} ${row.buying_signal || ''}`
+  );
+  return offer.pitchLine;
 }
 
 export function inferSourceFromBatchRow(industry?: string, explicitSource?: string): string {

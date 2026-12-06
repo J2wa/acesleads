@@ -1,15 +1,16 @@
 import { GoogleGenAI } from '@google/genai';
-import { normalizeDomain } from './constants';
+import {
+  ALL_SERVICE_LINE_IDS,
+  inferRecommendedOutcomeOffer,
+  normalizeDomain,
+  normalizeServiceLine,
+} from './constants';
+import { inferServiceFitFromBatchRow } from './csv-batch';
 import { formatEmailBody, resolveRecipientGreeting } from './email-format';
 import type { RawScrapedSite } from './scraper';
 import type { FitTier, OutreachChannel, OutreachTone, ServiceLine } from './types';
 
-const VALID_SERVICE_LINES: ServiceLine[] = [
-  'annotation_data',
-  'model_evaluation',
-  'business_systems',
-  'ai_agents',
-];
+const VALID_SERVICE_LINES: ServiceLine[] = ALL_SERVICE_LINE_IDS;
 
 const VALID_FIT_TIERS: FitTier[] = ['high', 'medium', 'exploratory'];
 
@@ -284,12 +285,22 @@ export function buildFallbackScrapeDraft(input: {
 > {
   const priority: '' | 'P0' | 'P1' | 'P2' =
     input.fitTier === 'high' ? 'P0' : input.fitTier === 'medium' ? 'P1' : 'P2';
-  const defaultPitch =
-    input.proposedPitch ||
-    'Propose a focused 50-sample ACES Intelligence calibration pilot matched to their domain.';
+  const inferredFit =
+    input.serviceFit.length > 0
+      ? input.serviceFit
+      : inferServiceFitFromBatchRow({
+          industry: input.industry,
+          buying_signal: input.buyingSignal,
+          proposed_pitch: input.proposedPitch,
+        });
+  const outcomeOffer = inferRecommendedOutcomeOffer(
+    inferredFit,
+    `${input.industry} ${input.buyingSignal} ${input.proposedPitch}`
+  );
+  const defaultPitch = input.proposedPitch || outcomeOffer.pitchLine;
   const missingFields: string[] = [];
   if (input.emails.length === 0) missingFields.push('Direct work email of decision-maker');
-  if (input.linkedinUrls.length === 0) missingFields.push('Founder / Head of Data LinkedIn URL');
+  if (input.linkedinUrls.length === 0) missingFields.push('Founder / Head of AI / Eval Lead LinkedIn URL');
   if (input.phones.length === 0 && input.platform !== 'website' && input.platform !== 'x') {
     missingFields.push('WhatsApp or business phone number');
   }
@@ -313,25 +324,30 @@ export function buildFallbackScrapeDraft(input: {
           ? 'X (Twitter) post/profile'
           : 'website';
 
-  const subject = `${input.companyName} × ACES Intelligence — Quick Pilot Idea`;
+  const subject = `50-sample proof for ${input.companyName} (3-day SLA)`;
   const body =
     bestChannel === 'whatsapp'
-      ? `Hi ${input.companyName} team — saw your ${sourceLabel} and noticed ${input.buyingSignal.slice(0, 140)}. At ACES Intelligence we help teams with vetted data annotation, model evaluation, and custom AI workflows. ${defaultPitch} Open to a quick 10-min chat this week?`
-      : `Hi ${input.companyName} team,\n\nI came across your ${sourceLabel} (${input.url}) and noticed: ${input.buyingSignal.slice(0, 180)}.\n\nAt ACES Intelligence (acesintelligence.xyz), we partner with teams on multimodal data annotation, domain-expert model evaluation, internal workflow systems, and custom AI agents.\n\n${defaultPitch}\n\nWould you be open to a quick 15-minute intro or a small 50-sample calibration pilot?\n\nBest,\nACES Intelligence Team`;
+      ? `Hi ${input.companyName} team — saw your ${sourceLabel} and noticed ${input.buyingSignal.slice(0, 140)}. At ACES Intelligence we deliver finished AI data & evaluation outcomes (AI-pre-labeled + structured disagreement adjudication, <24h Manila overnight SLA). ${defaultPitch} Open to a 3-day 50-Sample Proof Before Scale?`
+      : `Hi ${input.companyName} team,\n\nI came across your ${sourceLabel} (${input.url}) and noticed: ${input.buyingSignal.slice(0, 180)}.\n\nAt ACES Intelligence (https://acesintelligence.xyz), we deliver finished AI data & model evaluation outcomes—using AI-pre-labeled first passes plus structured human disagreement adjudication and <24h Manila overnight turnaround.\n\n${defaultPitch}\n\nOpen to running a 50-Sample Proof Before Scale in 3 business days so your team can benchmark our quality directly?\n\nBest,\nJoshua Dela Cruz\nFounder, ACES Intelligence\nhttps://acesintelligence.xyz`;
 
   return {
     priority,
     recent_funding: '',
     funding_date: '',
-    recommended_opp_title: `${input.companyName} — ACES Pilot`,
-    recommended_opp_value: input.fitTier === 'high' ? 35000 : input.fitTier === 'medium' ? 20000 : 12000,
-    recommended_next_action: `Send ${bestChannel} outreach & confirm decision-maker`,
+    recommended_opp_title: `${input.companyName} — ${outcomeOffer.offerName}`,
+    recommended_opp_value: input.fitTier === 'high' ? 42000 : input.fitTier === 'medium' ? 24000 : 12000,
+    recommended_next_action: `Send ${bestChannel} outreach pitching ${outcomeOffer.offerName}`,
     scraping_requirements: {
-      target_roles: ['Founder / CEO', 'CTO / Head of AI', 'Head of Data / Operations'],
-      data_needs_summary: input.buyingSignal || `Evaluate ACES service fit based on ${sourceLabel}.`,
+      target_roles: [
+        'Founder / CEO / CTO',
+        'Head of AI / ML / Post-Training',
+        'AI Evaluation Engineer / Data Ops / RLHF Lead',
+        'Clinical Safety Lead / Head of Legal AI (if vertical)',
+      ],
+      data_needs_summary: input.buyingSignal || `Evaluate ACES AI pillar fit based on ${sourceLabel}.`,
       follow_up_research: [
-        `Check LinkedIn for ${input.companyName} Founders, CTO, or Head of Data`,
-        'Verify active hiring posts or product launches for data/eval/automation bottlenecks',
+        `Check LinkedIn for ${input.companyName} CTO, Head of Post-Training, AI Evaluation Engineer, or Data Ops Lead`,
+        'Check careers & changelog for Seed–Series C funding, recent model/voice/agent launch, or RLHF/eval hiring',
         input.emails.length > 0
           ? `Confirm best contact from extracted emails (${input.emails.slice(0, 2).join(', ')})`
           : 'Find verified work email or LinkedIn profile before sending outreach',
@@ -342,7 +358,7 @@ export function buildFallbackScrapeDraft(input: {
       channel: bestChannel,
       subject,
       body,
-      pitch_summary: `Initial ${bestChannel} outreach to ${input.companyName}: ${defaultPitch.slice(0, 120)}`,
+      pitch_summary: `Initial ${bestChannel} outreach to ${input.companyName}: ${outcomeOffer.offerName}`,
     },
   };
 }
@@ -355,47 +371,53 @@ export async function enrichScrapedWebsiteWithGemini(
 ): Promise<EnrichedCompanyExtract> {
   const ai = getClient(apiKey);
 
-  const prompt = `You are a senior B2B lead research analyst & outbound strategist for ACES Intelligence (acesintelligence.xyz).
-ACES Intelligence provides 4 core service lines:
-1. "annotation_data": Multimodal data annotation & collection (speech, Tagalog/SEA multilingual, video, egocentric robotics capture, audio/music QA, SFT datasets).
-2. "model_evaluation": RLHF, VLM reasoning, rubric co-design, and domain-expert model evaluation (medical/PT, legal, finance, engineering, education).
-3. "business_systems": Internal business web systems, workflow tooling, QA dashboards, operational automation.
-4. "ai_agents": Custom AI agents / digital employees for inbox triage, research, reporting, and follow-ups.
+  const prompt = `You are a senior AI-native B2B lead research analyst & outbound strategist for ACES Intelligence (acesintelligence.xyz).
+ACES Intelligence delivers 4 flagship AI pillars with outcome-based SLAs (NEVER pitch raw hourly annotators or generic SMB chatbots):
+1. "data_collection" — Data Collection (Multimodal & VLA): 30fps egocentric video & manipulation demos, verified GUI agent trajectories, Taglish/SEA & multilingual speech capture, acoustic noise recordings. Outcome offer: 50-Sample Proof Before Scale (3 business days).
+2. "annotation_data" — Annotation & Gold Datasets: AI-pre-labeled + structured disagreement adjudication (>98% IAA) for chart/OCR series-swap grounding, ASR transcription/diarization, temporal video action tags & SFT Gold Dataset Packs. Outcome offer: Gold Dataset Pack + 50-Sample Proof Before Scale (3 days).
+3. "model_evaluation" — Managed Model Evaluation: MOS/CMOS voice evals, accents/code-switching & turn-taking latency QA, hallucination & citation grounding audits, VLM reasoning benchmarks & pre-release regression suites. Outcome offer: Managed Pre-Release Eval Retainer (<24h Manila Overnight SLA).
+4. "domain_expert_pods" — Domain Expert Pods: Dedicated PRC-licensed MD/RN/PT clinicians (SOAP/clinical safety audits, medical VLM reasoning), Bar-admitted attorneys (citation grounding, contract redlining evals, regulatory policy red-teaming), and senior STEM specialists. Outcome offer: Dedicated Specialist Pod + 50-Sample Proof Before Scale (3 days).
+(Legacy IDs "business_systems" and "ai_agents" exist ONLY for non-AI legacy ops inquiries — prefer the 4 flagship AI pillars above for all AI labs, robotics/VLA, voice AI, clinical AI, legal AI, and VLM/document AI companies.)
 
-You are analyzing a scraped ${platform.toUpperCase()} lead. Produce BOTH:
-(A) Complete structured CRM + pipeline qualification data
-(B) Complete scraping / research requirements (target roles, data needs, follow-up checklist, missing fields)
-(C) A ready-to-send personalized outreach draft connected to the best available contact channel (email, whatsapp, or linkedin)
+HIGH-INTENT 2026 BUYING SIGNALS TO FLAG:
+- Seed–Series C funding rounds
+- Recent model, voice agent, VLM, clinical scribe, legal copilot, or GUI/VLA policy launch
+- Active hiring for AI Evaluation Engineer, Data Ops, RLHF, or Clinical Safety Lead
+
+You are analyzing a scraped ${platform.toUpperCase()} lead. Produce:
+(A) Complete structured CRM + pipeline qualification data matched to the right AI pillar & outcome offer
+(B) Complete scraping / research requirements (target roles, data/eval needs, follow-up checklist, missing fields)
+(C) A ready-to-send outcome-first outreach draft pitching finished outcomes (AI-pre-labeled + structured disagreement adjudication, 50-Sample Proof Before Scale in 3 business days, <24h Manila overnight turnaround) — NEVER raw hourly annotators or generic SMB chatbots.
 
 Return ONLY valid JSON matching this exact schema:
 {
   "company_name": "Clean official company name",
-  "industry": "Concise industry category (e.g., Speech & Voice AI, Healthcare AI, Robotics, E-commerce, Agency)",
+  "industry": "Concise AI modality/vertical (e.g., Voice & Conversational AI, Clinical & Healthcare AI, Legal & Compliance AI, Multimodal VLM / Document AI, Robotics & VLA)",
   "region": "Headquarters city/country if visible, otherwise Global",
   "company_size": "Estimated band like 1-10, 11-50, 51-200, 201-500, 500+, or Unknown",
   "priority": "P0" | "P1" | "P2",
-  "recent_funding": "Detected funding round e.g. $12M Series A, or empty string if none",
+  "recent_funding": "Detected funding round e.g. $18M Series A, or empty string if none",
   "funding_date": "Detected funding date if any, else empty string",
-  "source_post_title": "Short title of the exact job post, social post, announcement, or webpage scraped (e.g. 'Careers Post: CRM Developer')",
+  "source_post_title": "Short title of the exact job post, social post, launch announcement, or webpage scraped",
   "source_post_excerpt": "Exact verbatim quote or key snippet (1-2 sentences, max 260 chars) directly from the scraped post/page proving the buying signal",
   "source_posted_at": "Exact date the post/job/article was published (YYYY-MM-DD or visible text like 'Nov 2026' / '3 days ago'); empty string if not visible — NEVER fabricate",
-  "buying_signal": "1-2 concrete sentences explaining why this company is a promising prospect for ACES based on scraped evidence",
-  "proposed_pitch": "1-2 specific sentences on the exact ACES pilot or capability to pitch them",
-  "service_fit": ["annotation_data" | "model_evaluation" | "business_systems" | "ai_agents"],
+  "buying_signal": "1-2 concrete sentences highlighting Seed–Series C funding, recent model/voice/agent launch, or AI Eval/Data Ops/RLHF/Clinical Safety hiring based on scraped evidence",
+  "proposed_pitch": "1-2 specific sentences naming the exact outcome offer (e.g., 50-Sample Proof Before Scale in 3 days, Managed Pre-Release Eval Retainer with <24h Manila Overnight SLA, Gold Dataset Pack, or Dedicated Specialist Pod)",
+  "service_fit": ["data_collection" | "annotation_data" | "model_evaluation" | "domain_expert_pods"],
   "fit_tier": "high" | "medium" | "exploratory",
-  "recommended_opp_title": "Specific project/pilot title e.g. '<Company> — 50-Sample Calibration Pilot'",
-  "recommended_opp_value": 25000,
+  "recommended_opp_title": "Specific outcome offer title e.g. '<Company> — 50-Sample Proof Before Scale (3 days)' or '<Company> — Managed Pre-Release Eval Retainer'",
+  "recommended_opp_value": 42000,
   "recommended_next_action": "Concrete dated next step for the pipeline",
   "scraping_requirements": {
-    "target_roles": ["Top 3-4 decision-maker titles to target or scrape on LinkedIn"],
-    "data_needs_summary": "2-3 sentence requirements brief summarizing what data, evaluation, systems, or AI agent scope ACES should prepare",
-    "follow_up_research": ["3-4 specific follow-up scraping/verification steps (e.g. careers page, LinkedIn CTO search, product demo check)"],
-    "missing_fields": ["Specific missing lead fields to collect next (e.g. CTO email, pricing tier, headcount)"]
+    "target_roles": ["Top 3-4 decision-maker titles (e.g. CTO, Head of Post-Training, AI Evaluation Engineer, Data Ops Lead, Clinical Safety Lead)"],
+    "data_needs_summary": "2-3 sentence brief summarizing their modality-specific data/eval bottleneck and what ACES hands back",
+    "follow_up_research": ["3-4 specific verification steps (careers page for RLHF/Eval roles, recent changelog/launch, LinkedIn buyer check)"],
+    "missing_fields": ["Specific missing lead fields to collect next (e.g. CTO email, funding round, model modality)"]
   },
   "draft_outreach": {
     "channel": "email" | "whatsapp" | "linkedin",
-    "subject": "Crisp subject line (<55 chars) or opener title",
-    "body": "Ready-to-send personalized message referencing the scraped ${platform} evidence, zero fluff, clear low-friction CTA. ALWAYS open by addressing the company as a team (e.g. 'Hi <Company> team,') — NEVER address an individual person by name.",
+    "subject": "Crisp subject line (<55 chars) naming the concrete eval/data work",
+    "body": "Ready-to-send personalized message referencing the scraped ${platform} evidence, pitching finished outcomes (AI-pre-labeled + structured disagreement adjudication, 50-Sample Proof Before Scale in 3 business days, <24h Manila overnight turnaround), zero fluff, NEVER pitching raw hourly annotators or generic SMB chatbots. ALWAYS open by addressing the company as a team (e.g. 'Hi <Company> team,').",
     "pitch_summary": "1-sentence summary for CRM timeline"
   },
   "contacts": [
@@ -427,23 +449,39 @@ ${site.text.slice(0, 7500)}`;
 
   const parsed = extractJsonBlock<Partial<EnrichedCompanyExtract>>(interaction.output_text || '{}');
   const serviceFit = Array.isArray(parsed.service_fit)
-    ? parsed.service_fit.filter((s): s is ServiceLine => VALID_SERVICE_LINES.includes(s as ServiceLine))
+    ? Array.from(
+        new Set(
+          parsed.service_fit
+            .map((s) => normalizeServiceLine(String(s)))
+            .filter((s): s is ServiceLine => Boolean(s && VALID_SERVICE_LINES.includes(s)))
+        )
+      )
     : [];
   const fitTier = VALID_FIT_TIERS.includes(parsed.fit_tier as FitTier)
     ? (parsed.fit_tier as FitTier)
     : 'medium';
 
   const companyName = parsed.company_name?.trim() || site.siteName || site.title || site.domain || 'Prospect';
-  const industry = parsed.industry?.trim() || 'Technology / AI';
+  const industry = parsed.industry?.trim() || 'AI & Machine Learning';
   const region = parsed.region?.trim() || 'Global';
   const buyingSignal =
     parsed.buying_signal?.trim() ||
     site.description ||
     `Sourced from ${site.url} for ACES qualification.`;
-  const proposedPitch =
-    parsed.proposed_pitch?.trim() ||
-    'Propose a focused 50-sample ACES Intelligence pilot matched to their domain.';
-  const finalServiceFit: ServiceLine[] = serviceFit.length > 0 ? serviceFit : ['annotation_data'];
+  const inferredFit =
+    serviceFit.length > 0
+      ? serviceFit
+      : inferServiceFitFromBatchRow({
+          industry,
+          buying_signal: buyingSignal,
+          proposed_pitch: parsed.proposed_pitch || '',
+        });
+  const finalServiceFit: ServiceLine[] = inferredFit.length > 0 ? inferredFit : ['model_evaluation'];
+  const outcomeOffer = inferRecommendedOutcomeOffer(
+    finalServiceFit,
+    `${industry} ${buyingSignal} ${parsed.proposed_pitch || ''}`
+  );
+  const proposedPitch = parsed.proposed_pitch?.trim() || outcomeOffer.pitchLine;
 
   const fallback = buildFallbackScrapeDraft({
     companyName,
@@ -575,30 +613,38 @@ export function ensureTeamGreeting(
 }
 
 const JOSHUA_OUTREACH_WRITING_INSTRUCTIONS = `PURPOSE
-Write a short, personal email asking whether the recipient has a current or upcoming project that an external ACES team could support. Write on behalf of a founder offering a managed team. Make that clear enough that the recipient won't mistake the message for an individual job application, a request for a product demo, or a vague invitation to collaborate.
+Write a short, personal founder-to-founder email asking whether the recipient has a current or upcoming AI data or evaluation bottleneck that a managed ACES Intelligence pod can solve. Make it unmistakably clear that Joshua runs an outcome-driven AI data & evaluation partner—NOT an individual job applicant, NOT a staffing agency pitching raw hourly annotators, and NOT a generic SMB chatbot agency.
+
+OUTCOME-FIRST POSITIONING (NON-NEGOTIABLE)
+- NEVER pitch raw hourly annotators, generic crowdsourcing, BPO headcount, or generic SMB chatbots/websites.
+- ALWAYS pitch FINISHED OUTCOMES built through our hybrid workflow: AI-pre-labeled first passes + structured human disagreement adjudication.
+- Highlight ACES Intelligence's approved flagship offers when relevant to the lead's modality:
+  1. 50-Sample Proof Before Scale delivered in 3 business days (low-friction proof of quality before any large commitment).
+  2. <24h Manila overnight turnaround SLA (US/EU teams ship model runs before EOD and wake up to adjudicated evals / Managed Pre-Release Eval Retainer).
+  3. Gold Dataset Packs (>98% adjudicated IAA) and Dedicated Specialist Pods (PRC-licensed MD/RN/PT clinicians, Bar-admitted attorneys, and multimodal/VLA specialists).
+- Pick ONE pillar & concrete deliverable matched to the company's modality—never paste the full service catalog:
+  * Voice & Conversational AI: MOS/CMOS perceptual evals, regional accents & Taglish/multilingual code-switching QA, acoustic noise testing, and turn-taking latency timestamps returned <24h overnight.
+  * Clinical & Healthcare AI: PRC-licensed MD/RN/PT safety audits, clinical note/SOAP hallucination QA, and medical VLM reasoning with senior clinician disagreement adjudication.
+  * Legal & Compliance AI: Bar-admitted attorney citation grounding, contract redlining evals, and regulatory policy red-teaming with structured error taxonomies.
+  * Multimodal VLM, Document AI & Robotics/VLA: chart/OCR series-swap grounding Gold Dataset Packs, verified GUI agent trajectories, and 30fps egocentric video & manipulation demos.
 
 JOSHUA'S VOICE
-Use first person. Use "I" for the introduction and the reason for reaching out, and "we" for the work ACES can deliver. Sound warm, direct, and comfortable discussing the actual work. Use plain English, contractions, short paragraphs, and vocabulary the recipient uses. Aim for 75–130 words before the signature. A shorter email is fine.
+Use first person. Use "I" for the introduction and reason for reaching out, and "we" for the work ACES delivers. Sound warm, technically fluent, direct, and grounded in the actual ML/eval workflow. Use plain English, contractions, short paragraphs, and vocabulary the recipient uses. Aim for 75–135 words before the signature. A shorter email is fine.
 
 Choose the opening based on why this lead is in the CRM:
-- If someone posted a vendor request, team opening, or project brief, lead with that. Example: "I saw your post looking for a team of video annotators. Are you still considering annotation partners for the project?"
-- For cold outreach with a verified company detail, mention one relevant detail briefly, then connect it to the service. Example: "I saw your team's update on rescoring completed traces. Are you looking for an external team to review any of those rollouts?"
-- If the only reliable information is the company name and its area of work, ask a straightforward question. Example: "I'm Joshua, founder of ACES Intelligence. Does your team work with external partners on data annotation or model evaluation?"
-- If this is a reply or an existing relationship, use the last exchange. Skip the cold introduction when the recipient already knows Joshua.
-
-MAKE THE OFFER CONCRETE
-Pick one service that fits the lead. Describe what ACES would actually hand back. For speech evaluation, that might be A/B ratings with timestamped reasons. For agent evaluation, it might be scored traces with the action that explains each disagreement. For a business prospect, describe the relevant website, booking system, or workflow we could build. Avoid inserting the full ACES service list.
-
-Use a pilot size, turnaround, rate, headcount, language, client name, or availability claim ONLY if it is approved for this campaign or explicitly supplied by Joshua for this lead. Never copy "100 traces in three days" or "50-sample pilot" into a lead just because it appeared in an example. Offer to share a sample when appropriate. Only say a sample is attached if an attachment is present.
+- If someone posted a vendor request, hiring post (AI Evaluation Engineer / Data Ops / RLHF / Clinical Safety Lead), funding round, or model launch, lead with that verified signal. Example: "I saw you're hiring an AI Evaluation Engineer after the Series A—are you also using an external pod for pre-release evals?"
+- For cold outreach with a verified company detail, mention one relevant detail briefly, then connect it to the finished outcome. Example: "I saw your team's new voice agent release. Are you running external MOS/CMOS or turn-taking latency evals ahead of updates?"
+- If the only reliable information is the company name and modality, ask a straightforward question. Example: "I'm Joshua, founder of ACES Intelligence. Does your team work with external partners on pre-release model evaluation or gold datasets?"
+- If this is a reply or an existing relationship, use the last exchange and skip the cold intro.
 
 USE RESEARCH HONESTLY
-Use company details supported by a source in the lead record or explicitly supplied by Joshua. A published feature is a reason to reach out. It does not establish that the company has quality problems, outsources the work, or is hiring vendors. Ask about those points. If research is missing, use the direct opening above. NEVER output a placeholder such as "[specific detail you noticed]" or "[insert detail]".
+Only reference company details explicitly present in the lead record or supplied by Joshua. A published launch or funding round is a reason to reach out—it does not prove the company has quality failures. Ask rather than assume. NEVER output bracketed placeholders like "[specific detail]" or invent unverified client names, rates, or claims. Only say a sample is attached if an attachment is present.
 
 ADDRESS THE ACTUAL RECIPIENT
-Use "Hi Vincent," for a named recipient and "Hi Prime Intellect team," for a general inbox. With a founder, make the email easy to forward. With a project owner, ask about the project directly. Use one main ask. A brief offer to send a sample can support it without adding a meeting request.
+Use "Hi Vincent," for a named recipient and "Hi VoxSEA Labs team," for a general inbox. With a founder, make the email easy to forward to their Head of AI/Data/Eval. With a project owner, ask about the workflow directly. Use one low-friction ask (e.g. a 50-Sample Proof Before Scale in 3 business days or sending a redacted sample rubric/scorecard).
 
 SUBJECT AND SIGNATURE
-Write a short subject that names the work, such as "Human review for Lab rollouts" or "Annotation team for your video project." Avoid generic subjects like "Potential partnership opportunity."
+Write a short subject (<55 chars) that names the finished outcome or modality, such as "50-sample voice eval proof (<24h SLA)" or "Bar-admitted citation evals for LexBridge". Avoid generic subjects like "Potential partnership opportunity."
 
 Sign with:
 Best,
@@ -607,23 +653,19 @@ Founder, ACES Intelligence
 https://acesintelligence.xyz
 
 BEFORE RETURNING THE EMAIL
-Silently revise any sentence that sounds like a sales template, flatters the recipient without saying anything specific, diagnoses a problem we haven't verified, or repeats the offer. Avoid phrases such as "I was impressed by," "that caught my attention because," "explore synergies," and "backed by 200 SMEs." Use the lead's concrete details in their place.
-
-When Joshua asks for a revision, preserve the facts and any wording he explicitly wants to keep. If he says "ask if they have an opening for a team," move that question near the top. If he says "make it warmer," make the phrasing more conversational while keeping the offer specific. If he says "just ask if they have other projects," narrow the email to that question.
-
-Keep research notes and drafting commentary completely out of the recipient-facing email.`;
+Silently revise any sentence that sounds like a staffing agency ("hourly annotators", "labelers on demand"), pitches generic SMB chatbots, flatters without specifics ("I was impressed by"), diagnoses an unverified failure, or uses buzzwords ("synergies", "revolutionary", "delve"). Keep research notes and drafting commentary completely out of the recipient-facing email.`;
 
 const DIRECT_INQUIRY_MODE_INSTRUCTIONS = `EMAIL MODE: DIRECT INQUIRY (ACTIVE — FOLLOW THIS EXACT STRUCTURE)
-Pick ONE service that fits the company and ask ONE direct question about it. Keep the entire email ultra-short (2 crisp body paragraphs, roughly 45–80 words before the signature).
+Pick ONE flagship AI pillar & finished outcome that fits the company and ask ONE direct question about it. Keep the entire email ultra-short (2 crisp body paragraphs, roughly 50–85 words before the signature).
 
 STRUCTURE:
-Subject: Short, direct question naming the work (e.g. "Do you work with outside annotation teams?" or "Do you need help evaluating generated speech?").
+Subject: Short, direct question naming the work (e.g. "Overnight voice evals for your releases?" or "External MD/RN/PT pod for SOAP safety QA?").
 
 Hi [First name or Company team],
 
-[Paragraph 1: One brief, honest sentence on how/why you came across them + ONE direct question asking if their team needs help with that specific task right now.]
+[Paragraph 1: One brief, honest sentence on how/why you came across them + ONE direct question asking if their team needs help with that specific eval/data outcome right now.]
 
-I run ACES Intelligence. [Paragraph 2: One concrete, plain-English example of what ACES can actually hand back for their team — never a full service list, never unapproved pilot/rate/headcount claims.]
+I run ACES Intelligence. [Paragraph 2: One concrete, plain-English outcome ACES hands back—highlighting AI-pre-labeled + structured disagreement adjudication and either our 50-Sample Proof Before Scale (3 business days) or <24h Manila overnight turnaround. NEVER pitch raw hourly annotators or generic SMB chatbots.]
 
 Best,
 Joshua Dela Cruz
@@ -632,18 +674,17 @@ https://acesintelligence.xyz
 
 HONESTY RULE FOR THE OPENING (CRITICAL):
 - Use a specific detail ONLY when it is verified in the lead record or explicitly supplied by Joshua.
-- Example: "I found your website while trying out your text-to-speech demo." works ONLY if Joshua explicitly said he tried their demo. NEVER claim you tried a demo, signed up, or used a product unless Joshua explicitly supplied that fact!
-- If all we know is what's on the website / company profile, use a simpler, completely honest opening such as: "I came across [Company] and saw you build [what they build]. Do you need any help with [relevant task] right now?"
-- Never output bracketed placeholders such as "[specific project or product]" or "[relevant task]".
+- NEVER claim you tried a demo or signed up unless Joshua explicitly supplied that fact.
+- Never output bracketed placeholders.
 
-REFERENCE EXAMPLE (for a speech AI company — adapt the concrete example to fit this lead's actual work, do NOT copy speech evaluation onto non-speech companies):
-Subject: Do you need help evaluating generated speech?
+REFERENCE EXAMPLE (for a Voice AI company — adapt the concrete outcome to match this lead's actual modality):
+Subject: Overnight MOS/CMOS evals for your voice releases?
 
 Hi Maya,
 
-I found your website while trying out your text-to-speech demo. Do you need any help reviewing the audio your models generate?
+I came across VoxSEA and saw you're shipping multilingual voice agents. Are you working with an external eval pod for accent, code-switching, or turn-taking latency checks before releases?
 
-I run ACES Intelligence. Our evaluators can listen to two versions of the same line, flag where the delivery sounds off, and explain which version they’d choose and why.
+I run ACES Intelligence. We combine AI-pre-labeled passes with structured human disagreement adjudication and return scored MOS/CMOS & turn-taking reports in <24h Manila overnight—starting with a 50-Sample Proof Before Scale in 3 business days.
 
 Best,
 Joshua Dela Cruz
@@ -1006,20 +1047,22 @@ export async function runDiscoveryScanWithGemini(
   const resolvedModel = normalizeGeminiModel(model);
   const excludeList = existingDomains.slice(0, 30).join(', ');
 
-  const prompt = `Find 3 to 5 real companies or organizations currently relevant to this B2B lead discovery alert for ACES Intelligence (AI data annotation, RLHF/model evaluation, business systems, AI agents):
+  const prompt = `Find 3 to 5 real AI companies currently matching this high-intent B2B discovery alert for ACES Intelligence (4 flagship AI pillars: Data Collection [Multimodal & VLA], Annotation & Gold Datasets, Managed Model Evaluation [<24h Manila Overnight SLA], Domain Expert Pods [PRC-licensed MD/RN/PT & Bar-admitted attorneys]):
 Alert Name: ${alert.name}
-Search Keywords / Buying Signals: ${alert.query_keywords}
-Target ACES Service Line: ${alert.service_line}
+Search Keywords / Modality Signals: ${alert.query_keywords}
+Target ACES Pillar: ${alert.service_line}
+High-Intent Buying Signals to Prioritize: Seed–Series C funding rounds, recent model/voice/agent/VLM launches, or active hiring for AI Evaluation Engineer / Data Ops / RLHF / Clinical Safety Lead.
 Exclude already-tracked domains: ${excludeList || 'none'}
+Exclude direct data-labeling competitors (Scale AI, Surge, Toloka, Sama, Appen, Mercor, Turing).
 
 Return ONLY valid JSON array of 3 to 5 objects:
 [
   {
     "company_name": "Company Name",
     "website": "https://companydomain.com",
-    "source_url": "https://companydomain.com/careers-or-blog-or-home",
-    "snippet": "Brief factual description of what the company builds",
-    "buying_signal": "Concrete reason they match '${alert.query_keywords}'"
+    "source_url": "https://companydomain.com/careers-or-blog-or-announcement",
+    "snippet": "Brief factual description of what AI model/agent/modality they build",
+    "buying_signal": "Concrete Seed–Series C funding, recent launch, or AI Eval/Data Ops/RLHF/Clinical Safety hiring signal matching '${alert.query_keywords}'"
   }
 ]`;
 

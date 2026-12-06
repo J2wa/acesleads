@@ -1,12 +1,24 @@
 export type Role = 'admin' | 'manager' | 'member';
 
-export type ServiceLine =
+export type CoreServiceLine =
+  | 'data_collection'
   | 'annotation_data'
   | 'model_evaluation'
+  | 'domain_expert_pods';
+
+export type LegacyServiceLine =
   | 'business_systems'
   | 'ai_agents';
 
+export type ServiceLine = CoreServiceLine | LegacyServiceLine;
+
 export type TemplateServiceLine = ServiceLine | 'general';
+
+export type AiIcpModality =
+  | 'voice_conversational_ai'
+  | 'clinical_healthcare_ai'
+  | 'legal_compliance_ai'
+  | 'multimodal_vlm_robotics';
 
 export type FitTier = 'high' | 'medium' | 'exploratory';
 

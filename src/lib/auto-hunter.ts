@@ -1,6 +1,13 @@
 import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
-import { normalizeDomain, normalizeEmail } from './constants';
+import {
+  ALL_SERVICE_LINE_IDS,
+  inferRecommendedOutcomeOffer,
+  normalizeDomain,
+  normalizeEmail,
+  normalizeServiceLine,
+} from './constants';
+import { inferServiceFitFromBatchRow } from './csv-batch';
 import { buildFallbackScrapeDraft, FAST_GEMINI_MODEL, normalizeGeminiModel } from './gemini';
 import { scrapeWebsiteUrl, type RawScrapedSite } from './scraper';
 import type {
@@ -15,12 +22,7 @@ import type {
   ServiceLine,
 } from './types';
 
-const VALID_SERVICE_LINES: ServiceLine[] = [
-  'annotation_data',
-  'model_evaluation',
-  'business_systems',
-  'ai_agents',
-];
+const VALID_SERVICE_LINES: ServiceLine[] = ALL_SERVICE_LINE_IDS;
 
 const VALID_FIT_TIERS: FitTier[] = ['high', 'medium', 'exploratory'];
 
@@ -436,30 +438,30 @@ export function buildDeterministicPlan(
 ): AutoHuntPlan {
   const regionSuffix = options.region && options.region !== 'Global' ? ` ${options.region}` : '';
   return {
-    summary: `Multi-channel prospect hunt for "${requirementPrompt}" across ${options.channels.join(', ')} (${options.region || 'Global'}).`,
-    ideal_customer_profile: `Companies & organizations matching "${requirementPrompt}" that benefit from ACES Intelligence data annotation, model evaluation, business systems, or AI agents.`,
+    summary: `AI-native multi-channel prospect hunt for "${requirementPrompt}" targeting Seed–Series C AI teams, recent model/agent launches, and AI Eval/Data Ops/RLHF/Clinical Safety hiring across ${options.channels.join(', ')} (${options.region || 'Global'}).`,
+    ideal_customer_profile: `Seed–Series C AI companies matching "${requirementPrompt}" across Voice & Conversational AI, Clinical/Healthcare AI, Legal/Compliance AI, or Multimodal VLM/Document AI & Robotics/VLA needing ACES Data Collection, Annotation & Gold Datasets, Managed Model Evaluation (<24h Manila overnight SLA), or Domain Expert Pods.`,
     google_queries: options.channels.includes('google')
       ? [
-          `${requirementPrompt}${regionSuffix} companies partnership`,
-          `${requirementPrompt} AI startup vendor RFP contact`,
+          `${requirementPrompt}${regionSuffix} ("Seed" OR "Series A" OR "Series B" OR "Series C") ("AI Evaluation Engineer" OR "Data Ops" OR "RLHF" OR "Clinical Safety")`,
+          `${requirementPrompt}${regionSuffix} (launch OR release OR careers) AI model evaluation OR dataset partner`,
         ]
       : [],
     facebook_queries: options.channels.includes('facebook')
       ? [
-          `site:facebook.com ${requirementPrompt}${regionSuffix}`,
-          `site:facebook.com "${requirementPrompt}" official page`,
+          `site:facebook.com ${requirementPrompt}${regionSuffix} AI startup`,
+          `site:facebook.com "${requirementPrompt}" launch OR hiring`,
         ]
       : [],
     instagram_queries: options.channels.includes('instagram')
       ? [
-          `site:instagram.com ${requirementPrompt}${regionSuffix}`,
-          `site:instagram.com "${requirementPrompt}" startup OR company`,
+          `site:instagram.com ${requirementPrompt}${regionSuffix} AI`,
+          `site:instagram.com "${requirementPrompt}" startup OR robotics OR voice`,
         ]
       : [],
     x_queries: options.channels.includes('x')
       ? [
-          `site:x.com ${requirementPrompt}${regionSuffix} (hiring OR looking OR launching OR AI)`,
-          `site:x.com "${requirementPrompt}" founder OR startup OR team`,
+          `site:x.com ${requirementPrompt}${regionSuffix} ("Seed" OR "Series A" OR "Series B" OR "hiring" OR "launching") ("RLHF" OR "evals" OR "AI Evaluation" OR "Data Ops" OR "VLA" OR "VLM" OR "voice agent")`,
+          `site:x.com "${requirementPrompt}" (founder OR CTO OR "Clinical Safety" OR "annotation" OR "benchmark")`,
         ]
       : [],
   };
@@ -480,20 +482,33 @@ export async function planAutoHuntStrategy(
   const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
 
   try {
-    const prompt = `You are a lead-sourcing strategist for ACES Intelligence (acesintelligence.xyz — multimodal data annotation, RLHF/model evaluation, business systems, AI agents).
+    const prompt = `You are an AI-native lead-sourcing strategist for ACES Intelligence (acesintelligence.xyz).
+ACES 4 Flagship AI Pillars:
+1. data_collection — Data Collection (Multimodal & VLA): 30fps egocentric video & manipulation demos, GUI agent trajectories, Taglish/SEA & multilingual speech capture.
+2. annotation_data — Annotation & Gold Datasets: AI-pre-labeled + structured disagreement adjudication for chart/OCR series-swap grounding, ASR diarization, video action tags & SFT Gold Dataset Packs.
+3. model_evaluation — Managed Model Evaluation: MOS/CMOS voice evals, accents/code-switching & turn-taking latency, clinical/legal hallucination & citation audits, pre-release regressions (<24h Manila Overnight SLA).
+4. domain_expert_pods — Domain Expert Pods: PRC-licensed MD/RN/PT clinicians, Bar-admitted attorneys, and STEM/multimodal specialists.
+
+4 Priority 2026 Modalities & High-Intent Buying Signals:
+- Voice & Conversational AI (MOS/CMOS, accents, Taglish/multilingual code-switching, acoustic noise, turn-taking latency)
+- Clinical & Healthcare AI (PRC-licensed MD/RN/PT safety audits, SOAP hallucination QA, medical VLM reasoning)
+- Legal & Compliance AI (Bar-admitted attorney citation grounding, contract redlining evals, regulatory policy red-teaming)
+- Multimodal VLM, Document AI & Robotics/VLA (chart/OCR series-swap grounding, GUI agent trajectories, 30fps egocentric manipulation demos)
+- High-intent triggers: Seed–Series C funding, recent model/voice/agent launch, hiring AI Evaluation Engineer / Data Ops / RLHF / Clinical Safety Lead.
+
 User prompt / pipeline requirement: "${requirementPrompt}"
 Target region: ${options.region || 'Global'}
-Target service line: ${options.serviceLine === 'auto' ? 'Auto-match best ACES service lines' : options.serviceLine}
+Target service pillar: ${options.serviceLine === 'auto' ? 'Auto-match best ACES AI pillar' : options.serviceLine}
 Enabled scraping channels: ${options.channels.join(', ')}
 
 Construct a crisp multi-channel scraping plan. Return ONLY valid JSON:
 {
-  "summary": "1-2 sentence strategy summary explaining how we will source companies for this prompt",
-  "ideal_customer_profile": "1 sentence defining the exact target business profile",
-  "google_queries": ["2-3 high-intent Google Search queries for websites/partnerships/RFPs"],
-  "facebook_queries": ["2-3 site:facebook.com queries to find relevant Facebook business pages"],
-  "instagram_queries": ["2-3 site:instagram.com queries to find relevant Instagram business accounts"],
-  "x_queries": ["2-3 site:x.com queries to find founders, startups, or AI labs posting about projects, launches, or vendor needs on X (Twitter)"]
+  "summary": "1-2 sentence strategy summary explaining how we will source high-intent AI teams for this prompt",
+  "ideal_customer_profile": "1 sentence defining the exact target AI company profile & buying signals",
+  "google_queries": ["2-3 high-intent Google Search queries targeting Seed–Series C AI startups, launches, RFPs, or AI Eval/Data Ops/RLHF/Clinical Safety hiring"],
+  "facebook_queries": ["2-3 site:facebook.com queries to find relevant AI/tech company pages"],
+  "instagram_queries": ["2-3 site:instagram.com queries to find relevant AI/robotics/voice startup accounts"],
+  "x_queries": ["2-3 site:x.com queries to find founders, CTOs, or AI labs posting about Seed–Series C rounds, model/voice/agent launches, or hiring AI Eval/Data Ops/RLHF leads"]
 }`;
 
     const res = await withCancellableDeadline(
@@ -615,18 +630,20 @@ async function huntSingleChannel(
 
   const serviceNote =
     options.serviceLine === 'auto'
-      ? 'Pick fitting service_fit from ["annotation_data","model_evaluation","business_systems","ai_agents"].'
+      ? 'Pick fitting service_fit from ["data_collection","annotation_data","model_evaluation","domain_expert_pods"] (only use legacy "business_systems"/"ai_agents" if strictly non-AI ops).'
       : `Prioritize "${options.serviceLine}".`;
 
   const schemaExample =
-    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","x_url":"","source_url":"exact URL of the post, job listing, or webpage where signal was found","source_post_title":"short title of the exact post/job/page","source_post_excerpt":"exact key quote/snippet from that post (max 220 chars)","source_posted_at":"YYYY-MM-DD or visible post date if found else empty string","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
+    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","x_url":"","source_url":"exact URL of the post, job listing, or webpage where signal was found","source_post_title":"short title of the exact post/job/page","source_post_excerpt":"exact key quote/snippet from that post (max 220 chars)","source_posted_at":"YYYY-MM-DD or visible post date if found else empty string","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"e.g. $15M Series A","buying_signal":"1 concise sentence citing Seed–Series C funding, recent model/voice/agent launch, or AI Eval/Data Ops/RLHF/Clinical Safety hiring","proposed_pitch":"1 concise outcome-first ACES offer (50-Sample Proof Before Scale in 3 days, Managed Pre-Release Eval Retainer <24h Manila overnight SLA, Gold Dataset Pack, or Dedicated Specialist Pod) — NEVER pitch hourly annotators or generic SMB chatbots","service_fit":["model_evaluation"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
 
-  const prompt = `B2B lead researcher for ACES Intelligence (data annotation, model evaluation/RLHF, business systems, AI agents).
+  const prompt = `AI-native B2B lead researcher for ACES Intelligence (acesintelligence.xyz — 4 flagship AI pillars: Data Collection [Multimodal & VLA], Annotation & Gold Datasets, Managed Model Evaluation [<24h Manila Overnight SLA], Domain Expert Pods [PRC-licensed MD/RN/PT & Bar-admitted attorneys]).
 Requirement: "${requirementPrompt}" | Region: ${options.region || 'Global'} | Channel: ${channel.toUpperCase()}
 ${channelDirective[channel]}
 Queries: ${queries.join(' ; ')}
 ${serviceNote}
-Exclude domains: ${options.excludeDomains.slice(0, 25).join(', ') || 'none'}
+Target 2026 modalities: Voice & Conversational AI (MOS/CMOS, accents, Taglish/code-switching, acoustic noise, turn-taking latency), Clinical & Healthcare AI (MD/RN/PT safety audits, SOAP hallucination QA, medical VLM), Legal & Compliance AI (Bar-admitted citation grounding, contract redlining, regulatory policy red-teaming), Multimodal VLM / Document AI & Robotics/VLA (chart/OCR series-swap grounding, GUI trajectories, 30fps egocentric manipulation demos).
+Prioritize high-intent buying signals: Seed–Series C funding, recent model/voice/agent launch, or hiring AI Evaluation Engineer / Data Ops / RLHF / Clinical Safety Lead.
+Exclude direct data-labeling competitors (Scale AI, Surge, Toloka, Appen, Sama, Mercor, Turing) and exclude domains: ${options.excludeDomains.slice(0, 25).join(', ') || 'none'}
 Evidence rules: For every company, provide source_url (the EXACT post, job listing, or page URL the signal came from), source_post_title, source_post_excerpt (exact post quote/details), and source_posted_at (exact date posted if visible, otherwise "" — NEVER invent a fake date).
 
 Important: NEVER reply with an apology or explanation. ALWAYS return ONLY a valid JSON array of ${count} REAL companies (leave instagram_url/facebook_url/x_url/emails/source_posted_at empty if unverified):
@@ -682,13 +699,29 @@ function normalizeLeadFromCandidate(
 
   if (!website && !instagramUrl && !facebookUrl && !xUrl && !sourceUrl) return null;
 
+  const buyingSignal =
+    (raw.buying_signal || '').trim() || `Discovered via ${channel} matching pipeline requirement.`;
+  const industry = (raw.industry || '').trim() || 'AI & Machine Learning';
+
   const serviceFit = Array.isArray(raw.service_fit)
-    ? raw.service_fit.filter((s): s is ServiceLine =>
-        VALID_SERVICE_LINES.includes(s as ServiceLine)
+    ? Array.from(
+        new Set(
+          raw.service_fit
+            .map((s) => normalizeServiceLine(String(s)))
+            .filter((s): s is ServiceLine => Boolean(s && VALID_SERVICE_LINES.includes(s)))
+        )
       )
     : [];
+  const inferredFit =
+    serviceFit.length > 0
+      ? serviceFit
+      : inferServiceFitFromBatchRow({
+          industry,
+          buying_signal: buyingSignal,
+          proposed_pitch: raw.proposed_pitch || '',
+        });
   const finalServiceFit: ServiceLine[] =
-    serviceFit.length > 0 ? serviceFit : ['annotation_data'];
+    inferredFit.length > 0 ? inferredFit : ['model_evaluation'];
 
   const fitTier: FitTier = VALID_FIT_TIERS.includes(raw.fit_tier as FitTier)
     ? (raw.fit_tier as FitTier)
@@ -727,11 +760,11 @@ function normalizeLeadFromCandidate(
       };
     });
 
-  const buyingSignal =
-    (raw.buying_signal || '').trim() || `Discovered via ${channel} matching pipeline requirement.`;
-  const proposedPitch =
-    (raw.proposed_pitch || '').trim() ||
-    'Propose a focused 50-sample ACES Intelligence pilot or partnership evaluation.';
+  const outcomeOffer = inferRecommendedOutcomeOffer(
+    finalServiceFit,
+    `${industry} ${buyingSignal} ${raw.proposed_pitch || ''}`
+  );
+  const proposedPitch = (raw.proposed_pitch || '').trim() || outcomeOffer.pitchLine;
   const sourcePostTitle = (raw.source_post_title || '').trim();
   const sourcePostExcerpt = (raw.source_post_excerpt || '').trim();
   const sourcePostedAt = (raw.source_posted_at || '').trim();
@@ -740,7 +773,7 @@ function normalizeLeadFromCandidate(
     companyName,
     platform: channel === 'google' ? 'website' : channel,
     url: website || sourceUrl,
-    industry: (raw.industry || '').trim(),
+    industry,
     region: (raw.region || '').trim() || 'Global',
     buyingSignal,
     proposedPitch,

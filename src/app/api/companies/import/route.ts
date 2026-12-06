@@ -4,6 +4,7 @@ import { canAssignLeads } from '@/lib/auth';
 import { normalizeDomain, normalizeEmail, todayIsoDate } from '@/lib/constants';
 import {
   type BatchCsvRowInput,
+  inferRecommendedOfferFromBatchRow,
   inferServiceFitFromBatchRow,
   inferSourceFromBatchRow,
   normalizePriority,
@@ -105,7 +106,7 @@ export async function POST(req: NextRequest) {
       const fundingDate = (row.funding_date || '').trim();
       const outreachWave = (row.outreach_wave || '').trim();
       const buyingSignal = (row.buying_signal || '').trim();
-      const proposedPitch = (row.proposed_pitch || '').trim();
+      const proposedPitch = inferRecommendedOfferFromBatchRow(row, serviceFit);
 
       const parsedContacts = parseKeyContactsOrTitles(
         row.key_contacts_or_titles,
