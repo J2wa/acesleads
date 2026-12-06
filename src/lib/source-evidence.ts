@@ -82,6 +82,8 @@ export function formatSourceUrlLabel(rawUrl?: string | null): {
         : 'Facebook Page';
     } else if (lowerHost.includes('instagram.com') || lowerHost.includes('instagr.am')) {
       platformLabel = /\/(p|reel|tv)\b/i.test(path) ? 'Instagram Post' : 'Instagram Profile';
+    } else if (lowerHost === 'x.com' || lowerHost === 'twitter.com' || lowerHost.endsWith('.x.com') || lowerHost.endsWith('.twitter.com')) {
+      platformLabel = /\/status\/\d+/i.test(path) ? 'X Post' : 'X Profile';
     } else if (lowerHost.includes('linkedin.com')) {
       platformLabel = /\/(jobs|posts|feed\/update)\b/i.test(path)
         ? 'LinkedIn Post / Job'
@@ -127,17 +129,18 @@ export function stripSourceEvidenceFromNotes(notes?: string | null): string {
 
 /**
  * Parses source evidence embedded inside notes (used as an automatic fallback when
- * optional Supabase migration 004_source_evidence.sql has not been applied yet).
+ * optional Supabase migrations 004/008 have not been applied yet).
  */
 export function parseSourceEvidenceFromNotes(notes?: string | null): {
   source_post_title: string;
   source_post_excerpt: string;
   source_posted_at: string;
+  x_url: string;
 } {
   const raw = notes || '';
   const startIdx = raw.indexOf(EVIDENCE_MARKER_START);
   if (startIdx < 0) {
-    return { source_post_title: '', source_post_excerpt: '', source_posted_at: '' };
+    return { source_post_title: '', source_post_excerpt: '', source_posted_at: '', x_url: '' };
   }
   const endIdx = raw.indexOf(EVIDENCE_MARKER_END, startIdx);
   const jsonSlice = (
@@ -150,20 +153,22 @@ export function parseSourceEvidenceFromNotes(notes?: string | null): {
       t?: string;
       e?: string;
       d?: string;
+      x?: string;
     };
     return {
       source_post_title: (parsed.t || '').trim(),
       source_post_excerpt: (parsed.e || '').trim(),
       source_posted_at: (parsed.d || '').trim(),
+      x_url: (parsed.x || '').trim(),
     };
   } catch {
-    return { source_post_title: '', source_post_excerpt: '', source_posted_at: '' };
+    return { source_post_title: '', source_post_excerpt: '', source_posted_at: '', x_url: '' };
   }
 }
 
 /**
  * Embeds source evidence into notes as a compact fallback block so production
- * Supabase instances without migration 004 never lose post provenance data.
+ * Supabase instances without optional migrations never lose post provenance or X URL data.
  */
 export function embedSourceEvidenceInNotes(
   notes: string | null | undefined,
@@ -171,19 +176,22 @@ export function embedSourceEvidenceInNotes(
     source_post_title?: string;
     source_post_excerpt?: string;
     source_posted_at?: string;
+    x_url?: string;
   }
 ): string {
   const cleanNotes = stripSourceEvidenceFromNotes(notes);
   const t = (evidence.source_post_title || '').trim().slice(0, 220);
   const e = (evidence.source_post_excerpt || '').trim().slice(0, 700);
   const d = (evidence.source_posted_at || '').trim().slice(0, 80);
+  const x = (evidence.x_url || '').trim().slice(0, 260);
 
-  if (!t && !e && !d) return cleanNotes;
+  if (!t && !e && !d && !x) return cleanNotes;
 
   const payload = JSON.stringify({
     ...(t ? { t } : {}),
     ...(e ? { e } : {}),
     ...(d ? { d } : {}),
+    ...(x ? { x } : {}),
   });
   const block = `${EVIDENCE_MARKER_START}${payload}${EVIDENCE_MARKER_END}`;
   return cleanNotes ? `${cleanNotes}\n\n${block}` : block;
@@ -191,7 +199,7 @@ export function embedSourceEvidenceInNotes(
 
 /**
  * Hydrates Company records returned from Supabase or local JSON so source_post_title,
- * source_post_excerpt, and source_posted_at are always populated and notes stay clean.
+ * source_post_excerpt, source_posted_at, and x_url are always populated and notes stay clean.
  */
 export function hydrateCompanySourceEvidence<T extends Company>(company: T): T {
   const embedded = parseSourceEvidenceFromNotes(company.notes);
@@ -201,6 +209,7 @@ export function hydrateCompanySourceEvidence<T extends Company>(company: T): T {
     source_post_title: (company.source_post_title || '').trim() || embedded.source_post_title,
     source_post_excerpt: (company.source_post_excerpt || '').trim() || embedded.source_post_excerpt,
     source_posted_at: (company.source_posted_at || '').trim() || embedded.source_posted_at,
+    x_url: (company.x_url || '').trim() || embedded.x_url,
     notes: cleanNotes,
   };
 }

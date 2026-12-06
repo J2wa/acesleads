@@ -72,10 +72,12 @@ interface CompanyProfileViewProps {
   onSelectCompany: (companyId: string) => void;
   onOpenCompanyDrawer: (companyId: string) => void;
   onUpdateCompany: (id: string, patch: Partial<Company>) => Promise<void>;
+  onDeleteCompany?: (id: string) => Promise<void>;
   onCreateContact: (payload: Partial<Contact>) => Promise<Contact>;
   onUpdateContact: (id: string, patch: Partial<Contact>) => Promise<Contact>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onUpdateOutreach: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
+  onDeleteOutreach?: (id: string) => Promise<void>;
   onSaveCompanyIntel: (
     companyId: string,
     payload: {
@@ -153,10 +155,12 @@ export default function CompanyProfileView({
   onSelectCompany,
   onOpenCompanyDrawer,
   onUpdateCompany,
+  onDeleteCompany,
   onCreateContact,
   onUpdateContact,
   onUpdateOpportunity,
   onUpdateOutreach,
+  onDeleteOutreach,
   onSaveCompanyIntel,
   onOpenComposer,
   onToast,
@@ -359,6 +363,39 @@ export default function CompanyProfileView({
                   {activeCompany.domain || activeCompany.website} <ExternalLink size={12} />
                 </a>
               )}
+              {activeCompany.x_url && (
+                <a
+                  href={activeCompany.x_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pill"
+                  style={{ color: 'var(--blue)', fontSize: 11 }}
+                >
+                  X ↗
+                </a>
+              )}
+              {activeCompany.instagram_url && (
+                <a
+                  href={activeCompany.instagram_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pill"
+                  style={{ color: 'var(--blue)', fontSize: 11 }}
+                >
+                  Instagram ↗
+                </a>
+              )}
+              {activeCompany.facebook_url && (
+                <a
+                  href={activeCompany.facebook_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pill"
+                  style={{ color: 'var(--blue)', fontSize: 11 }}
+                >
+                  Facebook ↗
+                </a>
+              )}
               {activeCompany.industry && <span>· {activeCompany.industry}</span>}
               {activeCompany.region && <span>· {activeCompany.region}</span>}
               {activeCompany.recent_funding && (
@@ -407,6 +444,28 @@ export default function CompanyProfileView({
             >
               Edit Fields
             </button>
+            {onDeleteCompany &&
+              (currentUser.role === 'admin' ||
+                currentUser.role === 'manager' ||
+                !activeCompany.owner_id ||
+                activeCompany.owner_id === currentUser.id) && (
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `Delete "${activeCompany.name}" and all linked contacts, pipeline opportunities, and outreach logs? This cannot be undone.`
+                      )
+                    ) {
+                      void onDeleteCompany(activeCompany.id);
+                    }
+                  }}
+                  title="Delete this company record"
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
+              )}
           </div>
         </div>
 
@@ -1170,13 +1229,38 @@ export default function CompanyProfileView({
                   fontSize: 12.5,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
                   <strong>
                     {CHANNEL_LABEL_MAP[l.channel]} · {l.subject || l.pitch_summary}
                   </strong>
-                  <span className="mono muted" style={{ fontSize: 11 }}>
-                    {formatShortDate(l.sent_at)}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="mono muted" style={{ fontSize: 11 }}>
+                      {formatShortDate(l.sent_at)}
+                    </span>
+                    {onDeleteOutreach &&
+                      (currentUser.role === 'admin' ||
+                        currentUser.role === 'manager' ||
+                        !l.logged_by ||
+                        l.logged_by === currentUser.id) && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '2px 5px', minHeight: 22, color: 'var(--danger)' }}
+                          title="Delete this outreach log"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `Delete this ${CHANNEL_LABEL_MAP[l.channel]} outreach log for ${activeCompany.name}?`
+                              )
+                            ) {
+                              void onDeleteOutreach(l.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                  </div>
                 </div>
                 <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
                   Status: {l.reply_status}

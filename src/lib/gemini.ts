@@ -260,7 +260,7 @@ export interface EnrichedCompanyExtract {
 
 export function buildFallbackScrapeDraft(input: {
   companyName: string;
-  platform: 'website' | 'instagram' | 'facebook';
+  platform: 'website' | 'instagram' | 'facebook' | 'x';
   url: string;
   industry: string;
   region: string;
@@ -290,7 +290,7 @@ export function buildFallbackScrapeDraft(input: {
   const missingFields: string[] = [];
   if (input.emails.length === 0) missingFields.push('Direct work email of decision-maker');
   if (input.linkedinUrls.length === 0) missingFields.push('Founder / Head of Data LinkedIn URL');
-  if (input.phones.length === 0 && input.platform !== 'website') {
+  if (input.phones.length === 0 && input.platform !== 'website' && input.platform !== 'x') {
     missingFields.push('WhatsApp or business phone number');
   }
   if (!input.region || input.region === 'Global') missingFields.push('HQ location / timezone');
@@ -298,7 +298,7 @@ export function buildFallbackScrapeDraft(input: {
   const bestChannel: OutreachChannel =
     input.emails.length > 0
       ? 'email'
-      : input.phones.length > 0 && input.platform !== 'website'
+      : input.phones.length > 0 && input.platform !== 'website' && input.platform !== 'x'
         ? 'whatsapp'
         : input.linkedinUrls.length > 0
           ? 'linkedin'
@@ -309,7 +309,9 @@ export function buildFallbackScrapeDraft(input: {
       ? 'Instagram profile'
       : input.platform === 'facebook'
         ? 'Facebook page'
-        : 'website';
+        : input.platform === 'x'
+          ? 'X (Twitter) post/profile'
+          : 'website';
 
   const subject = `${input.companyName} × ACES Intelligence — Quick Pilot Idea`;
   const body =
@@ -349,7 +351,7 @@ export async function enrichScrapedWebsiteWithGemini(
   apiKey: string,
   model: string,
   site: RawScrapedSite,
-  platform: 'website' | 'instagram' | 'facebook' = 'website'
+  platform: 'website' | 'instagram' | 'facebook' | 'x' = 'website'
 ): Promise<EnrichedCompanyExtract> {
   const ai = getClient(apiKey);
 

@@ -66,6 +66,7 @@ const EXAMPLE_PROMPTS = [
 
 const CHANNEL_META: Array<{ id: AutoHuntChannel; label: string; sub: string }> = [
   { id: 'google', label: 'Google Search', sub: 'Websites, RFPs & partnerships' },
+  { id: 'x', label: 'X (Twitter)', sub: 'Founder posts, launches & vendor calls' },
   { id: 'facebook', label: 'Facebook', sub: 'Public business pages' },
   { id: 'instagram', label: 'Instagram', sub: 'Business & creator accounts' },
 ];
@@ -85,6 +86,7 @@ export default function DiscoveryView({
   const [huntPrompt, setHuntPrompt] = useState('AI labs partnerships');
   const [huntChannels, setHuntChannels] = useState<AutoHuntChannel[]>([
     'google',
+    'x',
     'facebook',
     'instagram',
   ]);
@@ -800,7 +802,9 @@ export default function DiscoveryView({
                         ? 'Google'
                         : co.channel === 'facebook'
                           ? 'Facebook'
-                          : 'Instagram';
+                          : co.channel === 'x'
+                            ? 'X (Twitter)'
+                            : 'Instagram';
                     const pillClass =
                       co.status === 'completed'
                         ? 'pill-blue'
@@ -849,6 +853,16 @@ export default function DiscoveryView({
                   <div style={{ fontSize: 11.5, background: 'var(--paper)', padding: 8, borderRadius: 8 }}>
                     <strong style={{ display: 'block', marginBottom: 3 }}>Google Queries</strong>
                     {huntResult.plan.google_queries.map((q, i) => (
+                      <div key={i} className="mono" style={{ color: 'var(--muted)', marginBottom: 2 }}>
+                        • {q}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {huntResult.plan.x_queries && huntResult.plan.x_queries.length > 0 && (
+                  <div style={{ fontSize: 11.5, background: 'var(--paper)', padding: 8, borderRadius: 8 }}>
+                    <strong style={{ display: 'block', marginBottom: 3 }}>X (Twitter) Queries</strong>
+                    {huntResult.plan.x_queries.map((q, i) => (
                       <div key={i} className="mono" style={{ color: 'var(--muted)', marginBottom: 2 }}>
                         • {q}
                       </div>
@@ -1036,6 +1050,17 @@ export default function DiscoveryView({
                                   style={{ color: 'var(--blue)' }}
                                 >
                                   Facebook ↗
+                                </a>
+                              )}
+                              {lead.x_url && (
+                                <a
+                                  href={lead.x_url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="mono"
+                                  style={{ color: 'var(--blue)' }}
+                                >
+                                  X ↗
                                 </a>
                               )}
                               <span style={{ color: 'var(--muted)' }}>

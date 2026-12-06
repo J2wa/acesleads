@@ -729,6 +729,11 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 await apiMutate(`/api/companies/${id}`, 'PATCH', patch);
                 showToast('Saved company record.');
               }}
+              onDeleteCompany={async (id) => {
+                await apiMutate(`/api/companies/${id}`, 'DELETE');
+                setProfileCompanyId('');
+                showToast('Deleted company record.');
+              }}
               onCreateContact={async (payload) => {
                 const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
                 showToast('Contact saved.');
@@ -746,6 +751,10 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               onUpdateOutreach={async (id, patch) => {
                 await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
                 showToast('Outreach updated.');
+              }}
+              onDeleteOutreach={async (id) => {
+                await apiMutate(`/api/outreach/${id}`, 'DELETE');
+                showToast('Deleted outreach log.');
               }}
               onSaveCompanyIntel={handleSaveCompanyIntel}
               onOpenComposer={openComposer}
@@ -982,6 +991,20 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
                 showToast('Outreach updated.');
               }}
+              onDeleteOutreach={async (id) => {
+                await apiMutate(`/api/outreach/${id}`, 'DELETE');
+                showToast('Deleted outreach log.');
+              }}
+              onBatchDeleteOutreach={async (ids) => {
+                const res = await apiMutate<{ deletedCount: number }>(
+                  '/api/outreach/batch',
+                  'POST',
+                  { action: 'delete', ids }
+                );
+                showToast(
+                  `Deleted ${res.deletedCount} outreach entr${res.deletedCount === 1 ? 'y' : 'ies'}.`
+                );
+              }}
               onUpdateOpportunity={async (id, patch) => {
                 await apiMutate(`/api/opportunities/${id}`, 'PATCH', patch);
                 showToast('Opportunity updated.');
@@ -1128,6 +1151,10 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         onUpdateOutreach={async (id, patch) => {
           await apiMutate(`/api/outreach/${id}`, 'PATCH', patch);
           showToast('Outreach updated.');
+        }}
+        onDeleteOutreach={async (id) => {
+          await apiMutate(`/api/outreach/${id}`, 'DELETE');
+          showToast('Deleted outreach log.');
         }}
         onOpenComposer={openComposer}
         onToast={showToast}

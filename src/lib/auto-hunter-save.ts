@@ -55,7 +55,13 @@ export async function saveAutoHuntedLeads(params: {
       lead.discovered_via?.length > 0
         ? lead.discovered_via
             .map((v) =>
-              v === 'google' ? 'Google Search' : v === 'facebook' ? 'Facebook' : 'Instagram'
+              v === 'google'
+                ? 'Google Search'
+                : v === 'facebook'
+                  ? 'Facebook'
+                  : v === 'x'
+                    ? 'X (Twitter)'
+                    : 'Instagram'
             )
             .join(' + ')
         : 'AI Auto-Hunt';
@@ -65,7 +71,9 @@ export async function saveAutoHuntedLeads(params: {
         ? 'Instagram'
         : lead.discovered_via?.length === 1 && lead.discovered_via[0] === 'facebook'
           ? 'Facebook'
-          : 'AI Auto-Hunt';
+          : lead.discovered_via?.length === 1 && lead.discovered_via[0] === 'x'
+            ? 'X (Twitter)'
+            : 'AI Auto-Hunt';
 
     const notes = [
       `[Auto-Hunted via ${viaLabel}${lead.live_crawled ? ' + Live Website Crawl' : ''}]`,
@@ -83,7 +91,13 @@ export async function saveAutoHuntedLeads(params: {
       region: lead.region || '',
       company_size: lead.company_size || '',
       source: sourceLabel,
-      source_url: lead.source_url || lead.website || lead.instagram_url || lead.facebook_url || '',
+      source_url:
+        lead.source_url ||
+        lead.website ||
+        lead.x_url ||
+        lead.instagram_url ||
+        lead.facebook_url ||
+        '',
       source_post_title: lead.source_post_title || '',
       source_post_excerpt: lead.source_post_excerpt || '',
       source_posted_at: lead.source_posted_at || '',
@@ -98,6 +112,7 @@ export async function saveAutoHuntedLeads(params: {
       outreach_wave: '',
       instagram_url: lead.instagram_url || '',
       facebook_url: lead.facebook_url || '',
+      x_url: lead.x_url || '',
       owner_id: params.ownerId,
       notes,
       created_by: params.user.id,

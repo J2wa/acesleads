@@ -12,10 +12,12 @@ export interface ParsedSocialTarget {
   platform: ScrapePlatform;
   handle: string;
   canonicalUrl: string;
+  postUrl?: string;
+  tweetId?: string;
 }
 
 export interface SocialExtractionBundle {
-  platform: 'instagram' | 'facebook';
+  platform: 'instagram' | 'facebook' | 'x';
   handle: string;
   canonicalUrl: string;
   companyName: string;
@@ -56,6 +58,13 @@ const IGNORED_EXTERNAL_HOSTS = new Set([
   'wa.me',
   'api.whatsapp.com',
   'whatsapp.com',
+  'x.com',
+  'twitter.com',
+  'mobile.x.com',
+  'mobile.twitter.com',
+  't.co',
+  'pic.twitter.com',
+  'pic.x.com',
 ]);
 
 export function parseSocialTarget(
@@ -67,7 +76,7 @@ export function parseSocialTarget(
     return { platform: hintPlatform || 'website', handle: '', canonicalUrl: '' };
   }
 
-  // Direct handle like "@brandname" or bare username when IG/FB tab is selected
+  // Direct handle like "@brandname" or bare username when IG/FB/X tab is selected
   if (!trimmed.includes('://') && !trimmed.includes('.')) {
     const handle = trimmed.replace(/^@+/, '').replace(/\/+$/, '').trim();
     if (hintPlatform === 'facebook') {
@@ -75,6 +84,13 @@ export function parseSocialTarget(
         platform: 'facebook',
         handle,
         canonicalUrl: `https://www.facebook.com/${handle}`,
+      };
+    }
+    if (hintPlatform === 'x') {
+      return {
+        platform: 'x',
+        handle,
+        canonicalUrl: `https://x.com/${handle}`,
       };
     }
     return {
@@ -87,7 +103,36 @@ export function parseSocialTarget(
   const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const parsed = new URL(withProto);
-    const host = parsed.hostname.replace(/^www\.|^m\./i, '').toLowerCase();
+    const host = parsed.hostname.replace(/^www\.|^m\.|^mobile\./i, '').toLowerCase();
+
+    if (host === 'x.com' || host === 'twitter.com') {
+      const segs = parsed.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const reserved = new Set(['i', 'intent', 'search', 'explore', 'home', 'hashtag', 'share']);
+      const handle =
+        segs[0] && !reserved.has(segs[0].toLowerCase()) ? segs[0].replace(/^@/, '') : '';
+      const statusIdx = segs.findIndex((s) => s.toLowerCase() === 'status' || s.toLowerCase() === 'statuses');
+      const tweetId =
+        statusIdx >= 0 && segs[statusIdx + 1] && /^\d+$/.test(segs[statusIdx + 1])
+          ? segs[statusIdx + 1]
+          : undefined;
+      const canonicalUrl = handle ? `https://x.com/${handle}` : parsed.toString();
+      const postUrl =
+        tweetId && handle
+          ? `https://x.com/${handle}/status/${tweetId}`
+          : tweetId
+            ? `https://x.com/i/status/${tweetId}`
+            : undefined;
+      return {
+        platform: 'x',
+        handle,
+        canonicalUrl,
+        postUrl,
+        tweetId,
+      };
+    }
 
     if (host === 'instagram.com' || host === 'instagr.am') {
       const segs = parsed.pathname
@@ -299,6 +344,76 @@ async function fetchViaMetaGraph(
 }
 
 // ============================================================================
+// Provider 1B (100% FREE, no key): Public X / Twitter oEmbed for Post URLs
+// ============================================================================
+function decodeBasicHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&mdash;/g, '—')
+    .replace(/&ndash;/g, '–')
+    .replace(/&nbsp;/g, ' ');
+}
+
+async function fetchViaXOEmbed(
+  target: ParsedSocialTarget
+): Promise<Partial<SocialExtractionBundle> | null> {
+  if (target.platform !== 'x' || !target.postUrl) return null;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const oembedUrl = `https://publish.twitter.com/oembed?url=${encodeURIComponent(target.postUrl)}&omit_script=true&dnt=true`;
+    const res = await fetch(oembedUrl, { signal: controller.signal, cache: 'no-store' });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      author_name?: string;
+      author_url?: string;
+      html?: string;
+      url?: string;
+    };
+    const rawHtml = json.html || '';
+    const pMatch = rawHtml.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    const tweetText = pMatch
+      ? decodeBasicHtmlEntities(
+          pMatch[1]
+            .replace(/<br\s*\/?>/gi, '\n')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+        )
+      : '';
+    // Extract trailing date inside last <a> tag of blockquote (e.g. "December 4, 2026")
+    const anchorMatches = Array.from(rawHtml.matchAll(/<a[^>]*>([^<]+)<\/a>/gi));
+    const lastAnchorText = anchorMatches[anchorMatches.length - 1]?.[1]?.trim() || '';
+    const postedAt = /\b20\d{2}\b/.test(lastAnchorText) ? lastAnchorText : '';
+
+    const extracted = extractSignalsFromText(tweetText);
+    const postItem: ScrapedPostItem | null = tweetText
+      ? {
+          text: tweetText,
+          url: json.url || target.postUrl,
+          posted_at: postedAt || undefined,
+        }
+      : null;
+
+    return {
+      companyName: (json.author_name || '').trim(),
+      recentPosts: tweetText ? [tweetText] : [],
+      recentPostItems: postItem ? [postItem] : [],
+      externalWebsite: extracted.externalUrls[0] || '',
+      emails: extracted.emails,
+      phones: extracted.phones,
+      linkedinUrls: extracted.linkedinUrls,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// ============================================================================
 // Provider 2 (FREE with existing Gemini API Key): Google Search Grounding
 // ============================================================================
 async function fetchViaGeminiSearchGrounding(
@@ -309,22 +424,27 @@ async function fetchViaGeminiSearchGrounding(
   if (!apiKey) return null;
 
   const ai = new GoogleGenAI({ apiKey });
-  const platformLabel = target.platform === 'instagram' ? 'Instagram' : 'Facebook';
+  const platformLabel =
+    target.platform === 'instagram'
+      ? 'Instagram'
+      : target.platform === 'x'
+        ? 'X (Twitter)'
+        : 'Facebook';
 
-  const prompt = `Research this public ${platformLabel} business profile using Google Search:
-URL: ${target.canonicalUrl}
-Handle / Page Slug: ${target.handle}
+  const prompt = `Research this public ${platformLabel} profile${target.postUrl ? ' and specific post' : ''} using Google Search:
+Profile URL: ${target.canonicalUrl}
+${target.postUrl ? `Specific Post URL: ${target.postUrl}\n` : ''}Handle / Page Slug: ${target.handle}
 
 Return ONLY valid JSON with publicly verifiable facts found in search results (leave empty string/array if unknown — NEVER invent emails, dates, or URLs):
 {
-  "company_name": "Official business or brand name",
+  "company_name": "Official business, startup, or founder/company name",
   "category": "Business category or industry",
   "region": "City / Country if publicly listed",
   "bio": "Summary of their public ${platformLabel} bio / About description",
-  "external_website": "Official company website URL (not instagram.com or facebook.com)",
+  "external_website": "Official company website URL (not instagram.com, facebook.com, x.com, twitter.com, or t.co)",
   "emails": ["publicly listed contact email if found"],
   "phones": ["publicly listed phone or WhatsApp if found"],
-  "recent_posts": ["brief summary of recent public news, product launch, or hiring signal"],
+  "recent_posts": ["brief summary of recent public posts, product launches, vendor calls, or hiring signals"],
   "recent_post_items": [
     { "text": "exact post snippet or announcement", "url": "exact post/page URL if found", "posted_at": "YYYY-MM-DD or visible post date if found, else empty string" }
   ]
@@ -398,18 +518,73 @@ Return ONLY valid JSON with publicly verifiable facts found in search results (l
 }
 
 // ============================================================================
-// Provider 3 (FREE $5/mo tier): Apify Instagram & Facebook Scrapers
+// Provider 3 (FREE $5/mo tier): Apify Instagram, Facebook & X Scrapers
 // ============================================================================
 async function fetchViaApify(
   target: ParsedSocialTarget,
   apifyToken: string
 ): Promise<Partial<SocialExtractionBundle> | null> {
-  if (!apifyToken || !target.handle) return null;
+  if (!apifyToken || (!target.handle && !target.postUrl)) return null;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 35000);
 
   try {
+    if (target.platform === 'x') {
+      const url = `https://api.apify.com/v2/acts/apidojo~tweet-scraper/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}&timeout=30`;
+      const actorInput = target.postUrl
+        ? { startUrls: [target.postUrl], maxItems: 3 }
+        : { twitterHandles: [target.handle], maxItems: 5 };
+      const res = await fetch(url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(actorInput),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Apify X scraper failed (${res.status}): ${errText.slice(0, 140)}`);
+      }
+      const items = (await res.json()) as Array<Record<string, unknown>>;
+      if (!Array.isArray(items) || items.length === 0) return null;
+
+      const firstItem = items[0];
+      const author = (firstItem.author || {}) as Record<string, unknown>;
+      const bio = String(author.description || author.bio || '');
+      const recentPostItems: ScrapedPostItem[] = items
+        .filter((p) => String(p.text || p.fullText || '').trim().length > 0)
+        .slice(0, 5)
+        .map((p) => ({
+          text: String(p.text || p.fullText || '').trim(),
+          url: String(p.url || p.twitterUrl || '').trim() || undefined,
+          posted_at: String(p.createdAt || '').trim() || undefined,
+        }));
+      const recentPosts = recentPostItems.map((p) => p.text);
+      const authorWebsite = String(
+        author.website || author.url || ''
+      ).trim();
+      const extracted = extractSignalsFromText(`${bio}\n${recentPosts.join('\n')}`);
+      const authorHost = normalizeDomain(authorWebsite);
+      const externalWebsite =
+        authorWebsite && authorHost && !IGNORED_EXTERNAL_HOSTS.has(authorHost)
+          ? authorWebsite
+          : extracted.externalUrls[0] || '';
+
+      return {
+        companyName: String(author.name || author.userName || target.handle || ''),
+        bio,
+        region: String(author.location || ''),
+        externalWebsite,
+        followersCount:
+          typeof author.followers === 'number' ? author.followers : undefined,
+        recentPosts,
+        recentPostItems,
+        emails: extracted.emails,
+        phones: extracted.phones,
+        linkedinUrls: extracted.linkedinUrls,
+      };
+    }
+
     if (target.platform === 'instagram') {
       const url = `https://api.apify.com/v2/acts/apify~instagram-profile-scraper/run-sync-get-dataset-items?token=${encodeURIComponent(apifyToken)}&timeout=30`;
       const res = await fetch(url, {
@@ -579,7 +754,12 @@ export async function extractSocialProfile(params: {
   websiteCrawl: RawScrapedSite | null;
 }> {
   const { target, pastedText = '', providerPreference = 'auto_free_first', keys } = params;
-  const platform = target.platform === 'facebook' ? 'facebook' : 'instagram';
+  const platform: SocialExtractionBundle['platform'] =
+    target.platform === 'facebook'
+      ? 'facebook'
+      : target.platform === 'x'
+        ? 'x'
+        : 'instagram';
 
   const bundle: SocialExtractionBundle = {
     platform,
@@ -662,7 +842,7 @@ export async function extractSocialProfile(params: {
     return added;
   };
 
-  // Always extract signals from user-pasted bio / About text first (100% Free!)
+  // Always extract signals from user-pasted bio / post text first (100% Free!)
   if (pastedText.trim()) {
     const sig = extractSignalsFromText(pastedText);
     mergePartial(
@@ -673,15 +853,15 @@ export async function extractSocialProfile(params: {
         phones: sig.phones,
         linkedinUrls: sig.linkedinUrls,
       },
-      'Pasted Bio / About (Free)'
+      'Pasted Bio / Post Text (Free)'
     );
   }
 
   const shouldTry = (name: SocialScrapeProviderPreference) =>
     providerPreference === 'auto_free_first' || providerPreference === name;
 
-  // 1. Official Meta Graph API (100% Free)
-  if (shouldTry('meta_graph') && keys.metaAccessToken && target.handle) {
+  // 1A. Official Meta Graph API (100% Free, IG/FB only)
+  if (platform !== 'x' && shouldTry('meta_graph') && keys.metaAccessToken && target.handle) {
     try {
       const metaRes = await fetchViaMetaGraph(target, keys.metaAccessToken, keys.metaIgBusinessId);
       if (mergePartial(metaRes, 'Meta Graph API (Free)')) {
@@ -694,11 +874,25 @@ export async function extractSocialProfile(params: {
     }
   }
 
+  // 1B. Public X oEmbed (100% Free, no API key — extracts exact tweet text & author for status URLs)
+  if (platform === 'x' && target.postUrl) {
+    try {
+      const oembedRes = await fetchViaXOEmbed(target);
+      if (mergePartial(oembedRes, 'X Public oEmbed (Free)')) {
+        bundle.pagesFetched.push(target.postUrl);
+      }
+    } catch (err) {
+      bundle.providerNotes.push(
+        `X oEmbed: ${err instanceof Error ? err.message : 'unavailable'}`
+      );
+    }
+  }
+
   // 2. Gemini Google Search Grounding (Free with existing Gemini API key)
   if (
     shouldTry('gemini_search') &&
     keys.geminiApiKey &&
-    target.handle &&
+    (target.handle || target.postUrl) &&
     (providerPreference === 'gemini_search' || !bundle.bio || !bundle.externalWebsite)
   ) {
     try {
@@ -708,7 +902,7 @@ export async function extractSocialProfile(params: {
         keys.geminiModel
       );
       if (mergePartial(gemRes, 'Gemini Search Grounding (Free)')) {
-        bundle.pagesFetched.push(`gemini-search://${platform}/${target.handle}`);
+        bundle.pagesFetched.push(`gemini-search://${platform}/${target.handle || target.tweetId || 'profile'}`);
       }
     } catch (err) {
       bundle.providerNotes.push(
@@ -723,11 +917,11 @@ export async function extractSocialProfile(params: {
     (!bundle.emails.length && !bundle.externalWebsite) ||
     providerPreference === 'apify';
 
-  if (shouldTry('apify') && keys.apifyApiKey && target.handle && needsMoreData) {
+  if (shouldTry('apify') && keys.apifyApiKey && (target.handle || target.postUrl) && needsMoreData) {
     try {
       const apifyRes = await fetchViaApify(target, keys.apifyApiKey);
       if (mergePartial(apifyRes, 'Apify Scraper (Free Tier)')) {
-        bundle.pagesFetched.push(target.canonicalUrl);
+        bundle.pagesFetched.push(target.postUrl || target.canonicalUrl);
       }
     } catch (err) {
       bundle.providerNotes.push(`Apify: ${err instanceof Error ? err.message : 'failed'}`);
@@ -737,9 +931,10 @@ export async function extractSocialProfile(params: {
   // 4. Firecrawl Free-Tier Fallback
   const stillMissing =
     (!bundle.bio && !bundle.externalWebsite) || providerPreference === 'firecrawl';
-  if (shouldTry('firecrawl') && keys.firecrawlApiKey && target.canonicalUrl && stillMissing) {
+  if (shouldTry('firecrawl') && keys.firecrawlApiKey && (target.postUrl || target.canonicalUrl) && stillMissing) {
     try {
-      const fc = await fetchViaFirecrawl(target.canonicalUrl, keys.firecrawlApiKey);
+      const fcUrl = target.postUrl || target.canonicalUrl;
+      const fc = await fetchViaFirecrawl(fcUrl, keys.firecrawlApiKey);
       if (fc?.markdown) {
         const sig = extractSignalsFromText(fc.markdown);
         mergePartial(
@@ -753,7 +948,7 @@ export async function extractSocialProfile(params: {
           },
           'Firecrawl (Free Tier)'
         );
-        bundle.pagesFetched.push(target.canonicalUrl);
+        bundle.pagesFetched.push(fcUrl);
       }
     } catch (err) {
       bundle.providerNotes.push(`Firecrawl: ${err instanceof Error ? err.message : 'failed'}`);

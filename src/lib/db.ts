@@ -351,24 +351,26 @@ export const db = {
         .single();
       if (!error) return hydrateCompanySourceEvidence(data as Company);
 
-      // Graceful fallback if optional migration columns (002/003/004) are not yet applied in Supabase
+      // Graceful fallback if optional migration columns (002/003/004/008) are not yet applied in Supabase
       if (/column|schema cache/i.test(error.message)) {
         const notesWithEvidence = embedSourceEvidenceInNotes(cleanNotes, {
           source_post_title: sourcePostTitle,
           source_post_excerpt: sourcePostExcerpt,
           source_posted_at: sourcePostedAt,
+          x_url: (input.x_url || '').trim(),
         });
 
-        // First try keeping 002/003 columns (priority, funding, social URLs) while embedding 004 evidence in notes
-        const without004: Record<string, unknown> = {
+        // First try keeping 002/003 columns (priority, funding, IG/FB URLs) while embedding 004/008 evidence in notes
+        const withoutOptional: Record<string, unknown> = {
           ...payload,
           notes: notesWithEvidence,
         };
-        delete without004.source_post_title;
-        delete without004.source_post_excerpt;
-        delete without004.source_posted_at;
+        delete withoutOptional.source_post_title;
+        delete withoutOptional.source_post_excerpt;
+        delete withoutOptional.source_posted_at;
+        delete withoutOptional.x_url;
 
-        const retry003 = await sb.from('companies').insert(without004).select('*').single();
+        const retry003 = await sb.from('companies').insert(withoutOptional).select('*').single();
         if (!retry003.error) {
           return hydrateCompanySourceEvidence(retry003.data as Company);
         }
@@ -418,6 +420,7 @@ export const db = {
       recent_funding: payload.recent_funding,
       funding_date: payload.funding_date,
       outreach_wave: payload.outreach_wave,
+      x_url: (input.x_url || '').trim(),
       notes: cleanNotes,
       created_at: now,
       updated_at: now,
@@ -471,6 +474,7 @@ export const db = {
               patch.source_posted_at !== undefined
                 ? patch.source_posted_at
                 : existingHydrated?.source_posted_at,
+            x_url: patch.x_url !== undefined ? patch.x_url : existingHydrated?.x_url,
           }
         );
 
@@ -481,6 +485,7 @@ export const db = {
         delete fallbackPatch.source_post_title;
         delete fallbackPatch.source_post_excerpt;
         delete fallbackPatch.source_posted_at;
+        delete fallbackPatch.x_url;
 
         const retry = await sb
           .from('companies')
@@ -527,6 +532,9 @@ export const db = {
     store.contacts = store.contacts.filter((ct) => ct.company_id !== id);
     store.opportunities = store.opportunities.filter((o) => o.company_id !== id);
     store.outreach_logs = store.outreach_logs.filter((l) => l.company_id !== id);
+    if (store.company_intel && store.company_intel[id]) {
+      delete store.company_intel[id];
+    }
     writeLocalDb(store);
   },
 
@@ -546,6 +554,9 @@ export const db = {
     store.contacts = store.contacts.filter((ct) => !idSet.has(ct.company_id));
     store.opportunities = store.opportunities.filter((o) => !idSet.has(o.company_id));
     store.outreach_logs = store.outreach_logs.filter((l) => !idSet.has(l.company_id));
+    if (store.company_intel) {
+      for (const id of uniqueIds) delete store.company_intel[id];
+    }
     writeLocalDb(store);
     return before - store.companies.length;
   },
@@ -1036,6 +1047,45 @@ export const db = {
     });
     writeLocalDb(store);
     return count;
+  },
+
+  async findOutreachLogById(id: string): Promise<OutreachLog | null> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { data } = await sb.from('outreach_logs').select('*').eq('id', id).maybeSingle();
+      return data ? hydrateOutreachLog(data as OutreachLog) : null;
+    }
+    const found = readLocalDb().outreach_logs.find((l) => l.id === id);
+    return found ? hydrateOutreachLog(found) : null;
+  },
+
+  async deleteOutreachLog(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('outreach_logs').delete().eq('id', id);
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.outreach_logs = store.outreach_logs.filter((l) => l.id !== id);
+    writeLocalDb(store);
+  },
+
+  async deleteOutreachLogsBatch(ids: string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb.from('outreach_logs').delete().in('id', uniqueIds);
+      if (error) throw new Error(error.message);
+      return uniqueIds.length;
+    }
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    const before = store.outreach_logs.length;
+    store.outreach_logs = store.outreach_logs.filter((l) => !idSet.has(l.id));
+    writeLocalDb(store);
+    return before - store.outreach_logs.length;
   },
 
   // ---------------- TEMPLATES ----------------

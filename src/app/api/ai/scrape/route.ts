@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
 
     if (!rawUrl && !pastedText) {
       return jsonError(
-        'Paste a website URL, Instagram/Facebook link or @handle, or public bio text.',
+        'Paste a website URL, X (Twitter) / Instagram / Facebook link or @handle, or public bio/post text.',
         400
       );
     }
@@ -52,9 +52,20 @@ export async function POST(req: NextRequest) {
     );
 
     // ========================================================================
-    // BRANCH A: INSTAGRAM OR FACEBOOK PROFILE EXTRACTION (Free-First Waterfall)
+    // BRANCH A: INSTAGRAM, FACEBOOK, OR X (TWITTER) EXTRACTION (Free-First Waterfall)
     // ========================================================================
-    if (target.platform === 'instagram' || target.platform === 'facebook') {
+    if (
+      target.platform === 'instagram' ||
+      target.platform === 'facebook' ||
+      target.platform === 'x'
+    ) {
+      const platformLabel =
+        target.platform === 'instagram'
+          ? 'Instagram'
+          : target.platform === 'x'
+            ? 'X (Twitter)'
+            : 'Facebook';
+
       const { bundle, websiteCrawl } = await extractSocialProfile({
         target,
         pastedText,
@@ -62,9 +73,14 @@ export async function POST(req: NextRequest) {
         keys: { ...keys, geminiApiKey: effectiveGeminiKey },
       });
 
-      if (bundle.providersUsed.length === 0 && !bundle.bio && !bundle.externalWebsite) {
+      if (
+        bundle.providersUsed.length === 0 &&
+        !bundle.bio &&
+        !bundle.externalWebsite &&
+        bundle.recentPosts.length === 0
+      ) {
         return jsonError(
-          `Could not automatically extract public data for ${target.canonicalUrl}. Configure a free Gemini API key, Meta Graph token, or Apify token in Team & Settings — or paste the profile's public Bio / About text directly in the box below (always free).`,
+          `Could not automatically extract public data for ${target.postUrl || target.canonicalUrl}. Configure a free Gemini API key or Apify token in Team & Settings — or paste the profile bio / X post text directly in the box below (always free).`,
           400,
           { provider_notes: bundle.providerNotes }
         );
@@ -81,13 +97,13 @@ export async function POST(req: NextRequest) {
       let buyingSignal =
         bundle.recentPosts[0] ||
         bundle.bio ||
-        `Sourced from ${target.platform} (${target.canonicalUrl})`;
+        `Sourced from ${platformLabel} (${target.postUrl || target.canonicalUrl})`;
       let proposedPitch = '';
       let serviceFit: ScrapedWebsiteResult['service_fit'] = [];
       let fitTier: ScrapedWebsiteResult['fit_tier'] = 'medium';
       let contacts: ScrapedWebsiteResult['contacts'] = bundle.emails.map((email) => ({
         full_name: email.split('@')[0].replace(/[._-]+/g, ' '),
-        role: `${target.platform === 'instagram' ? 'Instagram' : 'Facebook'} Business Contact`,
+        role: `${platformLabel} Contact`,
         email,
         linkedin_url: bundle.linkedinUrls[0] || '',
         whatsapp: bundle.phones[0] || '',
@@ -96,7 +112,7 @@ export async function POST(req: NextRequest) {
       let draftExtras = buildFallbackScrapeDraft({
         companyName,
         platform: target.platform,
-        url: bundle.externalWebsite || target.canonicalUrl,
+        url: bundle.externalWebsite || target.postUrl || target.canonicalUrl,
         industry,
         region,
         buyingSignal,
@@ -110,17 +126,17 @@ export async function POST(req: NextRequest) {
 
       const topPost = bundle.recentPostItems[0];
       let sourcePostTitle = topPost
-        ? `${target.platform === 'instagram' ? 'Instagram' : 'Facebook'} Post · ${companyName}`
-        : `${target.platform === 'instagram' ? 'Instagram' : 'Facebook'} Profile · ${companyName}`;
+        ? `${platformLabel} Post · ${companyName}`
+        : `${platformLabel} Profile · ${companyName}`;
       let sourcePostExcerpt = topPost?.text || bundle.recentPosts[0] || bundle.bio.slice(0, 260) || '';
       let sourcePostedAt = topPost?.posted_at || websiteCrawl?.publishedAt || '';
-      const resolvedSourceUrl = topPost?.url || target.canonicalUrl;
+      const resolvedSourceUrl = topPost?.url || target.postUrl || target.canonicalUrl;
 
       if (effectiveGeminiKey && (bundle.rawText.trim() || bundle.bio.trim())) {
         try {
           const syntheticSite: RawScrapedSite = {
             url: resolvedSourceUrl,
-            domain: externalDomain || `${target.platform}.com/${target.handle}`,
+            domain: externalDomain || `${target.platform === 'x' ? 'x' : target.platform}.com/${target.handle}`,
             title: companyName,
             siteName: companyName,
             description: bundle.bio.slice(0, 400),
@@ -188,7 +204,7 @@ export async function POST(req: NextRequest) {
       const duplicateContactEmails = bundle.emails.filter((e) => existingEmailSet.has(e));
 
       const result: ScrapedWebsiteResult = {
-        url: target.canonicalUrl,
+        url: target.postUrl || target.canonicalUrl,
         source_url: resolvedSourceUrl,
         source_post_title: sourcePostTitle,
         source_post_excerpt: sourcePostExcerpt,
@@ -197,6 +213,7 @@ export async function POST(req: NextRequest) {
         platform: target.platform,
         instagram_url: target.platform === 'instagram' ? target.canonicalUrl : '',
         facebook_url: target.platform === 'facebook' ? target.canonicalUrl : '',
+        x_url: target.platform === 'x' ? target.canonicalUrl : '',
         external_website: bundle.externalWebsite || websiteCrawl?.url || '',
         company_name: companyName,
         industry,

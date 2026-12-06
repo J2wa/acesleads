@@ -189,6 +189,7 @@ export default function CompaniesView({
   const [website, setWebsite] = useState('');
   const [instagramUrl, setInstagramUrl] = useState('');
   const [facebookUrl, setFacebookUrl] = useState('');
+  const [xUrl, setXUrl] = useState('');
   const [industry, setIndustry] = useState('');
   const [region, setRegion] = useState('');
   const [priority, setPriority] = useState<'' | 'P0' | 'P1' | 'P2'>('');
@@ -435,6 +436,7 @@ export default function CompaniesView({
     setWebsite('');
     setInstagramUrl('');
     setFacebookUrl('');
+    setXUrl('');
     setIndustry('');
     setRegion('');
     setPriority('');
@@ -477,6 +479,7 @@ export default function CompaniesView({
         website: website.trim(),
         instagram_url: instagramUrl.trim(),
         facebook_url: facebookUrl.trim(),
+        x_url: xUrl.trim(),
         industry: industry.trim(),
         region: region.trim(),
         priority,
@@ -561,6 +564,7 @@ export default function CompaniesView({
     );
     setInstagramUrl(scrapedResult.instagram_url || '');
     setFacebookUrl(scrapedResult.facebook_url || '');
+    setXUrl(scrapedResult.x_url || '');
     setIndustry(scrapedResult.industry);
     setRegion(scrapedResult.region);
     setPriority(scrapedResult.priority || '');
@@ -571,7 +575,9 @@ export default function CompaniesView({
         ? 'Instagram'
         : scrapedResult.platform === 'facebook'
           ? 'Facebook'
-          : 'Web Scraper'
+          : scrapedResult.platform === 'x'
+            ? 'X (Twitter)'
+            : 'Web Scraper'
     );
     setSourceUrl(scrapedResult.source_url || scrapedResult.url);
     setSourcePostTitle(scrapedResult.source_post_title || '');
@@ -625,6 +631,7 @@ export default function CompaniesView({
           (scrapedResult.domain ? `https://${scrapedResult.domain}` : ''),
         instagram_url: scrapedResult.instagram_url || '',
         facebook_url: scrapedResult.facebook_url || '',
+        x_url: scrapedResult.x_url || '',
         industry: scrapedResult.industry || '',
         region: scrapedResult.region || '',
         company_size: scrapedResult.company_size || '',
@@ -636,7 +643,9 @@ export default function CompaniesView({
             ? 'Instagram'
             : scrapedResult.platform === 'facebook'
               ? 'Facebook'
-              : 'Web Scraper',
+              : scrapedResult.platform === 'x'
+                ? 'X (Twitter)'
+                : 'Web Scraper',
         source_url: scrapedResult.source_url || scrapedResult.url,
         source_post_title: scrapedResult.source_post_title || '',
         source_post_excerpt: scrapedResult.source_post_excerpt || '',
@@ -684,7 +693,7 @@ export default function CompaniesView({
     resetManualForm();
     const raw = scrapeUrl.trim();
     const cleanHandle = raw
-      .replace(/^https?:\/\/(www\.)?(instagram\.com|facebook\.com|fb\.com)\//i, '')
+      .replace(/^https?:\/\/(www\.|mobile\.)?(instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com)\//i, '')
       .replace(/^@/, '')
       .split(/[/?#]/)[0];
 
@@ -708,6 +717,16 @@ export default function CompaniesView({
       setFacebookUrl(fbUrl);
       setSource('Facebook');
       setSourceUrl(fbUrl);
+    } else if (scrapePlatform === 'x') {
+      const resolvedX = /(?:x\.com|twitter\.com)\//i.test(raw)
+        ? raw.replace(/^https?:\/\/(?:www\.|mobile\.)?twitter\.com/i, 'https://x.com')
+        : cleanHandle
+          ? `https://x.com/${cleanHandle}`
+          : '';
+      setName(cleanHandle || '');
+      setXUrl(cleanHandle ? `https://x.com/${cleanHandle}` : resolvedX);
+      setSource('X (Twitter)');
+      setSourceUrl(resolvedX);
     } else {
       const domain = normalizeDomain(raw);
       setName(domain ? domain.split('.')[0] : '');
@@ -1737,6 +1756,15 @@ export default function CompaniesView({
                     />
                   </div>
                   <div className="field">
+                    <label>X (Twitter) URL</label>
+                    <input
+                      className="input"
+                      placeholder="https://x.com/..."
+                      value={xUrl}
+                      onChange={(e) => setXUrl(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
                     <label>Vertical / Industry</label>
                     <input
                       className="input"
@@ -2037,7 +2065,7 @@ export default function CompaniesView({
             <div className="modal-head">
               <div>
                 <p className="kicker">
-                  <Sparkles size={13} /> WEB · INSTAGRAM · FACEBOOK SCRAPER + GEMINI AUTO-DRAFT
+                  <Sparkles size={13} /> WEB · X (TWITTER) · INSTAGRAM · FACEBOOK SCRAPER + GEMINI AUTO-DRAFT
                 </p>
                 <h3 style={{ margin: '4px 0 0', fontSize: 19, color: 'var(--ink)' }}>
                   Scrape profile, auto-draft requirements &amp; launch outreach pitch
@@ -2063,6 +2091,16 @@ export default function CompaniesView({
                   </button>
                   <button
                     type="button"
+                    className={`tab-btn ${scrapePlatform === 'x' ? 'active' : ''}`}
+                    onClick={() => {
+                      setScrapePlatform('x');
+                      setScrapeErr('');
+                    }}
+                  >
+                    X (Twitter)
+                  </button>
+                  <button
+                    type="button"
                     className={`tab-btn ${scrapePlatform === 'instagram' ? 'active' : ''}`}
                     onClick={() => {
                       setScrapePlatform('instagram');
@@ -2085,6 +2123,9 @@ export default function CompaniesView({
 
                 {/* Live Connected Free/API Status Badges */}
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  <span className="pill pill-ok" style={{ fontSize: 10.5 }}>
+                    X oEmbed Free ✓
+                  </span>
                   <span className={`pill ${settings.has_meta_token ? 'pill-ok' : ''}`} style={{ fontSize: 10.5 }}>
                     Meta Free {settings.has_meta_token ? '✓' : '—'}
                   </span>
@@ -2106,18 +2147,25 @@ export default function CompaniesView({
                     className="input"
                     style={{ flex: 1, minWidth: 240 }}
                     placeholder={
-                      scrapePlatform === 'instagram'
-                        ? 'https://instagram.com/company or @handle'
-                        : scrapePlatform === 'facebook'
-                          ? 'https://facebook.com/pagename or page slug'
-                          : 'https://company.ai or vendor RFP / hiring post URL'
+                      scrapePlatform === 'x'
+                        ? 'https://x.com/handle, https://x.com/handle/status/..., or @handle'
+                        : scrapePlatform === 'instagram'
+                          ? 'https://instagram.com/company or @handle'
+                          : scrapePlatform === 'facebook'
+                            ? 'https://facebook.com/pagename or page slug'
+                            : 'https://company.ai or vendor RFP / hiring post URL'
                     }
                     value={scrapeUrl}
                     onChange={(e) => {
                       const val = e.target.value;
                       setScrapeUrl(val);
-                      if (/instagram\.com|instagr\.am/i.test(val)) setScrapePlatform('instagram');
-                      else if (/facebook\.com|fb\.com|fb\.me/i.test(val)) setScrapePlatform('facebook');
+                      if (/(?:^https?:\/\/)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\//i.test(val)) {
+                        setScrapePlatform('x');
+                      } else if (/instagram\.com|instagr\.am/i.test(val)) {
+                        setScrapePlatform('instagram');
+                      } else if (/facebook\.com|fb\.com|fb\.me/i.test(val)) {
+                        setScrapePlatform('facebook');
+                      }
                     }}
                   />
                   {scrapePlatform !== 'website' && (
@@ -2130,11 +2178,13 @@ export default function CompaniesView({
                       }
                     >
                       <option value="auto_free_first">Auto (Free First Waterfall)</option>
-                      <option value="meta_graph">Meta Graph API (100% Free)</option>
+                      {scrapePlatform !== 'x' && (
+                        <option value="meta_graph">Meta Graph API (100% Free)</option>
+                      )}
                       <option value="gemini_search">Gemini Search Grounding (Free)</option>
                       <option value="apify">Apify Scraper ($5/mo Free Tier)</option>
                       <option value="firecrawl">Firecrawl (500 Free Credits)</option>
-                      <option value="paste_only">Pasted Bio Only (Always Free)</option>
+                      <option value="paste_only">Pasted Bio / Post Only (Always Free)</option>
                     </select>
                   )}
                   <button
@@ -2145,20 +2195,24 @@ export default function CompaniesView({
                     <Globe size={14} />{' '}
                     {scraping
                       ? 'Extracting…'
-                      : scrapePlatform === 'instagram'
-                        ? 'Scrape Instagram'
-                        : scrapePlatform === 'facebook'
-                          ? 'Scrape Facebook'
-                          : 'Scrape Website'}
+                      : scrapePlatform === 'x'
+                        ? 'Scrape X (Twitter)'
+                        : scrapePlatform === 'instagram'
+                          ? 'Scrape Instagram'
+                          : scrapePlatform === 'facebook'
+                            ? 'Scrape Facebook'
+                            : 'Scrape Website'}
                   </button>
                 </div>
 
-                {/* Always-Free Bio / About Paste Helper (especially handy for IG/FB without extra API keys) */}
+                {/* Always-Free Bio / Post Paste Helper */}
                 <div className="field">
                   <label style={{ fontSize: 12, color: 'var(--muted)' }}>
                     {scrapePlatform === 'website'
                       ? 'Optional: Paste page text / RFP snippet if the site blocks automated requests (Always Free)'
-                      : 'Optional (Always Free): Paste public IG/FB Bio, About section, or post text for instant extraction without extra APIs'}
+                      : scrapePlatform === 'x'
+                        ? 'Optional (Always Free): Paste the X post text, founder bio, or thread details for instant extraction without extra APIs'
+                        : 'Optional (Always Free): Paste public IG/FB Bio, About section, or post text for instant extraction without extra APIs'}
                   </label>
                   <textarea
                     className="textarea"
@@ -2166,7 +2220,9 @@ export default function CompaniesView({
                     placeholder={
                       scrapePlatform === 'website'
                         ? 'Paste RFP / job description / contact snippet…'
-                        : 'Paste public Instagram bio or Facebook About text (including website, email, WhatsApp/phone, or hiring post)…'
+                        : scrapePlatform === 'x'
+                          ? 'Paste X post / tweet text, founder bio, website link, or hiring thread…'
+                          : 'Paste public Instagram bio or Facebook About text (including website, email, WhatsApp/phone, or hiring post)…'
                     }
                     value={scrapePastedText}
                     onChange={(e) => setScrapePastedText(e.target.value)}
@@ -2178,10 +2234,10 @@ export default function CompaniesView({
                 <div style={{ marginTop: 6 }}>
                   <AcesLoader
                     variant="card"
-                    title={`Scraping ${scrapePlatform === 'instagram' ? 'Instagram' : scrapePlatform === 'facebook' ? 'Facebook' : 'Website'} & auto-drafting with Gemini…`}
+                    title={`Scraping ${scrapePlatform === 'x' ? 'X (Twitter)' : scrapePlatform === 'instagram' ? 'Instagram' : scrapePlatform === 'facebook' ? 'Facebook' : 'Website'} & auto-drafting with Gemini…`}
                     estimatedMs={8500}
                     steps={[
-                      `Extracting ${scrapePlatform === 'website' ? 'website pages & metadata' : `${scrapePlatform} profile, bio & public links`}…`,
+                      `Extracting ${scrapePlatform === 'website' ? 'website pages & metadata' : `${scrapePlatform === 'x' ? 'X (Twitter)' : scrapePlatform} profile, post, bio & linked website`}…`,
                       'Discovering verified emails, WhatsApp/phones & LinkedIn profiles…',
                       'Gemini auto-drafting scraping requirements & research checklist…',
                       'Drafting tailored pipeline opportunity & outreach pitch…',
@@ -2297,6 +2353,9 @@ export default function CompaniesView({
                       )}
                       {scrapedResult.facebook_url && (
                         <span className="pill mono">FB: {scrapedResult.facebook_url}</span>
+                      )}
+                      {scrapedResult.x_url && (
+                        <span className="pill mono">X: {scrapedResult.x_url}</span>
                       )}
                     </div>
 

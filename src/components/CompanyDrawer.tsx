@@ -105,6 +105,7 @@ interface CompanyDrawerProps {
   onCreateOpportunity: (payload: Partial<Opportunity>) => Promise<void>;
   onUpdateOpportunity: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onUpdateOutreach?: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
+  onDeleteOutreach?: (id: string) => Promise<void>;
   onOpenComposer: (
     companyId?: string,
     opportunityId?: string,
@@ -140,6 +141,7 @@ export default function CompanyDrawer({
   onCreateOpportunity,
   onUpdateOpportunity,
   onUpdateOutreach,
+  onDeleteOutreach,
   onOpenComposer,
   onToast,
 }: CompanyDrawerProps) {
@@ -154,6 +156,7 @@ export default function CompanyDrawer({
   const [outreachWave, setOutreachWave] = useState(company?.outreach_wave || '');
   const [instagramUrl, setInstagramUrl] = useState(company?.instagram_url || '');
   const [facebookUrl, setFacebookUrl] = useState(company?.facebook_url || '');
+  const [xUrl, setXUrl] = useState(company?.x_url || '');
   const [sourceUrl, setSourceUrl] = useState(company?.source_url || '');
   const [sourcePostTitle, setSourcePostTitle] = useState(company?.source_post_title || '');
   const [sourcePostExcerpt, setSourcePostExcerpt] = useState(company?.source_post_excerpt || '');
@@ -215,6 +218,7 @@ export default function CompanyDrawer({
         outreach_wave: outreachWave.trim(),
         instagram_url: instagramUrl.trim(),
         facebook_url: facebookUrl.trim(),
+        x_url: xUrl.trim(),
         source_url: sourceUrl.trim(),
         source_post_title: sourcePostTitle.trim(),
         source_post_excerpt: sourcePostExcerpt.trim(),
@@ -378,6 +382,17 @@ export default function CompanyDrawer({
                   style={{ color: 'var(--blue)', fontSize: 11.5 }}
                 >
                   Facebook ↗
+                </a>
+              )}
+              {company.x_url && (
+                <a
+                  href={company.x_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="pill"
+                  style={{ color: 'var(--blue)', fontSize: 11.5 }}
+                >
+                  X ↗
                 </a>
               )}
               {company.industry && <span>{company.industry}</span>}
@@ -942,6 +957,16 @@ export default function CompanyDrawer({
                     onChange={(e) => setFacebookUrl(e.target.value)}
                   />
                 </div>
+                <div className="field">
+                  <label>X (Twitter) URL</label>
+                  <input
+                    className="input"
+                    disabled={!canEditCompany}
+                    placeholder="https://x.com/..."
+                    value={xUrl}
+                    onChange={(e) => setXUrl(e.target.value)}
+                  />
+                </div>
               </div>
 
               <div className="form-grid">
@@ -1438,9 +1463,31 @@ export default function CompanyDrawer({
                           )}
                           {log.replied && <span className="pill pill-ok">Replied</span>}
                         </div>
-                        <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
-                          {formatShortDate(log.sent_at)}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                            {formatShortDate(log.sent_at)}
+                          </span>
+                          {onDeleteOutreach &&
+                            (canAssign || !log.logged_by || log.logged_by === currentUser.id) && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 6px', minHeight: 22, color: 'var(--danger)' }}
+                                title="Delete this outreach log"
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Delete this ${CHANNEL_LABEL_MAP[log.channel]} outreach log for ${company.name}?`
+                                    )
+                                  ) {
+                                    void onDeleteOutreach(log.id);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
+                        </div>
                       </div>
                       {log.subject && (
                         <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)' }}>

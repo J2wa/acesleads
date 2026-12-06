@@ -82,6 +82,7 @@ export interface Company {
   outreach_wave?: string;
   instagram_url?: string;
   facebook_url?: string;
+  x_url?: string;
   owner_id: string | null;
   notes: string;
   created_by: string | null;
@@ -278,7 +279,7 @@ export interface WorkspacePayload {
   settings: SafeWorkspaceSettings;
 }
 
-export type ScrapePlatform = 'website' | 'instagram' | 'facebook';
+export type ScrapePlatform = 'website' | 'instagram' | 'facebook' | 'x';
 
 export type SocialScrapeProviderPreference =
   | 'auto_free_first'
@@ -318,6 +319,7 @@ export interface ScrapedWebsiteResult {
   platform: ScrapePlatform;
   instagram_url?: string;
   facebook_url?: string;
+  x_url?: string;
   external_website?: string;
   company_name: string;
   industry: string;
@@ -346,7 +348,7 @@ export interface ScrapedWebsiteResult {
     whatsapp?: string;
   }>;
   social_profile?: {
-    platform: 'instagram' | 'facebook';
+    platform: 'instagram' | 'facebook' | 'x';
     handle: string;
     bio: string;
     category: string;
@@ -367,7 +369,7 @@ export interface ScrapedWebsiteResult {
   duplicate_contact_emails: string[];
 }
 
-export type AutoHuntChannel = 'google' | 'facebook' | 'instagram';
+export type AutoHuntChannel = 'google' | 'facebook' | 'instagram' | 'x';
 
 export interface AutoHuntPlan {
   summary: string;
@@ -375,6 +377,7 @@ export interface AutoHuntPlan {
   google_queries: string[];
   facebook_queries: string[];
   instagram_queries: string[];
+  x_queries: string[];
 }
 
 export interface AutoHuntedLead {
@@ -384,6 +387,7 @@ export interface AutoHuntedLead {
   domain: string;
   instagram_url: string;
   facebook_url: string;
+  x_url: string;
   source_url: string;
   source_post_title: string;
   source_post_excerpt: string;
@@ -452,6 +456,7 @@ export interface AutoHuntResponse {
     google: number;
     facebook: number;
     instagram: number;
+    x: number;
     websites_crawled: number;
     live_emails_found: number;
   };

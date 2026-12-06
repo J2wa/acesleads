@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Search,
   Sparkles,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -59,6 +60,8 @@ interface OutreachViewProps {
   onOpenExternalOutreach?: () => void;
   onConvertToPartner?: (company: Company, opportunityId?: string | null) => Promise<void>;
   onUpdateOutreach: (id: string, patch: Partial<OutreachLog>) => Promise<void>;
+  onDeleteOutreach?: (id: string) => Promise<void>;
+  onBatchDeleteOutreach?: (ids: string[]) => Promise<void>;
   onUpdateOpportunity?: (id: string, patch: Partial<Opportunity>) => Promise<void>;
   onBatchAssignOutreach: (ids: string[], ownerId: string | null) => Promise<void>;
   onToast?: (msg: string, isError?: boolean) => void;
@@ -78,6 +81,8 @@ export default function OutreachView({
   onOpenExternalOutreach,
   onConvertToPartner,
   onUpdateOutreach,
+  onDeleteOutreach,
+  onBatchDeleteOutreach,
   onUpdateOpportunity,
   onBatchAssignOutreach,
   onToast,
@@ -172,9 +177,19 @@ export default function OutreachView({
     contactMap,
   ]);
 
+  function canDeleteLog(log: OutreachLog): boolean {
+    if (canAssign) return true;
+    if (!log.logged_by) return true;
+    return log.logged_by === currentUser.id;
+  }
+
+  const selectableFiltered = useMemo(
+    () => filtered.filter((l) => canAssign || (!l.logged_by || l.logged_by === currentUser.id)),
+    [filtered, canAssign, currentUser.id]
+  );
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const allFilteredSelected =
-    filtered.length > 0 && filtered.every((l) => selectedSet.has(l.id));
+    selectableFiltered.length > 0 && selectableFiltered.every((l) => selectedSet.has(l.id));
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -186,7 +201,7 @@ export default function OutreachView({
     if (allFilteredSelected) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(filtered.map((l) => l.id));
+      setSelectedIds(selectableFiltered.map((l) => l.id));
     }
   }
 
@@ -198,6 +213,42 @@ export default function OutreachView({
       setSelectedIds([]);
     } finally {
       setBatchBusy(false);
+    }
+  }
+
+  async function handleBatchDelete() {
+    if (!onBatchDeleteOutreach || selectedIds.length === 0) return;
+    if (
+      !window.confirm(
+        `Permanently delete ${selectedIds.length} outreach entr${selectedIds.length === 1 ? 'y' : 'ies'}? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    setBatchBusy(true);
+    try {
+      await onBatchDeleteOutreach(selectedIds);
+      setSelectedIds([]);
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  async function handleDeleteSingle(log: OutreachLog, companyName: string) {
+    if (!onDeleteOutreach) return;
+    if (
+      !window.confirm(
+        `Delete this ${CHANNEL_LABEL_MAP[log.channel]} outreach log for "${companyName}"? Use this if it was logged by mistake or before finishing.`
+      )
+    ) {
+      return;
+    }
+    setBusyLogId(log.id);
+    try {
+      await onDeleteOutreach(log.id);
+      setSelectedIds((prev) => prev.filter((x) => x !== log.id));
+    } finally {
+      setBusyLogId(null);
     }
   }
 
@@ -427,7 +478,7 @@ export default function OutreachView({
           />
           External only
         </label>
-        {canAssign && filtered.length > 0 && (
+        {selectableFiltered.length > 0 && (canAssign || Boolean(onBatchDeleteOutreach)) && (
           <label
             style={{
               display: 'inline-flex',
@@ -444,13 +495,13 @@ export default function OutreachView({
               checked={allFilteredSelected}
               onChange={toggleSelectAll}
             />
-            Select all ({filtered.length})
+            Select all ({selectableFiltered.length})
           </label>
         )}
       </div>
 
-      {/* Bulk Assign Outreach Bar (Admins & Managers) */}
-      {canAssign && selectedIds.length > 0 && (
+      {/* Bulk Outreach Action Bar (Assign & Delete) */}
+      {selectedIds.length > 0 && (
         <div
           className="banner"
           style={{
@@ -474,30 +525,44 @@ export default function OutreachView({
             </button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
-              Assign outreach to:
-            </span>
-            <select
-              className="select"
-              style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
-              value={batchOwnerId}
-              onChange={(e) => setBatchOwnerId(e.target.value)}
-            >
-              <option value="">Unassigned</option>
-              {activeTeam.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.full_name} ({ROLE_LABELS[m.role]})
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              disabled={batchBusy}
-              onClick={handleBatchAssign}
-            >
-              <UserCheck size={13} /> {batchBusy ? 'Assigning…' : 'Assign Selected'}
-            </button>
+            {canAssign && (
+              <>
+                <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)' }}>
+                  Assign outreach to:
+                </span>
+                <select
+                  className="select"
+                  style={{ width: 230, padding: '6px 9px', fontSize: 12.5 }}
+                  value={batchOwnerId}
+                  onChange={(e) => setBatchOwnerId(e.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {activeTeam.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name} ({ROLE_LABELS[m.role]})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={batchBusy}
+                  onClick={handleBatchAssign}
+                >
+                  <UserCheck size={13} /> {batchBusy ? 'Assigning…' : 'Assign Selected'}
+                </button>
+              </>
+            )}
+            {onBatchDeleteOutreach && (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={batchBusy}
+                onClick={handleBatchDelete}
+              >
+                <Trash2 size={13} /> {batchBusy ? 'Deleting…' : `Delete Selected (${selectedIds.length})`}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -515,6 +580,7 @@ export default function OutreachView({
             const contact = log.contact_id ? contactMap.get(log.contact_id) : null;
             const sender = log.logged_by ? teamMap.get(log.logged_by) : null;
             const isEditing = editingOutcomeId === log.id;
+            const canDeleteThis = canDeleteLog(log);
 
             return (
               <article key={log.id} className="timeline-item">
@@ -528,7 +594,7 @@ export default function OutreachView({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    {canAssign && (
+                    {(canAssign || (canDeleteThis && Boolean(onBatchDeleteOutreach))) && (
                       <input
                         type="checkbox"
                         aria-label={`Select outreach for ${company?.name || 'company'}`}
@@ -821,6 +887,17 @@ export default function OutreachView({
                             title="Move unresponsive or unsuccessful outreach to Failed / Archived Outreach"
                           >
                             <Archive size={12} /> Failed / Archive
+                          </button>
+                        )}
+                        {onDeleteOutreach && canDeleteThis && (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={busyLogId === log.id}
+                            onClick={() => handleDeleteSingle(log, company?.name || 'Unknown Company')}
+                            title="Permanently delete this outreach entry (e.g. logged by mistake or unfinished)"
+                          >
+                            <Trash2 size={12} /> Delete
                           </button>
                         )}
                       </div>

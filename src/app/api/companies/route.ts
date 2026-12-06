@@ -40,6 +40,7 @@ export async function POST(req: NextRequest) {
       outreach_wave?: string;
       instagram_url?: string;
       facebook_url?: string;
+      x_url?: string;
       owner_id?: string | null;
       notes?: string;
       initial_contact?: {
@@ -120,6 +121,7 @@ export async function POST(req: NextRequest) {
       outreach_wave: (body.outreach_wave || '').trim(),
       instagram_url: (body.instagram_url || '').trim(),
       facebook_url: (body.facebook_url || '').trim(),
+      x_url: (body.x_url || '').trim(),
       owner_id: ownerId,
       notes: (body.notes || '').trim(),
       created_by: user.id,

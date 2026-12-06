@@ -136,6 +136,10 @@ export function extractCompanyReachOptions(
     const fb = normalizeUrlSafe(company.facebook_url);
     if (fb) otherChannels.push({ label: 'Facebook', value: fb, href: fb });
   }
+  if (company?.x_url) {
+    const xUrl = normalizeUrlSafe(company.x_url);
+    if (xUrl) otherChannels.push({ label: 'X (Twitter)', value: xUrl, href: xUrl });
+  }
 
   return {
     contactEmails,

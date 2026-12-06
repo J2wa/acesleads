@@ -37,6 +37,7 @@ const CHANNEL_DISPLAY: Record<AutoHuntChannel, string> = {
   google: 'Google Search',
   facebook: 'Facebook',
   instagram: 'Instagram',
+  x: 'X (Twitter)',
 };
 
 export interface AutoHuntBudgets {
@@ -408,19 +409,22 @@ function cleanUrl(raw?: string): string {
   return '';
 }
 
-function cleanSocialUrl(raw: string | undefined, platform: 'instagram' | 'facebook'): string {
+function cleanSocialUrl(raw: string | undefined, platform: 'instagram' | 'facebook' | 'x'): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) {
     if (platform === 'instagram' && /instagram\.com|instagr\.am/i.test(trimmed)) return trimmed;
     if (platform === 'facebook' && /facebook\.com|fb\.com|fb\.me/i.test(trimmed)) return trimmed;
+    if (platform === 'x' && /(?:^https?:\/\/)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\//i.test(trimmed)) {
+      return trimmed.replace(/^https?:\/\/(?:www\.|mobile\.)?twitter\.com/i, 'https://x.com');
+    }
     return '';
   }
   const handle = trimmed.replace(/^@+/, '').replace(/^\/+|\/+$/g, '');
   if (!handle || handle.includes(' ')) return '';
-  return platform === 'instagram'
-    ? `https://www.instagram.com/${handle}/`
-    : `https://www.facebook.com/${handle}`;
+  if (platform === 'instagram') return `https://www.instagram.com/${handle}/`;
+  if (platform === 'x') return `https://x.com/${handle}`;
+  return `https://www.facebook.com/${handle}`;
 }
 
 export function buildDeterministicPlan(
@@ -450,6 +454,12 @@ export function buildDeterministicPlan(
       ? [
           `site:instagram.com ${requirementPrompt}${regionSuffix}`,
           `site:instagram.com "${requirementPrompt}" startup OR company`,
+        ]
+      : [],
+    x_queries: options.channels.includes('x')
+      ? [
+          `site:x.com ${requirementPrompt}${regionSuffix} (hiring OR looking OR launching OR AI)`,
+          `site:x.com "${requirementPrompt}" founder OR startup OR team`,
         ]
       : [],
   };
@@ -482,7 +492,8 @@ Construct a crisp multi-channel scraping plan. Return ONLY valid JSON:
   "ideal_customer_profile": "1 sentence defining the exact target business profile",
   "google_queries": ["2-3 high-intent Google Search queries for websites/partnerships/RFPs"],
   "facebook_queries": ["2-3 site:facebook.com queries to find relevant Facebook business pages"],
-  "instagram_queries": ["2-3 site:instagram.com queries to find relevant Instagram business accounts"]
+  "instagram_queries": ["2-3 site:instagram.com queries to find relevant Instagram business accounts"],
+  "x_queries": ["2-3 site:x.com queries to find founders, startups, or AI labs posting about projects, launches, or vendor needs on X (Twitter)"]
 }`;
 
     const res = await withCancellableDeadline(
@@ -523,6 +534,12 @@ Construct a crisp multi-channel scraping plan. Return ONLY valid JSON:
         parsed.instagram_queries.length > 0
           ? parsed.instagram_queries.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
           : fallback.instagram_queries,
+      x_queries:
+        options.channels.includes('x') &&
+        Array.isArray(parsed.x_queries) &&
+        parsed.x_queries.length > 0
+          ? parsed.x_queries.map((q) => String(q).trim()).filter(Boolean).slice(0, 3)
+          : fallback.x_queries,
     };
   } catch {
     return fallback;
@@ -534,6 +551,7 @@ export interface RawCandidateFromGemini {
   website?: string;
   instagram_url?: string;
   facebook_url?: string;
+  x_url?: string;
   source_url?: string;
   source_post_title?: string;
   source_post_excerpt?: string;
@@ -591,6 +609,8 @@ async function huntSingleChannel(
       'Find real companies, AI labs, or businesses with an active Facebook presence or public Facebook post/page matching the requirement. Put the exact Facebook post/page URL in source_url and facebook_url (if found), plus their official website.',
     instagram:
       'Find real companies, AI labs, or businesses with an active Instagram presence or public Instagram post/account matching the requirement. Put the exact Instagram post/profile URL in source_url and instagram_url (if found), plus their official website.',
+    x:
+      'Find real companies, AI labs, startups, or founders on X (Twitter) posting about launches, hiring, vendor calls, data annotation/evaluation, or AI workflows matching the requirement. Put the exact X post or profile URL (https://x.com/...) in source_url and x_url, plus their official website.',
   };
 
   const serviceNote =
@@ -599,7 +619,7 @@ async function huntSingleChannel(
       : `Prioritize "${options.serviceLine}".`;
 
   const schemaExample =
-    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","source_url":"exact URL of the post, job listing, or webpage where signal was found","source_post_title":"short title of the exact post/job/page","source_post_excerpt":"exact key quote/snippet from that post (max 220 chars)","source_posted_at":"YYYY-MM-DD or visible post date if found else empty string","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
+    '[{"company_name":"","website":"https://...","instagram_url":"","facebook_url":"","x_url":"","source_url":"exact URL of the post, job listing, or webpage where signal was found","source_post_title":"short title of the exact post/job/page","source_post_excerpt":"exact key quote/snippet from that post (max 220 chars)","source_posted_at":"YYYY-MM-DD or visible post date if found else empty string","industry":"","region":"","priority":"P0|P1|P2","recent_funding":"","buying_signal":"1 concise sentence","proposed_pitch":"1 concise ACES pilot offer","service_fit":["annotation_data"],"fit_tier":"high|medium","emails":[],"phones":[]}]';
 
   const prompt = `B2B lead researcher for ACES Intelligence (data annotation, model evaluation/RLHF, business systems, AI agents).
 Requirement: "${requirementPrompt}" | Region: ${options.region || 'Global'} | Channel: ${channel.toUpperCase()}
@@ -609,7 +629,7 @@ ${serviceNote}
 Exclude domains: ${options.excludeDomains.slice(0, 25).join(', ') || 'none'}
 Evidence rules: For every company, provide source_url (the EXACT post, job listing, or page URL the signal came from), source_post_title, source_post_excerpt (exact post quote/details), and source_posted_at (exact date posted if visible, otherwise "" — NEVER invent a fake date).
 
-Important: NEVER reply with an apology or explanation. ALWAYS return ONLY a valid JSON array of ${count} REAL companies (leave instagram_url/facebook_url/emails/source_posted_at empty if unverified):
+Important: NEVER reply with an apology or explanation. ALWAYS return ONLY a valid JSON array of ${count} REAL companies (leave instagram_url/facebook_url/x_url/emails/source_posted_at empty if unverified):
 ${schemaExample}`;
 
   const { candidates, grounded } = await generateCandidatesWithGrounding(
@@ -642,14 +662,25 @@ function normalizeLeadFromCandidate(
     raw.facebook_url || (channel === 'facebook' ? raw.source_url : ''),
     'facebook'
   );
+  const xUrl = cleanSocialUrl(
+    raw.x_url || (channel === 'x' ? raw.source_url : ''),
+    'x'
+  );
   const sourceUrl =
     cleanUrl(raw.source_url) ||
-    (channel === 'instagram' ? instagramUrl : channel === 'facebook' ? facebookUrl : website) ||
+    (channel === 'instagram'
+      ? instagramUrl
+      : channel === 'facebook'
+        ? facebookUrl
+        : channel === 'x'
+          ? xUrl
+          : website) ||
     website ||
     instagramUrl ||
-    facebookUrl;
+    facebookUrl ||
+    xUrl;
 
-  if (!website && !instagramUrl && !facebookUrl && !sourceUrl) return null;
+  if (!website && !instagramUrl && !facebookUrl && !xUrl && !sourceUrl) return null;
 
   const serviceFit = Array.isArray(raw.service_fit)
     ? raw.service_fit.filter((s): s is ServiceLine =>
@@ -742,6 +773,7 @@ function normalizeLeadFromCandidate(
     domain,
     instagram_url: instagramUrl,
     facebook_url: facebookUrl,
+    x_url: xUrl,
     source_url: sourceUrl,
     source_post_title: sourcePostTitle,
     source_post_excerpt: sourcePostExcerpt,
@@ -832,6 +864,7 @@ export async function runMultiChannelAutoHunt(params: {
     google: number;
     facebook: number;
     instagram: number;
+    x: number;
     websites_crawled: number;
     live_emails_found: number;
   };
@@ -849,7 +882,7 @@ export async function runMultiChannelAutoHunt(params: {
 
   const ai = params.apiKey ? new GoogleGenAI({ apiKey: params.apiKey.trim() }) : null;
   const channels: AutoHuntChannel[] =
-    params.channels.length > 0 ? params.channels : ['google', 'facebook', 'instagram'];
+    params.channels.length > 0 ? params.channels : ['google', 'facebook', 'instagram', 'x'];
 
   const existingByDomain = new Map(
     params.existingCompanies
@@ -892,7 +925,9 @@ export async function runMultiChannelAutoHunt(params: {
         ? plan.google_queries
         : ch === 'facebook'
           ? plan.facebook_queries
-          : plan.instagram_queries;
+          : ch === 'x'
+            ? plan.x_queries
+            : plan.instagram_queries;
 
     try {
       const res = await withCancellableDeadline(
@@ -978,7 +1013,7 @@ export async function runMultiChannelAutoHunt(params: {
 
   let anyGrounded = false;
   const mergedMap = new Map<string, AutoHuntedLead>();
-  const channelCounts = { google: 0, facebook: 0, instagram: 0 };
+  const channelCounts = { google: 0, facebook: 0, instagram: 0, x: 0 };
   const channelOutcomes: AutoHuntChannelOutcome[] = [];
   const channelTimingMap: Partial<Record<AutoHuntChannel, AutoHuntChannelOutcome>> = {};
 
@@ -1008,6 +1043,9 @@ export async function runMultiChannelAutoHunt(params: {
         }
         if (!existing.facebook_url && normalized.facebook_url) {
           existing.facebook_url = normalized.facebook_url;
+        }
+        if (!existing.x_url && normalized.x_url) {
+          existing.x_url = normalized.x_url;
         }
         if (!existing.source_post_title && normalized.source_post_title) {
           existing.source_post_title = normalized.source_post_title;
@@ -1067,7 +1105,7 @@ export async function runMultiChannelAutoHunt(params: {
     await Promise.race([
       Promise.allSettled(
         toCrawl.map(async (lead) => {
-          const isSocialUrl = /facebook\.com|fb\.com|instagram\.com|instagr\.am/i.test(
+          const isSocialUrl = /facebook\.com|fb\.com|instagram\.com|instagr\.am|(?:^https?:\/\/)?(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\//i.test(
             lead.source_url || ''
           );
           const crawlTarget =

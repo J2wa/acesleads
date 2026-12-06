@@ -40,17 +40,20 @@ export async function POST(req: NextRequest) {
     const { apiKey, model } = await db.getEffectiveGeminiConfig();
     if (!apiKey) {
       return jsonError(
-        'Configure a shared Gemini API key in Team & Settings to run multi-channel AI Auto-Scraping across Google Search, Facebook, and Instagram.',
+        'Configure a shared Gemini API key in Team & Settings to run multi-channel AI Auto-Scraping across Google Search, X (Twitter), Facebook, and Instagram.',
         400
       );
     }
 
     const validChannels: AutoHuntChannel[] = (
-      Array.isArray(body.channels) ? body.channels : ['google', 'facebook', 'instagram']
-    ).filter((c): c is AutoHuntChannel => c === 'google' || c === 'facebook' || c === 'instagram');
+      Array.isArray(body.channels) ? body.channels : ['google', 'facebook', 'instagram', 'x']
+    ).filter(
+      (c): c is AutoHuntChannel =>
+        c === 'google' || c === 'facebook' || c === 'instagram' || c === 'x'
+    );
 
     const channels: AutoHuntChannel[] =
-      validChannels.length > 0 ? validChannels : ['google', 'facebook', 'instagram'];
+      validChannels.length > 0 ? validChannels : ['google', 'facebook', 'instagram', 'x'];
 
     const targetCount = Math.min(12, Math.max(3, Number(body.target_count || 6)));
     const existingCompanies = await db.listCompanies();
