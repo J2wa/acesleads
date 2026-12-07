@@ -11,6 +11,174 @@ export interface EmailFooterInfo {
   websiteUrl?: string;
   websiteDisplay?: string;
   extraLine?: string;
+  includeWebsiteLink?: boolean;
+}
+
+export interface DeliverabilityWarning {
+  id: 'multiple_recipients' | 'role_recipients' | 'role_sender' | 'html_logo_footer';
+  severity: 'high' | 'medium';
+  title: string;
+  detail: string;
+  emails?: string[];
+}
+
+const ROLE_INBOX_EXACT = new Set([
+  'info',
+  'contact',
+  'contacts',
+  'hello',
+  'hi',
+  'hey',
+  'press',
+  'media',
+  'pr',
+  'careers',
+  'career',
+  'jobs',
+  'hiring',
+  'hr',
+  'recruiting',
+  'recruitment',
+  'support',
+  'help',
+  'helpdesk',
+  'sales',
+  'marketing',
+  'partners',
+  'partnership',
+  'partnerships',
+  'team',
+  'admin',
+  'office',
+  'general',
+  'inquiries',
+  'inquiry',
+  'enquiries',
+  'enquiry',
+  'business',
+  'billing',
+  'legal',
+  'security',
+  'privacy',
+  'abuse',
+  'noreply',
+  'no-reply',
+  'feedback',
+  'openapi',
+  'dev',
+  'developers',
+  'ops',
+  'operations',
+  'service',
+  'customerservice',
+  'mail',
+  'inbox',
+]);
+
+const ROLE_INBOX_SEGMENTS = new Set([
+  'info',
+  'contact',
+  'press',
+  'media',
+  'careers',
+  'jobs',
+  'hiring',
+  'recruiting',
+  'support',
+  'helpdesk',
+  'sales',
+  'partners',
+  'partnerships',
+  'inquiries',
+  'inquiry',
+  'enquiries',
+  'enquiry',
+  'noreply',
+  'billing',
+  'admin',
+  'security',
+  'abuse',
+  'office',
+  'team',
+]);
+
+export function isRoleInboxEmail(email: string): boolean {
+  const cleaned = (email || '').trim().toLowerCase();
+  const atIdx = cleaned.indexOf('@');
+  if (atIdx <= 0) return false;
+  const local = cleaned.slice(0, atIdx).replace(/\+.*$/, '');
+  if (!local) return false;
+  if (ROLE_INBOX_EXACT.has(local)) return true;
+  const segments = local.split(/[._-]+/).filter(Boolean);
+  if (segments.length > 1 && segments.some((seg) => ROLE_INBOX_SEGMENTS.has(seg))) {
+    return true;
+  }
+  return false;
+}
+
+export function analyzeOutreachDeliverability(params: {
+  recipientEmails: string[];
+  sentFromEmail?: string;
+  includeLogoFooter?: boolean;
+}): DeliverabilityWarning[] {
+  const uniqueRecipients = Array.from(
+    new Set(
+      (params.recipientEmails || [])
+        .map((e) => e.trim().toLowerCase())
+        .filter((e) => e.includes('@'))
+    )
+  );
+  const warnings: DeliverabilityWarning[] = [];
+
+  if (uniqueRecipients.length > 1) {
+    warnings.push({
+      id: 'multiple_recipients',
+      severity: 'high',
+      title: `Sending to ${uniqueRecipients.length} addresses in one email`,
+      detail:
+        'Pitching multiple recipients at once is a strong spam-filter signal on cold outreach. Keep cold emails 1-to-1 (one recipient per message).',
+      emails: uniqueRecipients,
+    });
+  }
+
+  const roleRecipients = uniqueRecipients.filter((em) => isRoleInboxEmail(em));
+  if (roleRecipients.length > 0) {
+    warnings.push({
+      id: 'role_recipients',
+      severity: 'high',
+      title:
+        roleRecipients.length === 1
+          ? `Role inbox recipient (${roleRecipients[0]})`
+          : `${roleRecipients.length} role inbox recipients (${roleRecipients.join(', ')})`,
+      detail:
+        'Generic role addresses (info@, contact@, press@, careers@, support@) often route to shared groups or ticketing queues where cold pitches get marked as spam. Prefer a named decision-maker when available.',
+      emails: roleRecipients,
+    });
+  }
+
+  const cleanFrom = (params.sentFromEmail || '').trim().toLowerCase();
+  if (cleanFrom && isRoleInboxEmail(cleanFrom)) {
+    warnings.push({
+      id: 'role_sender',
+      severity: 'medium',
+      title: `Sending from a role mailbox (${cleanFrom})`,
+      detail:
+        'Role sender addresses like partners@ or hello@ have weaker cold deliverability than a named person mailbox (e.g. joshua@...).',
+      emails: [cleanFrom],
+    });
+  }
+
+  if (params.includeLogoFooter) {
+    warnings.push({
+      id: 'html_logo_footer',
+      severity: 'medium',
+      title: 'HTML logo & website link footer is enabled',
+      detail:
+        'External logo images and clickable links raise spam scores on first-touch cold emails. Keep plain-text mode on until the prospect replies.',
+    });
+  }
+
+  return warnings;
 }
 
 function deriveWebsiteDisplay(websiteUrl?: string, explicitDisplay?: string): string {
@@ -100,7 +268,14 @@ export function buildPlainTextFooter(info: EmailFooterInfo): string {
   const titleLine = info.senderTitle?.trim()
     ? `${info.senderTitle.trim()}, ${org}`
     : org;
-  const website = info.websiteUrl !== undefined ? (info.websiteUrl.trim() ? normalizeWebsiteUrl(info.websiteUrl) : '') : ACES_WEBSITE_URL;
+  const includeWebsiteLink = info.includeWebsiteLink === true;
+  const website = includeWebsiteLink
+    ? info.websiteUrl !== undefined
+      ? info.websiteUrl.trim()
+        ? normalizeWebsiteUrl(info.websiteUrl)
+        : ''
+      : ACES_WEBSITE_URL
+    : '';
   const lines = ['Best,', name, titleLine];
   if (website) lines.push(website);
   if (info.extraLine?.trim()) lines.push(info.extraLine.trim());
@@ -167,6 +342,7 @@ export function formatEmailBody(
     websiteUrl?: string;
     extraLine?: string;
     includeFooter?: boolean;
+    includeWebsiteLink?: boolean;
   }
 ): string {
   const normalized = rawBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
@@ -217,6 +393,7 @@ export function formatEmailBody(
     senderCompany: options.senderCompany,
     websiteUrl: options.websiteUrl,
     extraLine: options.extraLine,
+    includeWebsiteLink: options.includeWebsiteLink === true,
   });
 
   return `${greetingLine}\n\n${formattedCore}\n\n${footer}`.trim();
@@ -236,7 +413,7 @@ export function buildRichEmailHtml(
   }
 ): string {
   const normalized = plainBody.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
-  const includeLogoFooter = options.includeLogoFooter !== false;
+  const includeLogoFooter = options.includeLogoFooter === true;
 
   // If including the branded HTML footer, strip the plain-text trailing sign-off so it isn't duplicated
   const bodyWithoutFooter = includeLogoFooter ? stripExistingSignOff(normalized) : normalized;

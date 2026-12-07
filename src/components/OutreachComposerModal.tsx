@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Clock,
@@ -37,8 +38,10 @@ import { parseMultipleEmails } from '@/lib/contact-utils';
 import {
   ACES_WEBSITE_DISPLAY,
   ACES_WEBSITE_URL,
+  analyzeOutreachDeliverability,
   copyRichEmailToClipboard,
   formatEmailBody,
+  isRoleInboxEmail,
 } from '@/lib/email-format';
 import type {
   Company,
@@ -309,8 +312,9 @@ export default function OutreachComposerModal({
   const autosaveTimerRef = useRef<number | null>(null);
   const submittingRef = useRef(false);
 
-  // Modifiable email footer for Joshua, teammates, or any other person
-  const [includeLogoFooter, setIncludeLogoFooter] = useState(true);
+  // Modifiable email sign-off/footer (plain text without logo/links by default for cold deliverability)
+  const [includeLogoFooter, setIncludeLogoFooter] = useState(false);
+  const [pendingSendAction, setPendingSendAction] = useState<'copy' | 'gmail' | null>(null);
   const [editingFooter, setEditingFooter] = useState(false);
   const [footerPresetId, setFooterPresetId] = useState('founder');
   const [footerSenderName, setFooterSenderName] = useState('Joshua Dela Cruz');
@@ -487,15 +491,32 @@ export default function OutreachComposerModal({
     .replace(/^https?:\/\//i, '')
     .replace(/\/+$/, '');
 
-  function getFooterOptions() {
+  function getFooterOptions(overrideIncludeLogoFooter?: boolean) {
+    const withRichFooter =
+      overrideIncludeLogoFooter !== undefined ? overrideIncludeLogoFooter : includeLogoFooter;
     return {
       senderName: footerSenderName.trim() || currentUser.full_name,
       senderTitle: footerSenderTitle.trim(),
       senderCompany: footerSenderCompany.trim() || 'ACES Intelligence',
-      websiteUrl: footerWebsiteUrl.trim(),
-      extraLine: footerExtraLine.trim(),
-      includeFooter: includeLogoFooter,
+      websiteUrl: withRichFooter ? footerWebsiteUrl.trim() : '',
+      extraLine: withRichFooter ? footerExtraLine.trim() : '',
+      includeFooter: true,
+      includeWebsiteLink: withRichFooter,
     };
+  }
+
+  function handleToggleLogoFooter(checked: boolean) {
+    setIncludeLogoFooter(checked);
+    if ((channel === 'email' || channel === 'meeting') && body.trim()) {
+      setBody(
+        formatEmailBody(body, {
+          companyName: activeCompanyName,
+          recipientName: activeRecipientName,
+          channel,
+          ...getFooterOptions(checked),
+        })
+      );
+    }
   }
 
   function applyFooterPreset(presetKey: string) {
@@ -780,37 +801,7 @@ export default function OutreachComposerModal({
     onToast('Formatted line breaks and updated email footer.');
   }
 
-  async function handleCopy() {
-    const isEmail = channel === 'email' || channel === 'meeting';
-    const footerOpts = getFooterOptions();
-    if (isEmail && includeLogoFooter) {
-      const formatted = formatEmailBody(body, {
-        companyName: activeCompanyName,
-        recipientName: activeRecipientName,
-        channel,
-        ...footerOpts,
-      });
-      const { richCopied } = await copyRichEmailToClipboard({
-        plainBody: formatted,
-        senderName: footerOpts.senderName,
-        senderTitle: footerOpts.senderTitle,
-        senderCompany: footerOpts.senderCompany,
-        websiteUrl: footerOpts.websiteUrl,
-        extraLine: footerOpts.extraLine,
-        logoUrl: logoAbsoluteUrl,
-        includeLogoFooter: true,
-      });
-      onToast(
-        richCopied
-          ? `Copied rich email with ${footerOpts.senderName}'s logo footer — paste directly into Gmail!`
-          : 'Copied formatted email to clipboard.'
-      );
-      return;
-    }
-    const combined = subject ? `Subject: ${subject}\n\n${body}` : body;
-    await navigator.clipboard.writeText(combined);
-    onToast('Copied message to clipboard.');
-  }
+  const isEmailChannel = channel === 'email' || channel === 'meeting';
 
   const effectiveContactMethods: OutreachContactMethod[] = [];
   {
@@ -851,10 +842,115 @@ export default function OutreachComposerModal({
     .filter((m) => m.type === 'email')
     .map((m) => m.value.toLowerCase());
 
+  const pendingTypedEmails =
+    newMethodType === 'email' && newMethodValue.trim() ? parseMultipleEmails(newMethodValue) : [];
+  const allCandidateRecipientEmails = Array.from(
+    new Set([...effectiveRecipientEmails, ...pendingTypedEmails])
+  );
+
+  const deliverabilityWarnings = isEmailChannel
+    ? analyzeOutreachDeliverability({
+        recipientEmails: allCandidateRecipientEmails,
+        sentFromEmail,
+        includeLogoFooter,
+      })
+    : [];
+  const highRiskRecipientWarnings = deliverabilityWarnings.filter((w) => w.severity === 'high');
+
+  function handleKeepSingleRecipient() {
+    const preferredEmail =
+      allCandidateRecipientEmails.find((em) => !isRoleInboxEmail(em)) ||
+      allCandidateRecipientEmails[0];
+    if (!preferredEmail) return;
+    if (externalMode) {
+      setRecipientEmail(preferredEmail);
+      setOutreachMethods((prev) => prev.filter((m) => m.type !== 'email'));
+    } else {
+      const matchedContact = companyContacts.find(
+        (c) => c.email?.trim().toLowerCase() === preferredEmail
+      );
+      if (matchedContact) {
+        setContactId(matchedContact.id);
+      } else if (
+        selectedContact?.email &&
+        selectedContact.email.trim().toLowerCase() !== preferredEmail
+      ) {
+        setContactId('');
+      }
+      setOutreachMethods((prev) => {
+        const nonEmails = prev.filter((m) => m.type !== 'email');
+        if (matchedContact) return nonEmails;
+        const matchedMethod = prev.find(
+          (m) => m.type === 'email' && m.value.trim().toLowerCase() === preferredEmail
+        );
+        return matchedMethod
+          ? [matchedMethod, ...nonEmails]
+          : [{ type: 'email', value: preferredEmail }, ...nonEmails];
+      });
+    }
+    if (newMethodType === 'email' && pendingTypedEmails.length > 0) {
+      setNewMethodValue('');
+    }
+    setPendingSendAction(null);
+    onToast(`Trimmed to a single recipient (${preferredEmail}) for 1-to-1 deliverability.`);
+  }
+
+  async function handleCopy(bypassWarning = false) {
+    if (!bypassWarning && isEmailChannel && highRiskRecipientWarnings.length > 0) {
+      setPendingSendAction('copy');
+      return;
+    }
+    setPendingSendAction(null);
+    const footerOpts = getFooterOptions();
+    if (isEmailChannel && includeLogoFooter) {
+      const formatted = formatEmailBody(body, {
+        companyName: activeCompanyName,
+        recipientName: activeRecipientName,
+        channel,
+        ...footerOpts,
+      });
+      const { richCopied } = await copyRichEmailToClipboard({
+        plainBody: formatted,
+        senderName: footerOpts.senderName,
+        senderTitle: footerOpts.senderTitle,
+        senderCompany: footerOpts.senderCompany,
+        websiteUrl: footerOpts.websiteUrl,
+        extraLine: footerOpts.extraLine,
+        logoUrl: logoAbsoluteUrl,
+        includeLogoFooter: true,
+      });
+      onToast(
+        richCopied
+          ? `Copied rich email with ${footerOpts.senderName}'s logo footer — paste directly into Gmail!`
+          : 'Copied formatted email to clipboard.'
+      );
+      return;
+    }
+    const plainBody = isEmailChannel
+      ? formatEmailBody(body, {
+          companyName: activeCompanyName,
+          recipientName: activeRecipientName,
+          channel,
+          ...footerOpts,
+        })
+      : body;
+    if (isEmailChannel && plainBody && plainBody !== body) {
+      setBody(plainBody);
+    }
+    const combined = subject ? `Subject: ${subject}\n\n${plainBody}` : plainBody;
+    await navigator.clipboard.writeText(combined);
+    onToast(
+      isEmailChannel
+        ? 'Copied plain-text email (no logo or links) to clipboard.'
+        : 'Copied message to clipboard.'
+    );
+  }
+
   function toggleOutreachMethod(method: OutreachContactMethod) {
     const val = method.type === 'email' ? method.value.trim().toLowerCase() : method.value.trim();
     if (!val) return;
     const key = `${method.type}:${val.toLowerCase()}`;
+    setPendingSendAction(null);
     setOutreachMethods((prev) => {
       const exists = prev.some((m) => `${m.type}:${m.value.toLowerCase()}` === key);
       if (exists) {
@@ -866,6 +962,7 @@ export default function OutreachComposerModal({
 
   function removeOutreachMethod(method: OutreachContactMethod) {
     const key = `${method.type}:${method.value.toLowerCase()}`;
+    setPendingSendAction(null);
     setOutreachMethods((prev) =>
       prev.filter((m) => `${m.type}:${m.value.toLowerCase()}` !== key)
     );
@@ -889,6 +986,7 @@ export default function OutreachComposerModal({
         onToast('Enter one or more valid email addresses.', true);
         return;
       }
+      setPendingSendAction(null);
       setOutreachMethods((prev) => {
         const next = [...prev];
         for (const em of parsed) {
@@ -913,7 +1011,12 @@ export default function OutreachComposerModal({
     setNewMethodLabel('');
   }
 
-  async function handleOpenGmail() {
+  async function handleOpenGmail(bypassWarning = false) {
+    if (!bypassWarning && isEmailChannel && highRiskRecipientWarnings.length > 0) {
+      setPendingSendAction('gmail');
+      return;
+    }
+    setPendingSendAction(null);
     const to = effectiveRecipientEmails.join(', ');
     const footerOpts = getFooterOptions();
     const formatted = formatEmailBody(body, {
@@ -1565,55 +1668,129 @@ export default function OutreachComposerModal({
 
               {effectiveContactMethods.length > 0 && (
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  {effectiveContactMethods.map((m) => (
-                    <span
-                      key={`${m.type}:${m.value}`}
-                      className={`pill ${
-                        m.type === 'email'
-                          ? 'pill-blue'
-                          : m.type === 'contact_form' || m.type === 'vendor_portal'
-                            ? 'pill-ok'
-                            : ''
-                      }`}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        fontSize: 11.5,
-                        padding: '3px 8px',
-                      }}
-                    >
-                      {m.type === 'email' ? (
-                        <Mail size={11} />
-                      ) : m.type === 'contact_form' || m.type === 'vendor_portal' ? (
-                        <Globe size={11} />
-                      ) : m.type === 'phone' || m.type === 'whatsapp' ? (
-                        <Phone size={11} />
-                      ) : (
-                        <Link2 size={11} />
-                      )}
-                      <span className="mono">{m.value}</span>
-                      {m.label && !m.value.toLowerCase().includes(m.label.toLowerCase()) && (
-                        <span style={{ opacity: 0.78 }}>({m.label})</span>
-                      )}
+                  {effectiveContactMethods.map((m) => {
+                    const isRoleEmail =
+                      isEmailChannel && m.type === 'email' && isRoleInboxEmail(m.value);
+                    return (
+                      <span
+                        key={`${m.type}:${m.value}`}
+                        className={`pill ${
+                          isRoleEmail
+                            ? 'pill-warn'
+                            : m.type === 'email'
+                              ? 'pill-blue'
+                              : m.type === 'contact_form' || m.type === 'vendor_portal'
+                                ? 'pill-ok'
+                                : ''
+                        }`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          fontSize: 11.5,
+                          padding: '3px 8px',
+                        }}
+                        title={
+                          isRoleEmail
+                            ? 'Generic role inbox — higher spam risk for cold outreach'
+                            : undefined
+                        }
+                      >
+                        {isRoleEmail ? (
+                          <AlertTriangle size={11} />
+                        ) : m.type === 'email' ? (
+                          <Mail size={11} />
+                        ) : m.type === 'contact_form' || m.type === 'vendor_portal' ? (
+                          <Globe size={11} />
+                        ) : m.type === 'phone' || m.type === 'whatsapp' ? (
+                          <Phone size={11} />
+                        ) : (
+                          <Link2 size={11} />
+                        )}
+                        <span className="mono">{m.value}</span>
+                        {isRoleEmail && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              textTransform: 'uppercase',
+                              letterSpacing: '0.03em',
+                              opacity: 0.9,
+                            }}
+                          >
+                            role inbox
+                          </span>
+                        )}
+                        {m.label && !m.value.toLowerCase().includes(m.label.toLowerCase()) && (
+                          <span style={{ opacity: 0.78 }}>({m.label})</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeOutreachMethod(m)}
+                          style={{
+                            border: 0,
+                            background: 'none',
+                            padding: 0,
+                            marginLeft: 2,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            opacity: 0.7,
+                          }}
+                          title="Remove from this outreach"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {deliverabilityWarnings.length > 0 && (
+                <div
+                  className={`banner ${
+                    highRiskRecipientWarnings.length > 0 ? 'banner-danger' : 'banner-warn'
+                  }`}
+                  role="alert"
+                  style={{
+                    padding: '10px 12px',
+                    fontSize: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <AlertTriangle size={14} />
+                      Deliverability Warning{deliverabilityWarnings.length > 1 ? 's' : ''}
+                    </strong>
+                    {allCandidateRecipientEmails.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => removeOutreachMethod(m)}
-                        style={{
-                          border: 0,
-                          background: 'none',
-                          padding: 0,
-                          marginLeft: 2,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          opacity: 0.7,
-                        }}
-                        title="Remove from this outreach"
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: 11.5, padding: '3px 9px' }}
+                        onClick={handleKeepSingleRecipient}
                       >
-                        <X size={11} />
+                        Keep 1 recipient only
                       </button>
-                    </span>
-                  ))}
+                    )}
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {deliverabilityWarnings.map((w) => (
+                      <li key={w.id} style={{ lineHeight: 1.45 }}>
+                        <strong>{w.title}:</strong> {w.detail}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
@@ -1935,31 +2112,108 @@ export default function OutreachComposerModal({
                     type="button"
                     className="btn btn-ghost btn-sm"
                     disabled={!body}
-                    onClick={handleCopy}
+                    onClick={() => void handleCopy(false)}
                     title={
-                      (channel === 'email' || channel === 'meeting') && includeLogoFooter
+                      isEmailChannel && includeLogoFooter
                         ? 'Copies rich HTML email with logo & website footer for pasting directly into Gmail'
-                        : 'Copy message to clipboard'
+                        : isEmailChannel
+                          ? 'Copies plain-text email without logo image or website links (best for cold deliverability)'
+                          : 'Copy message to clipboard'
                     }
                   >
                     <Copy size={13} />{' '}
-                    {(channel === 'email' || channel === 'meeting') && includeLogoFooter
-                      ? 'Copy Rich (Logo)'
+                    {isEmailChannel
+                      ? includeLogoFooter
+                        ? 'Copy Rich (Logo)'
+                        : 'Copy Plain Text'
                       : 'Copy'}
                   </button>
-                  {(channel === 'email' || channel === 'meeting') && (
+                  {isEmailChannel && (
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={!body}
-                      onClick={handleOpenGmail}
-                      title="Opens Gmail compose with formatted paragraphs and copies the rich logo signature to your clipboard (Ctrl/Cmd+V in Gmail)"
+                      onClick={() => void handleOpenGmail(false)}
+                      title={
+                        includeLogoFooter
+                          ? 'Opens Gmail compose with formatted paragraphs and copies the rich logo signature to your clipboard (Ctrl/Cmd+V in Gmail)'
+                          : 'Opens Gmail compose with clean plain-text formatting (no HTML logo or links)'
+                      }
                     >
                       <ExternalLink size={13} /> Open in Gmail
                     </button>
                   )}
                 </div>
               </div>
+              {pendingSendAction && highRiskRecipientWarnings.length > 0 && (
+                <div
+                  className="banner banner-danger"
+                  role="alertdialog"
+                  aria-label="Confirm sending despite deliverability warnings"
+                  style={{
+                    padding: '10px 12px',
+                    fontSize: 12,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                    marginBottom: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+                    <AlertTriangle size={14} />
+                    Confirm before {pendingSendAction === 'gmail' ? 'opening Gmail' : 'copying'}:
+                    high spam risk detected
+                  </div>
+                  <ul
+                    style={{
+                      margin: 0,
+                      paddingLeft: 18,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 3,
+                    }}
+                  >
+                    {highRiskRecipientWarnings.map((w) => (
+                      <li key={w.id} style={{ lineHeight: 1.4 }}>
+                        <strong>{w.title}</strong> — {w.detail}
+                      </li>
+                    ))}
+                  </ul>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setPendingSendAction(null)}
+                    >
+                      Go Back &amp; Edit Recipients
+                    </button>
+                    {allCandidateRecipientEmails.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={handleKeepSingleRecipient}
+                      >
+                        Keep 1 Recipient Only
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      onClick={() => {
+                        if (pendingSendAction === 'gmail') {
+                          void handleOpenGmail(true);
+                        } else {
+                          void handleCopy(true);
+                        }
+                      }}
+                    >
+                      {pendingSendAction === 'gmail'
+                        ? 'Open in Gmail Anyway'
+                        : 'Copy Message Anyway'}
+                    </button>
+                  </div>
+                </div>
+              )}
               <textarea
                 className="textarea"
                 style={{ minHeight: 195, lineHeight: 1.6 }}
@@ -1969,60 +2223,76 @@ export default function OutreachComposerModal({
               />
             </div>
 
-            {/* Modifiable Branded Email Footer (for Joshua, teammates, or any other person) */}
-            {(channel === 'email' || channel === 'meeting') && (
+            {/* Modifiable Email Sign-Off & Optional HTML Logo Footer (plain text by default for cold deliverability) */}
+            {isEmailChannel && (
               <div className="email-footer-preview">
                 <div className="email-footer-head">
                   <label className="email-footer-toggle">
                     <input
                       type="checkbox"
                       checked={includeLogoFooter}
-                      onChange={(e) => setIncludeLogoFooter(e.target.checked)}
+                      onChange={(e) => handleToggleLogoFooter(e.target.checked)}
                     />
-                    <span>Include logo &amp; website footer</span>
+                    <span>Include HTML logo &amp; website link footer (warm threads only)</span>
                   </label>
 
-                  {includeLogoFooter && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <select
-                        aria-label="Footer sender persona"
-                        className="select"
-                        style={{ width: 220, padding: '4px 8px', fontSize: 12 }}
-                        value={footerPresetId}
-                        onChange={(e) => applyFooterPreset(e.target.value)}
-                      >
-                        <option value="founder">Founder · Joshua Dela Cruz</option>
-                        <optgroup label="ACES Team Members">
-                          {activeTeam.map((tm) => (
-                            <option key={tm.id} value={`team:${tm.id}`}>
-                              {tm.full_name} ({tm.title || ROLE_LABELS[tm.role]})
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <select
+                      aria-label="Footer sender persona"
+                      className="select"
+                      style={{ width: 220, padding: '4px 8px', fontSize: 12 }}
+                      value={footerPresetId}
+                      onChange={(e) => applyFooterPreset(e.target.value)}
+                    >
+                      <option value="founder">Founder · Joshua Dela Cruz</option>
+                      <optgroup label="ACES Team Members">
+                        {activeTeam.map((tm) => (
+                          <option key={tm.id} value={`team:${tm.id}`}>
+                            {tm.full_name} ({tm.title || ROLE_LABELS[tm.role]})
+                          </option>
+                        ))}
+                      </optgroup>
+                      {customPresets.length > 0 && (
+                        <optgroup label="Saved Custom Footers">
+                          {customPresets.map((p) => (
+                            <option key={p.id} value={`saved:${p.id}`}>
+                              {p.label}
                             </option>
                           ))}
                         </optgroup>
-                        {customPresets.length > 0 && (
-                          <optgroup label="Saved Custom Footers">
-                            {customPresets.map((p) => (
-                              <option key={p.id} value={`saved:${p.id}`}>
-                                {p.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        <option value="custom">+ Custom / Other Person…</option>
-                      </select>
+                      )}
+                      <option value="custom">+ Custom / Other Person…</option>
+                    </select>
 
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => setEditingFooter((v) => !v)}
-                      >
-                        <Pencil size={12} /> {editingFooter ? 'Done Editing' : 'Modify Footer'}
-                      </button>
-                    </div>
-                  )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => setEditingFooter((v) => !v)}
+                    >
+                      <Pencil size={12} />{' '}
+                      {editingFooter
+                        ? 'Done Editing'
+                        : includeLogoFooter
+                          ? 'Modify Footer'
+                          : 'Modify Sign-Off'}
+                    </button>
+                  </div>
                 </div>
 
-                {includeLogoFooter && editingFooter && (
+                {!includeLogoFooter && (
+                  <span className="muted" style={{ fontSize: 11.5, lineHeight: 1.45 }}>
+                    <strong>Plain-text mode (default for cold outreach):</strong> signs off as{' '}
+                    <code>
+                      Best, {footerSenderName || 'ACES Intelligence Team'} ·{' '}
+                      {footerSenderTitle
+                        ? `${footerSenderTitle}, ${footerSenderCompany || 'ACES Intelligence'}`
+                        : footerSenderCompany || 'ACES Intelligence'}
+                    </code>{' '}
+                    with no HTML logo image or links.
+                  </span>
+                )}
+
+                {editingFooter && (
                   <div className="email-footer-editor">
                     <div className="form-grid">
                       <div className="field">
@@ -2061,30 +2331,34 @@ export default function OutreachComposerModal({
                           }}
                         />
                       </div>
-                      <div className="field">
-                        <label>Website URL</label>
-                        <input
-                          className="input"
-                          placeholder="https://acesintelligence.xyz"
-                          value={footerWebsiteUrl}
-                          onChange={(e) => {
-                            setFooterWebsiteUrl(e.target.value);
-                            setFooterPresetId('custom');
-                          }}
-                        />
-                      </div>
-                      <div className="field col-span-2">
-                        <label>Extra Line (optional — email, phone, or calendar link)</label>
-                        <input
-                          className="input"
-                          placeholder="e.g. maria@acesintelligence.xyz · +63 917 000 0000"
-                          value={footerExtraLine}
-                          onChange={(e) => {
-                            setFooterExtraLine(e.target.value);
-                            setFooterPresetId('custom');
-                          }}
-                        />
-                      </div>
+                      {includeLogoFooter && (
+                        <>
+                          <div className="field">
+                            <label>Website URL</label>
+                            <input
+                              className="input"
+                              placeholder="https://acesintelligence.xyz"
+                              value={footerWebsiteUrl}
+                              onChange={(e) => {
+                                setFooterWebsiteUrl(e.target.value);
+                                setFooterPresetId('custom');
+                              }}
+                            />
+                          </div>
+                          <div className="field col-span-2">
+                            <label>Extra Line (optional — email, phone, or calendar link)</label>
+                            <input
+                              className="input"
+                              placeholder="e.g. maria@acesintelligence.xyz · +63 917 000 0000"
+                              value={footerExtraLine}
+                              onChange={(e) => {
+                                setFooterExtraLine(e.target.value);
+                                setFooterPresetId('custom');
+                              }}
+                            />
+                          </div>
+                        </>
+                      )}
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
                       <button
@@ -2100,7 +2374,8 @@ export default function OutreachComposerModal({
                           className="btn btn-primary btn-sm"
                           onClick={handleFormatLocally}
                         >
-                          <Check size={12} /> Apply Footer to Message
+                          <Check size={12} />{' '}
+                          {includeLogoFooter ? 'Apply Footer to Message' : 'Apply Sign-Off'}
                         </button>
                       )}
                     </div>
@@ -2149,7 +2424,7 @@ export default function OutreachComposerModal({
                     <span className="muted" style={{ fontSize: 11.5 }}>
                       <strong>Copy Rich (Logo)</strong> &amp; <strong>Open in Gmail</strong> copy
                       the HTML logo signature — press <code>Ctrl/Cmd+V</code> in Gmail to embed the
-                      logo.
+                      logo. Best saved for warm threads after a reply.
                     </span>
                   </>
                 )}
