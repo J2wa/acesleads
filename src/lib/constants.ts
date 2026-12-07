@@ -506,6 +506,7 @@ export const LEAD_SOURCES = [
   'Hiring Post',
   'Referral',
   'LinkedIn Signal',
+  'X (Twitter)',
   'Instagram',
   'Facebook',
   'Web Scraper',

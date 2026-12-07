@@ -217,6 +217,15 @@ export default function CompaniesView({
   const [oppValue, setOppValue] = useState('25000');
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState('');
+  const [autofilling, setAutofilling] = useState(false);
+  const [autofillErr, setAutofillErr] = useState('');
+  const [autofillMeta, setAutofillMeta] = useState<{
+    filledCount: number;
+    grounded: boolean;
+    liveCrawled: boolean;
+    model: string;
+    citations: Array<{ title: string; url: string }>;
+  } | null>(null);
 
   // Web / Instagram / Facebook Scraper state
   const [scrapePlatform, setScrapePlatform] = useState<ScrapePlatform>('website');
@@ -463,6 +472,206 @@ export default function CompaniesView({
     setOppTitle('');
     setOppValue('25000');
     setFormErr('');
+    setAutofillErr('');
+    setAutofillMeta(null);
+  }
+
+  async function handleAutofillCompany() {
+    const linkCandidate =
+      website.trim() ||
+      xUrl.trim() ||
+      instagramUrl.trim() ||
+      facebookUrl.trim() ||
+      sourceUrl.trim();
+    if (!name.trim() && !linkCandidate) {
+      setAutofillErr('Enter a Company Name or paste a link first, then click AI Autofill.');
+      return;
+    }
+
+    setAutofilling(true);
+    setAutofillErr('');
+    setFormErr('');
+    try {
+      const res = await fetch('/api/ai/autofill-company', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company_name: name.trim() || undefined,
+          url: linkCandidate || undefined,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        autofill?: {
+          name?: string;
+          website?: string;
+          instagram_url?: string;
+          facebook_url?: string;
+          x_url?: string;
+          industry?: string;
+          region?: string;
+          priority?: '' | 'P0' | 'P1' | 'P2';
+          recent_funding?: string;
+          funding_date?: string;
+          source?: string;
+          source_url?: string;
+          source_post_title?: string;
+          source_post_excerpt?: string;
+          source_posted_at?: string;
+          service_fit?: ServiceLine[];
+          fit_tier?: FitTier;
+          buying_signal?: string;
+          proposed_pitch?: string;
+          primary_contact?: {
+            full_name?: string;
+            role?: string;
+            email?: string;
+            linkedin_url?: string;
+            whatsapp?: string;
+          };
+          recommended_opp_title?: string;
+          recommended_opp_value?: number;
+        };
+        citations?: Array<{ title: string; url: string }>;
+        grounded?: boolean;
+        live_crawled?: boolean;
+        model?: string;
+      };
+      if (!res.ok || !json.autofill) {
+        setAutofillErr(json.error || 'AI autofill failed.');
+        return;
+      }
+
+      const af = json.autofill;
+      let filled = 0;
+
+      if (af.name && !name.trim()) {
+        setName(af.name);
+        filled++;
+      }
+      if (af.website) {
+        setWebsite(af.website);
+        filled++;
+      } else if (
+        linkCandidate &&
+        /(?:x\.com|twitter\.com|instagram\.com|instagr\.am|facebook\.com|fb\.com|linkedin\.com)\//i.test(
+          website.trim()
+        )
+      ) {
+        // User pasted a social link into the Link box and no separate official website was found
+        setWebsite('');
+      }
+      if (af.instagram_url) {
+        setInstagramUrl(af.instagram_url);
+        filled++;
+      }
+      if (af.facebook_url) {
+        setFacebookUrl(af.facebook_url);
+        filled++;
+      }
+      if (af.x_url) {
+        setXUrl(af.x_url);
+        filled++;
+      }
+      if (af.industry) {
+        setIndustry(af.industry);
+        filled++;
+      }
+      if (af.region) {
+        setRegion(af.region);
+        filled++;
+      }
+      if (af.priority) {
+        setPriority(af.priority);
+        filled++;
+      }
+      if (af.recent_funding) {
+        setRecentFunding(af.recent_funding);
+        filled++;
+      }
+      if (af.funding_date) {
+        setFundingDate(af.funding_date);
+        filled++;
+      }
+      if (af.source) {
+        setSource(af.source);
+        filled++;
+      }
+      if (af.source_url) {
+        setSourceUrl(af.source_url);
+        filled++;
+      }
+      if (af.source_post_title) {
+        setSourcePostTitle(af.source_post_title);
+        filled++;
+      }
+      if (af.source_post_excerpt) {
+        setSourcePostExcerpt(af.source_post_excerpt);
+        filled++;
+      }
+      if (af.source_posted_at) {
+        setSourcePostedAt(af.source_posted_at);
+        filled++;
+      }
+      if (af.service_fit && af.service_fit.length > 0) {
+        setServiceFit(af.service_fit);
+        filled++;
+      }
+      if (af.fit_tier) {
+        setFitTier(af.fit_tier);
+        filled++;
+      }
+      if (af.buying_signal) {
+        setBuyingSignal(af.buying_signal);
+        filled++;
+      }
+      if (af.proposed_pitch) {
+        setProposedPitch(af.proposed_pitch);
+        filled++;
+      }
+      if (af.primary_contact) {
+        if (af.primary_contact.full_name) {
+          setContactName(af.primary_contact.full_name);
+          filled++;
+        }
+        if (af.primary_contact.role) {
+          setContactRole(af.primary_contact.role);
+          filled++;
+        }
+        if (af.primary_contact.email) {
+          setContactEmail(af.primary_contact.email);
+          filled++;
+        }
+        if (af.primary_contact.linkedin_url) {
+          setContactLinkedin(af.primary_contact.linkedin_url);
+          filled++;
+        }
+        if (af.primary_contact.whatsapp) {
+          setContactWhatsapp(af.primary_contact.whatsapp);
+        }
+      }
+      if (af.recommended_opp_title) {
+        setOppTitle(af.recommended_opp_title);
+      }
+      if (af.recommended_opp_value) {
+        setOppValue(String(af.recommended_opp_value));
+      }
+
+      setAutofillMeta({
+        filledCount: filled,
+        grounded: Boolean(json.grounded),
+        liveCrawled: Boolean(json.live_crawled),
+        model: json.model || 'gemini',
+        citations: json.citations || [],
+      });
+      onToast(
+        `AI Search autofilled ${filled} field${filled === 1 ? '' : 's'} for ${af.name || name || 'company'}. Review & save!`
+      );
+    } catch {
+      setAutofillErr('Network error while running AI Search autofill.');
+    } finally {
+      setAutofilling(false);
+    }
   }
 
   async function handleSaveCompany(e: React.FormEvent) {
@@ -1717,26 +1926,161 @@ export default function CompaniesView({
                   </div>
                 )}
 
+                {/* AI Search Autofill Panel — enter Company Name & Link, click AI Autofill */}
+                <div
+                  style={{
+                    padding: '13px 14px',
+                    borderRadius: 12,
+                    background: 'var(--blue-tint)',
+                    border: '1px solid var(--line-2)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div>
+                      <div className="kicker" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Sparkles size={12} /> AI SEARCH AUTOFILL
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
+                        Enter the company name and website (or X / IG / FB / LinkedIn link), then
+                        click <strong>AI Autofill</strong> to populate the form via live Google
+                        Search.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={
+                        autofilling ||
+                        !hasGeminiKey ||
+                        (!name.trim() &&
+                          !website.trim() &&
+                          !xUrl.trim() &&
+                          !instagramUrl.trim() &&
+                          !facebookUrl.trim() &&
+                          !sourceUrl.trim())
+                      }
+                      onClick={handleAutofillCompany}
+                      title={
+                        hasGeminiKey
+                          ? 'Search the web & crawl the link to autofill all company fields'
+                          : 'Configure a Gemini API key in Team & Settings to enable AI Autofill'
+                      }
+                    >
+                      <Sparkles size={13} />{' '}
+                      {autofilling ? 'Searching & Autofilling…' : 'AI Autofill Form'}
+                    </button>
+                  </div>
+
+                  <div className="form-grid">
+                    <div className="field">
+                      <label>Company Name *</label>
+                      <input
+                        className="input"
+                        required
+                        placeholder="e.g. Cartesia, Prime Intellect, VoxSEA Labs"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Website / Link (Site, X, IG, FB, LinkedIn, or Post URL)</label>
+                      <input
+                        className="input"
+                        placeholder="https://company.ai or https://x.com/..."
+                        value={website}
+                        onChange={(e) => setWebsite(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  {!hasGeminiKey && (
+                    <div className="muted" style={{ fontSize: 11.5 }}>
+                      Add a Gemini API key in <strong>Team &amp; Settings</strong> to enable AI
+                      Search Autofill.
+                    </div>
+                  )}
+
+                  {autofilling && (
+                    <AcesLoader
+                      variant="compact"
+                      title={`AI Search researching ${name.trim() || website.trim()}…`}
+                      estimatedMs={6000}
+                      steps={[
+                        'Crawling link & querying live Google Search…',
+                        'Verifying industry, HQ, funding, social links & contacts…',
+                        'Matching ACES service lines, buying signal & pilot pitch…',
+                      ]}
+                    />
+                  )}
+
+                  {autofillErr && <div className="banner banner-danger">{autofillErr}</div>}
+
+                  {autofillMeta && !autofilling && (
+                    <div
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 9,
+                        background: '#f3fbf7',
+                        border: '1px solid var(--line)',
+                        fontSize: 12,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="pill pill-ok" style={{ fontSize: 11 }}>
+                          Autofilled {autofillMeta.filledCount} fields ✓
+                        </span>
+                        {autofillMeta.grounded && (
+                          <span className="pill pill-blue" style={{ fontSize: 10.5 }}>
+                            Google Search Grounded
+                          </span>
+                        )}
+                        {autofillMeta.liveCrawled && (
+                          <span className="pill" style={{ fontSize: 10.5 }}>
+                            Link Crawled
+                          </span>
+                        )}
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          Review the filled fields below and click <strong>Save Company</strong>.
+                        </span>
+                      </div>
+                      {autofillMeta.citations.length > 0 && (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span className="muted" style={{ fontSize: 11, fontWeight: 600 }}>
+                            Sources:
+                          </span>
+                          {autofillMeta.citations.slice(0, 4).map((c) => (
+                            <a
+                              key={c.url}
+                              href={c.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="pill"
+                              style={{ fontSize: 10.5, color: 'var(--blue)' }}
+                            >
+                              {c.title.slice(0, 34)} ↗
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
                 <div className="form-grid">
-                  <div className="field">
-                    <label>Company Name *</label>
-                    <input
-                      className="input"
-                      required
-                      placeholder="e.g. VoxSEA Labs"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </div>
-                  <div className="field">
-                    <label>Website / Domain</label>
-                    <input
-                      className="input"
-                      placeholder="https://company.ai"
-                      value={website}
-                      onChange={(e) => setWebsite(e.target.value)}
-                    />
-                  </div>
                   <div className="field">
                     <label>Instagram URL</label>
                     <input
