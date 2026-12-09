@@ -49,7 +49,7 @@ interface CommandPaletteProps {
   onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
   onOpenEmployee?: (employeeId: string, tab?: EmployeeDrawerTab) => void;
   onOpenComposer: (companyId?: string, opportunityId?: string) => void;
-  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'company-profile' | 'contacts' | 'inbox' | 'outreach' | 'partners' | 'employees' | 'aces-profile' | 'discovery' | 'templates' | 'settings') => void;
+  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'company-profile' | 'contacts' | 'inbox' | 'outreach' | 'partners' | 'employees' | 'projects' | 'my-resumes' | 'aces-profile' | 'discovery' | 'templates' | 'settings') => void;
 }
 
 function renderIcon(icon: CommandPaletteAction['icon']) {
@@ -177,6 +177,24 @@ export default function CommandPalette({
         badge: 'Talent',
         icon: 'employee',
         run: () => onNavigateTab('employees'),
+      },
+      {
+        id: 'tool-projects-batch',
+        group: 'Tools',
+        title: 'Projects & Batch Resume Generator',
+        subtitle: 'Define ACES project requirements, randomize resume designs/experience, and export PDFs + ZIP',
+        badge: 'Batch AI',
+        icon: 'sparkles',
+        run: () => onNavigateTab('projects'),
+      },
+      {
+        id: 'tool-my-resumes',
+        group: 'Tools',
+        title: 'My Project Resumes & Master Profile',
+        subtitle: 'Maintain your master profile, contact visibility toggles & download finalized resumes',
+        badge: 'Self-Service',
+        icon: 'contact',
+        run: () => onNavigateTab('my-resumes'),
       },
       {
         id: 'tool-aces-profile',

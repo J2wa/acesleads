@@ -1,0 +1,1976 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  Briefcase,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Eye,
+  FileText,
+  FolderKanban,
+  Layers,
+  Pencil,
+  Plus,
+  Printer,
+  RefreshCw,
+  Search,
+  Shuffle,
+  Sparkles,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react';
+import { formatShortDate } from '@/lib/constants';
+import {
+  ACES_PROJECT_CATEGORY_PRESETS,
+  ACES_PROJECT_PRESET_MAP,
+  evaluateResumeFreshness,
+  LANGUAGE_PROFICIENCY_OPTIONS,
+  RESUME_DESIGN_TEMPLATES,
+  RESUME_EXPERIENCE_VARIANTS,
+} from '@/lib/project-resume-engine';
+import { openPdfPreviewTab, openPrintableResume } from '@/lib/resume-pdf';
+import type {
+  AcesProjectCategory,
+  Company,
+  EmployeeRecord,
+  PartnerRecord,
+  ProjectLanguageRequirement,
+  ProjectResumeDraftPreview,
+  ProjectResumeRecord,
+  ResumeBatchRun,
+  ResumeDesignTemplate,
+  ResumeExperienceVariant,
+  ResumeProject,
+} from '@/lib/types';
+
+interface ProjectsViewProps {
+  projects: ResumeProject[];
+  projectResumes: ProjectResumeRecord[];
+  batchRuns: ResumeBatchRun[];
+  employees: EmployeeRecord[];
+  companies: Company[];
+  partners: PartnerRecord[];
+  hasGeminiKey: boolean;
+  initialProjectId?: string;
+  onCreateProject: (payload: Record<string, unknown>) => Promise<ResumeProject>;
+  onUpdateProject: (id: string, patch: Record<string, unknown>) => Promise<ResumeProject>;
+  onDeleteProject: (id: string) => Promise<void>;
+  onOpenEmployee: (employeeId: string) => void;
+  onRefreshWorkspace: () => Promise<void>;
+  onToast: (msg: string, isError?: boolean) => void;
+}
+
+const STATUS_BADGE: Record<ResumeProject['status'], { label: string; cls: string }> = {
+  active: { label: 'Active', cls: 'pill-ok' },
+  staffing: { label: 'Staffing', cls: 'pill-blue' },
+  scoping: { label: 'Scoping', cls: 'pill-warn' },
+  completed: { label: 'Completed', cls: 'pill-muted' },
+  archived: { label: 'Archived', cls: 'pill-muted' },
+};
+
+function parseListInput(raw: string): string[] {
+  return (raw || '')
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseLineInput(raw: string): string[] {
+  return (raw || '')
+    .split(/\n+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+export default function ProjectsView({
+  projects,
+  projectResumes,
+  batchRuns,
+  employees,
+  companies,
+  partners,
+  hasGeminiKey,
+  initialProjectId,
+  onCreateProject,
+  onUpdateProject,
+  onDeleteProject,
+  onOpenEmployee,
+  onRefreshWorkspace,
+  onToast,
+}: ProjectsViewProps) {
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(
+    initialProjectId || projects[0]?.id || ''
+  );
+  const [projectSearch, setProjectSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
+
+  // Create/Edit Project Modal State
+  const [projectModalMode, setProjectModalMode] = useState<'closed' | 'create' | 'edit'>('closed');
+  const [pName, setPName] = useState('');
+  const [pCategory, setPCategory] = useState<AcesProjectCategory>('cmos_speech_eval');
+  const [pTargetRole, setPTargetRole] = useState('');
+  const [pStatus, setPStatus] = useState<ResumeProject['status']>('active');
+  const [pClientName, setPClientName] = useState('');
+  const [pCompanyId, setPCompanyId] = useState('');
+  const [pPartnerId, setPPartnerId] = useState('');
+  const [pDescription, setPDescription] = useState('');
+  const [pResponsibilities, setPResponsibilities] = useState('');
+  const [pReqSkills, setPReqSkills] = useState('');
+  const [pPrefSkills, setPPrefSkills] = useState('');
+  const [pReqTools, setPReqTools] = useState('');
+  const [pQualifications, setPQualifications] = useState('');
+  const [pLanguages, setPLanguages] = useState<ProjectLanguageRequirement[]>([]);
+  const [pAllowTransferable, setPAllowTransferable] = useState(true);
+  const [savingProject, setSavingProject] = useState(false);
+
+  // Batch Resume Generator Modal State
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [batchStep, setBatchStep] = useState<'select' | 'preview' | 'results'>('select');
+  const [empSearch, setEmpSearch] = useState('');
+  const [empDomainFilter, setEmpDomainFilter] = useState('all');
+  const [empAvailFilter, setEmpAvailFilter] = useState('all');
+  const [empLangFilter, setEmpLangFilter] = useState('all');
+  const [empHistoryFilter, setEmpHistoryFilter] = useState<'all' | 'confirmed_work' | 'stale_only'>('all');
+  const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
+  const [randomizeDesign, setRandomizeDesign] = useState(true);
+  const [randomizeExperience, setRandomizeExperience] = useState(true);
+  const [defaultDesign, setDefaultDesign] = useState<ResumeDesignTemplate>('cobalt_executive');
+  const [useAiPolish, setUseAiPolish] = useState(false);
+  const [previewSeed, setPreviewSeed] = useState<number>(101);
+  const [buildingPreview, setBuildingPreview] = useState(false);
+  const [previews, setPreviews] = useState<ProjectResumeDraftPreview[]>([]);
+  const [editingDraftEmpId, setEditingDraftEmpId] = useState<string | null>(null);
+  const [generatingBatch, setGeneratingBatch] = useState(false);
+  const [latestBatchRun, setLatestBatchRun] = useState<ResumeBatchRun | null>(null);
+
+  // History expand state
+  const [expandedEmpHistory, setExpandedEmpHistory] = useState<Record<string, boolean>>({});
+
+  const filteredProjects = useMemo(() => {
+    const q = projectSearch.trim().toLowerCase();
+    return projects.filter((p) => {
+      if (categoryFilter !== 'all' && p.project_category !== categoryFilter) return false;
+      if (q) {
+        const hay = `${p.name} ${p.target_role} ${p.client_name || ''} ${p.required_skills.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [projects, projectSearch, categoryFilter]);
+
+  const activeProject = useMemo(
+    () =>
+      projects.find((p) => p.id === selectedProjectId) ||
+      filteredProjects[0] ||
+      projects[0] ||
+      null,
+    [projects, filteredProjects, selectedProjectId]
+  );
+
+  const empMap = useMemo(() => new Map(employees.map((e) => [e.id, e])), [employees]);
+  const projMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+  const stats = useMemo(() => {
+    const activeCount = projects.filter((p) => p.status === 'active' || p.status === 'staffing').length;
+    let flaggedCount = 0;
+    const latestMap = new Map<string, ProjectResumeRecord>();
+    for (const r of projectResumes) {
+      const key = `${r.project_id}::${r.employee_id}`;
+      const existing = latestMap.get(key);
+      if (!existing || r.version > existing.version) {
+        latestMap.set(key, r);
+      }
+    }
+    for (const r of latestMap.values()) {
+      const fresh = evaluateResumeFreshness(
+        r,
+        empMap.get(r.employee_id),
+        projMap.get(r.project_id)
+      );
+      if (fresh.needs_regeneration) flaggedCount++;
+    }
+    return {
+      totalProjects: projects.length,
+      activeCount,
+      totalResumes: projectResumes.length,
+      flaggedCount,
+    };
+  }, [projects, projectResumes, empMap, projMap]);
+
+  const projectResumesForActive = useMemo(() => {
+    if (!activeProject) return [];
+    return projectResumes
+      .filter((r) => r.project_id === activeProject.id)
+      .sort((a, b) => b.version - a.version || b.generated_at.localeCompare(a.generated_at));
+  }, [activeProject, projectResumes]);
+
+  const groupedActiveResumes = useMemo(() => {
+    const byEmp = new Map<string, ProjectResumeRecord[]>();
+    for (const r of projectResumesForActive) {
+      const list = byEmp.get(r.employee_id) || [];
+      list.push(r);
+      byEmp.set(r.employee_id, list);
+    }
+    return Array.from(byEmp.entries()).map(([employeeId, versions]) => {
+      const sorted = [...versions].sort(
+        (a, b) => b.version - a.version || b.generated_at.localeCompare(a.generated_at)
+      );
+      const latest = sorted[0];
+      const emp = empMap.get(employeeId) || null;
+      const freshness = evaluateResumeFreshness(latest, emp, activeProject);
+      return {
+        employeeId,
+        employee: emp,
+        latest,
+        olderVersions: sorted.slice(1),
+        freshness,
+      };
+    });
+  }, [projectResumesForActive, empMap, activeProject]);
+
+  const batchRunsForActive = useMemo(() => {
+    if (!activeProject) return [];
+    return batchRuns.filter((b) => b.project_id === activeProject.id);
+  }, [activeProject, batchRuns]);
+
+  const availableDomains = useMemo(
+    () =>
+      Array.from(new Set(employees.map((e) => e.domain.trim()).filter(Boolean))).sort((a, b) =>
+        a.localeCompare(b)
+      ),
+    [employees]
+  );
+
+  const availableLanguages = useMemo(
+    () =>
+      Array.from(
+        new Set(employees.flatMap((e) => (e.languages || []).map((l) => l.language.trim())).filter(Boolean))
+      ).sort((a, b) => a.localeCompare(b)),
+    [employees]
+  );
+
+  const filteredBatchEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    const staleEmpSet = new Set(
+      groupedActiveResumes.filter((g) => g.freshness.needs_regeneration).map((g) => g.employeeId)
+    );
+    return employees.filter((emp) => {
+      if (empDomainFilter !== 'all' && emp.domain.trim() !== empDomainFilter) return false;
+      if (empAvailFilter !== 'all' && emp.availability !== empAvailFilter) return false;
+      if (
+        empLangFilter !== 'all' &&
+        !(emp.languages || []).some((l) => l.language.toLowerCase() === empLangFilter.toLowerCase())
+      ) {
+        return false;
+      }
+      if (
+        empHistoryFilter === 'confirmed_work' &&
+        (emp.work_experiences || []).filter((w) => w.confirmed !== false).length === 0
+      ) {
+        return false;
+      }
+      if (empHistoryFilter === 'stale_only' && !staleEmpSet.has(emp.id)) {
+        return false;
+      }
+      if (q) {
+        const hay = [
+          emp.full_name,
+          emp.preferred_resume_name,
+          emp.email,
+          emp.domain,
+          emp.role_title,
+          emp.skills.join(' '),
+          emp.tools.join(' '),
+          (emp.languages || []).map((l) => `${l.language} ${l.proficiency}`).join(' '),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    employees,
+    empSearch,
+    empDomainFilter,
+    empAvailFilter,
+    empLangFilter,
+    empHistoryFilter,
+    groupedActiveResumes,
+  ]);
+
+  function openCreateProjectModal() {
+    const preset = ACES_PROJECT_PRESET_MAP.cmos_speech_eval;
+    setProjectModalMode('create');
+    setPName('');
+    setPCategory(preset.id);
+    setPTargetRole(preset.default_target_role);
+    setPStatus('active');
+    setPClientName('');
+    setPCompanyId('');
+    setPPartnerId('');
+    setPDescription(preset.description);
+    setPResponsibilities(preset.default_responsibilities.join('\n'));
+    setPReqSkills(preset.default_required_skills.join(', '));
+    setPPrefSkills('');
+    setPReqTools(preset.default_required_tools.join(', '));
+    setPQualifications(preset.default_qualifications.join('\n'));
+    setPLanguages([{ language: 'English', min_proficiency: 'Fluent (C2)' }]);
+    setPAllowTransferable(true);
+  }
+
+  function openEditProjectModal(proj: ResumeProject) {
+    setProjectModalMode('edit');
+    setPName(proj.name);
+    setPCategory(proj.project_category);
+    setPTargetRole(proj.target_role);
+    setPStatus(proj.status);
+    setPClientName(proj.client_name || '');
+    setPCompanyId(proj.client_company_id || '');
+    setPPartnerId(proj.partner_id || '');
+    setPDescription(proj.description);
+    setPResponsibilities(proj.responsibilities.join('\n'));
+    setPReqSkills(proj.required_skills.join(', '));
+    setPPrefSkills(proj.preferred_skills.join(', '));
+    setPReqTools(proj.required_tools.join(', '));
+    setPQualifications(proj.relevant_qualifications.join('\n'));
+    setPLanguages(proj.required_languages.length > 0 ? proj.required_languages : []);
+    setPAllowTransferable(proj.allow_transferable);
+  }
+
+  function applyCategoryPreset(cat: AcesProjectCategory) {
+    setPCategory(cat);
+    const preset = ACES_PROJECT_PRESET_MAP[cat] || ACES_PROJECT_PRESET_MAP.custom;
+    setPTargetRole(preset.default_target_role);
+    setPDescription(preset.description);
+    setPResponsibilities(preset.default_responsibilities.join('\n'));
+    setPReqSkills(preset.default_required_skills.join(', '));
+    setPReqTools(preset.default_required_tools.join(', '));
+    setPQualifications(preset.default_qualifications.join('\n'));
+  }
+
+  async function handleSaveProject(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pName.trim() || !pTargetRole.trim()) {
+      onToast('Project name and target role are required.', true);
+      return;
+    }
+    setSavingProject(true);
+    try {
+      const payload = {
+        name: pName.trim(),
+        project_category: pCategory,
+        target_role: pTargetRole.trim(),
+        status: pStatus,
+        client_name: pClientName.trim(),
+        client_company_id: pCompanyId || null,
+        partner_id: pPartnerId || null,
+        description: pDescription.trim(),
+        responsibilities: parseLineInput(pResponsibilities),
+        required_skills: parseListInput(pReqSkills),
+        preferred_skills: parseListInput(pPrefSkills),
+        required_tools: parseListInput(pReqTools),
+        relevant_qualifications: parseLineInput(pQualifications),
+        required_languages: pLanguages.filter((l) => l.language.trim()),
+        allow_transferable: pAllowTransferable,
+      };
+      if (projectModalMode === 'create') {
+        const created = await onCreateProject(payload);
+        setSelectedProjectId(created.id);
+        onToast(`Created ACES project "${created.name}".`);
+      } else if (projectModalMode === 'edit' && activeProject) {
+        await onUpdateProject(activeProject.id, payload);
+        onToast(`Updated "${payload.name}" requirements (affected resumes flagged for regeneration).`);
+      }
+      setProjectModalMode('closed');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save project.', true);
+    } finally {
+      setSavingProject(false);
+    }
+  }
+
+  function openBatchModal(preselectedIds?: string[]) {
+    if (!activeProject) return;
+    const initialIds =
+      preselectedIds && preselectedIds.length > 0
+        ? preselectedIds
+        : activeProject.assigned_employee_ids.length > 0
+          ? activeProject.assigned_employee_ids.filter((id) => empMap.has(id))
+          : [];
+    setSelectedEmpIds(initialIds);
+    setPreviews([]);
+    setLatestBatchRun(null);
+    setEditingDraftEmpId(null);
+    setBatchStep('select');
+    setBatchModalOpen(true);
+  }
+
+  function toggleEmpSelection(id: string) {
+    setSelectedEmpIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function selectAllMatchingFilter() {
+    const filteredIds = filteredBatchEmployees.map((e) => e.id);
+    setSelectedEmpIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
+  }
+
+  async function runPreview(customSeed?: number) {
+    if (!activeProject) return;
+    if (selectedEmpIds.length === 0) {
+      onToast('Select at least one employee first.', true);
+      return;
+    }
+    const seedToUse = customSeed ?? previewSeed;
+    setBuildingPreview(true);
+    try {
+      const res = await fetch(`/api/projects/${activeProject.id}/resumes/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employee_ids: selectedEmpIds,
+          randomize_design: randomizeDesign,
+          randomize_experience: randomizeExperience,
+          default_design: defaultDesign,
+          seed: seedToUse,
+          use_ai_polish: useAiPolish,
+        }),
+      });
+      const json = (await res.json()) as {
+        previews?: ProjectResumeDraftPreview[];
+        error?: string;
+      };
+      if (!res.ok || !json.previews) {
+        throw new Error(json.error || `Preview failed (HTTP ${res.status})`);
+      }
+      setPreviews(json.previews);
+      setEditingDraftEmpId(null);
+      setBatchStep('preview');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Preview generation failed.', true);
+    } finally {
+      setBuildingPreview(false);
+    }
+  }
+
+  async function handleGenerateBatch() {
+    if (!activeProject || previews.length === 0) return;
+    setGeneratingBatch(true);
+    try {
+      const res = await fetch(`/api/projects/${activeProject.id}/resumes/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          drafts: previews,
+          randomize_design: randomizeDesign,
+          randomize_experience: randomizeExperience,
+          default_design: defaultDesign,
+          seed: previewSeed,
+        }),
+      });
+      const json = (await res.json()) as {
+        batchRun?: ResumeBatchRun;
+        error?: string;
+      };
+      if (!res.ok || !json.batchRun) {
+        throw new Error(json.error || `Batch generation failed (HTTP ${res.status})`);
+      }
+      setLatestBatchRun(json.batchRun);
+      setBatchStep('results');
+      await onRefreshWorkspace();
+      onToast(
+        `Batch complete: ${json.batchRun.succeeded_count} PDF(s) finalized${
+          json.batchRun.failed_count > 0 ? `, ${json.batchRun.failed_count} failed` : ''
+        }.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Batch generation failed.', true);
+    } finally {
+      setGeneratingBatch(false);
+    }
+  }
+
+  async function handleRetryFailed(batchRun: ResumeBatchRun) {
+    if (!activeProject) return;
+    setGeneratingBatch(true);
+    try {
+      const res = await fetch(`/api/projects/${activeProject.id}/resumes/batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          retry_batch_id: batchRun.id,
+          randomize_design: randomizeDesign,
+          randomize_experience: randomizeExperience,
+          default_design: defaultDesign,
+          seed: previewSeed + 1,
+        }),
+      });
+      const json = (await res.json()) as { batchRun?: ResumeBatchRun; error?: string };
+      if (!res.ok || !json.batchRun) {
+        throw new Error(json.error || 'Retry failed.');
+      }
+      setLatestBatchRun(json.batchRun);
+      await onRefreshWorkspace();
+      onToast(
+        `Retry finished: ${json.batchRun.succeeded_count} succeeded, ${json.batchRun.failed_count} failed.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Retry failed.', true);
+    } finally {
+      setGeneratingBatch(false);
+    }
+  }
+
+  function updateDraftField(
+    empId: string,
+    patch: Partial<Pick<ProjectResumeDraftPreview, 'headline' | 'tailored_summary' | 'resume_markdown' | 'design_template' | 'experience_variant'>>
+  ) {
+    setPreviews((prev) =>
+      prev.map((d) => (d.employee_id === empId ? { ...d, ...patch } : d))
+    );
+  }
+
+  return (
+    <div>
+      {/* Header */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          gap: 14,
+          flexWrap: 'wrap',
+          marginBottom: 16,
+        }}
+      >
+        <div>
+          <p className="kicker">
+            <span className="kicker-muted">ADMIN PROJECT STAFFING /</span> PROJECTS &amp; BATCH RESUMES
+          </p>
+          <h2 style={{ margin: '6px 0 4px', fontSize: 26, letterSpacing: '-0.03em', color: 'var(--ink)' }}>
+            Project requirements &amp; <span className="serif">batch resume studio.</span>
+          </h2>
+          <p style={{ margin: 0, fontSize: 13.5, color: 'var(--muted)' }}>
+            Define target roles, skills, tools &amp; languages per ACES project — then select
+            employees, randomize visual designs or experience framing, preview &amp; edit drafts, and
+            export individual PDFs or full batch ZIPs.
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={openCreateProjectModal}
+          >
+            <Plus size={14} /> New Project
+          </button>
+          {activeProject && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => openBatchModal()}
+            >
+              <Layers size={15} /> Generate Resumes
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <section className="kpi-grid-4" style={{ marginBottom: 16 }}>
+        <div className="kpi-card">
+          <div className="kpi-label">ACES Projects</div>
+          <div className="kpi-value mono">{stats.totalProjects}</div>
+          <div className="kpi-sub">{stats.activeCount} active or staffing</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Talent Pool Indexed</div>
+          <div className="kpi-value mono">{employees.length}</div>
+          <div className="kpi-sub">
+            {employees.filter((e) => (e.work_experiences || []).length > 0).length} with structured history
+          </div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Finalized Resumes</div>
+          <div className="kpi-value mono" style={{ color: 'var(--ok)' }}>
+            {stats.totalResumes}
+          </div>
+          <div className="kpi-sub">Versioned copies stored</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Needs Regeneration</div>
+          <div
+            className="kpi-value mono"
+            style={{ color: stats.flaggedCount > 0 ? 'var(--warn)' : 'var(--ok)' }}
+          >
+            {stats.flaggedCount}
+          </div>
+          <div className="kpi-sub">
+            {stats.flaggedCount > 0
+              ? 'Profile or project updated since export'
+              : 'All latest resumes up to date'}
+          </div>
+        </div>
+      </section>
+
+      {/* Main Two-Column Project Layout */}
+      <div className="projects-layout-grid">
+        {/* Left Rail: Projects List */}
+        <aside className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="kicker">PROJECTS ({filteredProjects.length})</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={openCreateProjectModal}
+            >
+              <Plus size={13} /> Add
+            </button>
+          </div>
+
+          <div className="search-input-wrap">
+            <Search size={14} className="search-icon" />
+            <input
+              className="input"
+              style={{ paddingLeft: 32 }}
+              placeholder="Filter projects..."
+              value={projectSearch}
+              onChange={(e) => setProjectSearch(e.target.value)}
+            />
+          </div>
+
+          <select
+            className="select"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="all">All ACES Project Types</option>
+            {ACES_PROJECT_CATEGORY_PRESETS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {filteredProjects.map((proj) => {
+              const isSelected = activeProject?.id === proj.id;
+              const badge = STATUS_BADGE[proj.status] || STATUS_BADGE.active;
+              const count = projectResumes.filter((r) => r.project_id === proj.id).length;
+              return (
+                <button
+                  key={proj.id}
+                  type="button"
+                  className={`project-list-item ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedProjectId(proj.id)}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5, textAlign: 'left', color: 'var(--ink)' }}>
+                      {proj.name}
+                    </strong>
+                    <span className={`pill ${badge.cls}`}>{badge.label}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', textAlign: 'left' }}>
+                    {proj.target_role}
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--muted-2)' }}>
+                    <span>{ACES_PROJECT_PRESET_MAP[proj.project_category]?.label || 'Custom'}</span>
+                    <span>{count} resumes</span>
+                  </div>
+                </button>
+              );
+            })}
+            {filteredProjects.length === 0 && (
+              <div className="empty-state" style={{ padding: 18 }}>
+                <p style={{ margin: 0, fontSize: 12.5 }}>No matching projects.</p>
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Right Detail Panel */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {activeProject ? (
+            <>
+              {/* Project Requirements Card */}
+              <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="pill pill-blue">
+                        {ACES_PROJECT_PRESET_MAP[activeProject.project_category]?.label || 'Custom'}
+                      </span>
+                      <span className={`pill ${(STATUS_BADGE[activeProject.status] || STATUS_BADGE.active).cls}`}>
+                        {(STATUS_BADGE[activeProject.status] || STATUS_BADGE.active).label}
+                      </span>
+                      {activeProject.allow_transferable && (
+                        <span className="pill pill-ok">Transferable Candidates Allowed</span>
+                      )}
+                    </div>
+                    <h3 style={{ margin: '8px 0 4px', fontSize: 20, color: 'var(--ink)' }}>
+                      {activeProject.name}
+                    </h3>
+                    <div style={{ fontSize: 13, color: 'var(--ink)', fontWeight: 600 }}>
+                      Target Role: <span style={{ color: 'var(--blue)' }}>{activeProject.target_role}</span>
+                      {activeProject.client_name ? (
+                        <span style={{ color: 'var(--muted)', fontWeight: 400 }}>
+                          {' '}
+                          · {activeProject.client_name}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => openEditProjectModal(activeProject)}
+                    >
+                      <Pencil size={13} /> Edit Requirements
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => openBatchModal()}
+                    >
+                      <Layers size={14} /> Generate Resumes
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--danger)' }}
+                      onClick={async () => {
+                        if (!confirm(`Delete project "${activeProject.name}"? Finalized resume copies remain archived.`)) {
+                          return;
+                        }
+                        await onDeleteProject(activeProject.id);
+                        onToast(`Deleted project "${activeProject.name}".`);
+                      }}
+                      title="Delete project"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {activeProject.description && (
+                  <p style={{ margin: 0, fontSize: 13, color: 'var(--ink)', lineHeight: 1.5 }}>
+                    {activeProject.description}
+                  </p>
+                )}
+
+                <div className="project-req-grid">
+                  <div className="project-req-box">
+                    <span className="kicker">REQUIRED SKILLS</span>
+                    <div className="chip-group" style={{ marginTop: 6 }}>
+                      {activeProject.required_skills.length > 0 ? (
+                        activeProject.required_skills.map((s) => (
+                          <span key={s} className="pill pill-blue">{s}</span>
+                        ))
+                      ) : (
+                        <span style={{ fontSize: 12, color: 'var(--muted)' }}>None specified</span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="project-req-box">
+                    <span className="kicker">REQUIRED LANGUAGES &amp; TOOLS</span>
+                    <div className="chip-group" style={{ marginTop: 6 }}>
+                      {activeProject.required_languages.map((l) => (
+                        <span key={`${l.language}-${l.min_proficiency}`} className="pill pill-ok">
+                          {l.language} ({l.min_proficiency})
+                        </span>
+                      ))}
+                      {activeProject.required_tools.map((t) => (
+                        <span key={t} className="pill pill-muted">Tool: {t}</span>
+                      ))}
+                      {activeProject.required_languages.length === 0 &&
+                        activeProject.required_tools.length === 0 && (
+                          <span style={{ fontSize: 12, color: 'var(--muted)' }}>None specified</span>
+                        )}
+                    </div>
+                  </div>
+                </div>
+
+                {(activeProject.responsibilities.length > 0 ||
+                  activeProject.relevant_qualifications.length > 0) && (
+                  <div className="project-req-grid">
+                    {activeProject.responsibilities.length > 0 && (
+                      <div className="project-req-box">
+                        <span className="kicker">KEY RESPONSIBILITIES</span>
+                        <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink)' }}>
+                          {activeProject.responsibilities.map((r, idx) => (
+                            <li key={idx} style={{ marginBottom: 3 }}>{r}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {activeProject.relevant_qualifications.length > 0 && (
+                      <div className="project-req-box">
+                        <span className="kicker">RELEVANT QUALIFICATIONS</span>
+                        <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12.5, color: 'var(--ink)' }}>
+                          {activeProject.relevant_qualifications.map((q, idx) => (
+                            <li key={idx} style={{ marginBottom: 3 }}>{q}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ fontSize: 11.5, color: 'var(--muted-2)' }}>
+                  Requirements updated: {formatShortDate(activeProject.requirements_updated_at)}
+                </div>
+              </section>
+
+              {/* Finalized Project Resumes Section */}
+              <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <div>
+                    <span className="kicker">FINALIZED PROJECT RESUMES ({groupedActiveResumes.length} SPECIALISTS)</span>
+                    <h4 style={{ margin: '2px 0 0', fontSize: 16 }}>
+                      Ready-to-Download Resumes &amp; Version History
+                    </h4>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {groupedActiveResumes.length > 0 && (
+                      <a
+                        className="btn btn-secondary btn-sm"
+                        href={`/api/projects/${activeProject.id}/resumes/zip`}
+                        download
+                      >
+                        <Archive size={14} /> Download Latest Batch ZIP
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => openBatchModal()}
+                    >
+                      <Plus size={14} /> New Batch Run
+                    </button>
+                  </div>
+                </div>
+
+                {groupedActiveResumes.length === 0 ? (
+                  <div className="empty-state" style={{ padding: 24 }}>
+                    <FolderKanban size={24} style={{ color: 'var(--muted-2)', marginBottom: 6 }} />
+                    <p style={{ margin: '0 0 8px', fontWeight: 600 }}>
+                      No project resumes generated for {activeProject.name} yet.
+                    </p>
+                    <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--muted)' }}>
+                      Click &ldquo;Generate Resumes&rdquo; to select employees, preview tailored drafts,
+                      optionally randomize layouts/experience, and export PDFs + ZIP.
+                    </p>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => openBatchModal()}
+                    >
+                      <Layers size={14} /> Generate Resumes
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {groupedActiveResumes.map(({ employeeId, latest, olderVersions, freshness }) => {
+                      const isExpanded = Boolean(expandedEmpHistory[employeeId]);
+                      const designMeta = RESUME_DESIGN_TEMPLATES.find((t) => t.id === latest.design_template);
+                      return (
+                        <div key={employeeId} className="project-resume-card">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: 14.5, color: 'var(--ink)' }}>
+                                  {latest.preferred_resume_name}
+                                </strong>
+                                <span className="pill pill-blue mono">v{latest.version}</span>
+                                <span className={`pill ${latest.match_type === 'direct' ? 'pill-ok' : 'pill-warn'}`}>
+                                  {latest.match_type === 'direct' ? 'Direct Fit' : 'Transferable Fit'} · {latest.match_score}%
+                                </span>
+                                {designMeta && (
+                                  <span className="pill pill-muted">{designMeta.label}</span>
+                                )}
+                                {freshness.needs_regeneration && (
+                                  <span className="pill pill-warn" title={freshness.reasons.join(' ')}>
+                                    <AlertTriangle size={11} /> Needs Regeneration
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
+                                <strong>{latest.target_role_label}</strong> · File:{' '}
+                                <span className="mono">{latest.filename}</span> · Generated{' '}
+                                {formatShortDate(latest.generated_at)}
+                              </div>
+                              {freshness.needs_regeneration && (
+                                <div style={{ fontSize: 11.5, color: 'var(--warn)', marginTop: 4 }}>
+                                  {freshness.reasons.join(' ')}
+                                </div>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              <a
+                                className="btn btn-primary btn-sm"
+                                href={`/api/project-resumes/${latest.id}/pdf`}
+                                download={latest.filename}
+                              >
+                                <Download size={13} /> PDF
+                              </a>
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`/project-resumes/${latest.id}/preview`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <Eye size={13} /> Preview Page
+                              </a>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() =>
+                                  openPrintableResume({
+                                    fullName: latest.preferred_resume_name,
+                                    headline: latest.headline,
+                                    targetRoleLabel: latest.target_role_label,
+                                    email: latest.visible_contact?.email,
+                                    phone: latest.visible_contact?.phone,
+                                    location: latest.visible_contact?.location,
+                                    linkedinUrl: latest.visible_contact?.linkedin_url,
+                                    portfolioUrl: latest.visible_contact?.portfolio_url,
+                                    projectLabel: latest.project_name,
+                                    resumeMarkdown: latest.resume_markdown,
+                                    designTemplate: latest.design_template,
+                                  })
+                                }
+                              >
+                                <Printer size={13} /> Print
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() => openBatchModal([employeeId])}
+                                title="Generate a fresh updated version for this employee"
+                              >
+                                <RefreshCw size={13} /> Regenerate
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => onOpenEmployee(employeeId)}
+                              >
+                                Master Profile
+                              </button>
+                            </div>
+                          </div>
+
+                          {olderVersions.length > 0 && (
+                            <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--line)' }}>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ padding: '2px 6px', fontSize: 11.5 }}
+                                onClick={() =>
+                                  setExpandedEmpHistory((prev) => ({
+                                    ...prev,
+                                    [employeeId]: !isExpanded,
+                                  }))
+                                }
+                              >
+                                {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                Previous finalized copies ({olderVersions.length})
+                              </button>
+                              {isExpanded && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
+                                  {olderVersions.map((old) => (
+                                    <div
+                                      key={old.id}
+                                      style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        gap: 8,
+                                        padding: '6px 10px',
+                                        borderRadius: 8,
+                                        background: 'var(--bg)',
+                                        fontSize: 12,
+                                      }}
+                                    >
+                                      <span>
+                                        <strong className="mono">v{old.version}</strong> ·{' '}
+                                        {formatShortDate(old.generated_at)} ·{' '}
+                                        <span className="mono">{old.filename}</span>
+                                      </span>
+                                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        <a
+                                          className="btn btn-ghost btn-sm"
+                                          href={`/project-resumes/${old.id}/preview`}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                        >
+                                          <Eye size={12} /> Preview
+                                        </a>
+                                        <a
+                                          className="btn btn-secondary btn-sm"
+                                          href={`/api/project-resumes/${old.id}/pdf`}
+                                          download={old.filename}
+                                        >
+                                          <Download size={12} /> Download v{old.version}
+                                        </a>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Recent Batch Runs for Failed Retry & Archive Download */}
+              {batchRunsForActive.length > 0 && (
+                <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <span className="kicker">RECENT BATCH GENERATION RUNS</span>
+                  {batchRunsForActive.slice(0, 5).map((run) => (
+                    <div
+                      key={run.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                        padding: '10px 12px',
+                        border: '1px solid var(--line)',
+                        borderRadius: 10,
+                      }}
+                    >
+                      <div style={{ fontSize: 12.5 }}>
+                        <strong>{formatShortDate(run.created_at)}</strong> · {run.succeeded_count}/
+                        {run.total_count} succeeded
+                        {run.failed_count > 0 && (
+                          <span className="pill pill-danger" style={{ marginLeft: 8 }}>
+                            {run.failed_count} failed
+                          </span>
+                        )}
+                        {(run.randomize_design || run.randomize_experience) && (
+                          <span className="pill pill-muted" style={{ marginLeft: 6 }}>
+                            Randomized{' '}
+                            {[
+                              run.randomize_design ? 'Design' : '',
+                              run.randomize_experience ? 'Experience' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' + ')}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        {run.succeeded_count > 0 && (
+                          <a
+                            className="btn btn-secondary btn-sm"
+                            href={`/api/projects/${activeProject.id}/resumes/zip?batchId=${run.id}`}
+                            download
+                          >
+                            <Archive size={13} /> Batch ZIP
+                          </a>
+                        )}
+                        {run.failed_count > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={generatingBatch}
+                            onClick={() => handleRetryFailed(run)}
+                          >
+                            <RefreshCw size={13} /> Retry Failed ({run.failed_count})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </>
+          ) : (
+            <div className="card card-pad empty-state">
+              <Briefcase size={28} style={{ color: 'var(--muted-2)', marginBottom: 8 }} />
+              <p style={{ margin: '0 0 10px' }}>Create your first ACES project to begin batch resume generation.</p>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openCreateProjectModal}>
+                <Plus size={14} /> New Project
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ==================== MODAL: CREATE / EDIT PROJECT ==================== */}
+      {projectModalMode !== 'closed' && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Project Requirements">
+          <div className="modal modal-wide" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
+            <div className="modal-head">
+              <div>
+                <span className="kicker">ACES PROJECT REQUIREMENTS</span>
+                <h3 style={{ margin: '2px 0 0' }}>
+                  {projectModalMode === 'create' ? 'New Project Profile' : `Edit ${activeProject?.name}`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setProjectModalMode('closed')}
+                aria-label="Close modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProject} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="grid-2">
+                <div className="field">
+                  <label className="label">Project Name *</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder="e.g. CMOS Speech Evaluation Q1"
+                    value={pName}
+                    onChange={(e) => setPName(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">ACES Project Category (Auto-fills Template)</label>
+                  <select
+                    className="select"
+                    value={pCategory}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as AcesProjectCategory;
+                      if (projectModalMode === 'create') {
+                        applyCategoryPreset(nextCat);
+                      } else {
+                        setPCategory(nextCat);
+                      }
+                    }}
+                  >
+                    {ACES_PROJECT_CATEGORY_PRESETS.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label className="label">Target Role *</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder="e.g. Paired Speech Comparison Evaluator (CMOS)"
+                    value={pTargetRole}
+                    onChange={(e) => setPTargetRole(e.target.value)}
+                  />
+                </div>
+                <div className="grid-2">
+                  <div className="field">
+                    <label className="label">Project Status</label>
+                    <select
+                      className="select"
+                      value={pStatus}
+                      onChange={(e) => setPStatus(e.target.value as ResumeProject['status'])}
+                    >
+                      <option value="active">Active</option>
+                      <option value="staffing">Staffing</option>
+                      <option value="scoping">Scoping</option>
+                      <option value="completed">Completed</option>
+                      <option value="archived">Archived</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label">Client / Pod Label</label>
+                    <input
+                      className="input"
+                      placeholder="e.g. Speech AI Partner"
+                      value={pClientName}
+                      onChange={(e) => setPClientName(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label className="label">Link CRM Lead Company (Optional)</label>
+                  <select
+                    className="select"
+                    value={pCompanyId}
+                    onChange={(e) => {
+                      setPCompanyId(e.target.value);
+                      const comp = companies.find((c) => c.id === e.target.value);
+                      if (comp && !pClientName.trim()) setPClientName(comp.name);
+                    }}
+                  >
+                    <option value="">— None —</option>
+                    {companies.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label">Link Partner Account (Optional)</label>
+                  <select
+                    className="select"
+                    value={pPartnerId}
+                    onChange={(e) => setPPartnerId(e.target.value)}
+                  >
+                    <option value="">— None —</option>
+                    {partners.map((p) => (
+                      <option key={p.id} value={p.id}>{p.partner_name}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="field">
+                <label className="label">Project Description &amp; Evaluation Scope</label>
+                <textarea
+                  className="textarea"
+                  style={{ minHeight: 70 }}
+                  value={pDescription}
+                  onChange={(e) => setPDescription(e.target.value)}
+                />
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label className="label">Required Skills (comma separated)</label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 68 }}
+                    placeholder="CMOS Paired Speech Comparisons, Written Comparative Justifications..."
+                    value={pReqSkills}
+                    onChange={(e) => setPReqSkills(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">Required Tools (comma separated)</label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 68 }}
+                    placeholder="Praat, Audacity, Aegisub..."
+                    value={pReqTools}
+                    onChange={(e) => setPReqTools(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label className="label">Responsibilities (one per line)</label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 82 }}
+                    value={pResponsibilities}
+                    onChange={(e) => setPResponsibilities(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label className="label">Relevant Qualifications (one per line)</label>
+                  <textarea
+                    className="textarea"
+                    style={{ minHeight: 82 }}
+                    value={pQualifications}
+                    onChange={(e) => setPQualifications(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="field">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <label className="label">Required Languages &amp; Minimum Proficiency</label>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      setPLanguages((prev) => [
+                        ...prev,
+                        { language: '', min_proficiency: 'Fluent (C2)' },
+                      ])
+                    }
+                  >
+                    <Plus size={12} /> Add Language
+                  </button>
+                </div>
+                {pLanguages.map((lang, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                    <input
+                      className="input"
+                      placeholder="Language (e.g. Tagalog, English, Japanese)"
+                      value={lang.language}
+                      onChange={(e) =>
+                        setPLanguages((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, language: e.target.value } : item))
+                        )
+                      }
+                    />
+                    <select
+                      className="select"
+                      value={lang.min_proficiency}
+                      onChange={(e) =>
+                        setPLanguages((prev) =>
+                          prev.map((item, i) =>
+                            i === idx ? { ...item, min_proficiency: e.target.value } : item
+                          )
+                        )
+                      }
+                    >
+                      {LANGUAGE_PROFICIENCY_OPTIONS.map((lvl) => (
+                        <option key={lvl} value={lvl}>{lvl}</option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setPLanguages((prev) => prev.filter((_, i) => i !== idx))}
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                <input
+                  type="checkbox"
+                  checked={pAllowTransferable}
+                  onChange={(e) => setPAllowTransferable(e.target.checked)}
+                />
+                Allow candidates with transferable experience (labeled transparently as Target Project Role)
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => applyCategoryPreset(pCategory)}
+                >
+                  Reset to Category Preset
+                </button>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setProjectModalMode('closed')}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={savingProject}>
+                    {savingProject ? 'Saving...' : projectModalMode === 'create' ? 'Create Project' : 'Save Requirements'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL: BATCH RESUME GENERATOR ==================== */}
+      {batchModalOpen && activeProject && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Batch Resume Generator">
+          <div className="modal modal-wide" style={{ maxWidth: 1040, maxHeight: '92vh', overflowY: 'auto' }}>
+            <div className="modal-head">
+              <div>
+                <span className="kicker">BATCH RESUME GENERATOR · {activeProject.name}</span>
+                <h3 style={{ margin: '2px 0 0' }}>
+                  {batchStep === 'select' && 'Step 1: Select Employees & Variation Options'}
+                  {batchStep === 'preview' && `Step 2: Preview & Edit Project Drafts (${previews.length})`}
+                  {batchStep === 'results' && 'Step 3: Batch Results, Individual PDFs & ZIP Export'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setBatchModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Step 1: Employee Selector & Variation Toggles */}
+              {batchStep === 'select' && (
+                <>
+                  <div className="ai-form-card" style={{ padding: 14 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                      <strong style={{ fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <Shuffle size={14} /> Batch Design &amp; Experience Variation Controls
+                      </strong>
+                      <span className="pill pill-blue">{selectedEmpIds.length} employee(s) selected</span>
+                    </div>
+
+                    <div className="grid-3" style={{ gap: 10 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={randomizeDesign}
+                          onChange={(e) => setRandomizeDesign(e.target.checked)}
+                        />
+                        <span>
+                          <strong>Randomize PDF Design</strong> across batch (5 themes)
+                        </span>
+                      </label>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={randomizeExperience}
+                          onChange={(e) => setRandomizeExperience(e.target.checked)}
+                        />
+                        <span>
+                          <strong>Randomize Experience Ordering &amp; Framing</strong> (strictly grounded)
+                        </span>
+                      </label>
+                      <div className="field" style={{ margin: 0 }}>
+                        <label className="label" style={{ fontSize: 11 }}>
+                          {randomizeDesign ? 'Fallback / Base Design' : 'Design Template'}
+                        </label>
+                        <select
+                          className="select"
+                          value={defaultDesign}
+                          onChange={(e) => setDefaultDesign(e.target.value as ResumeDesignTemplate)}
+                        >
+                          {RESUME_DESIGN_TEMPLATES.map((t) => (
+                            <option key={t.id} value={t.id}>{t.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {hasGeminiKey && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={useAiPolish}
+                          onChange={(e) => setUseAiPolish(e.target.checked)}
+                        />
+                        <span>
+                          <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> Optional Gemini AI wording polish (zero fabrication enforced)
+                        </span>
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Filter toolbar */}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <div className="search-input-wrap" style={{ flex: '1 1 200px' }}>
+                      <Search size={14} className="search-icon" />
+                      <input
+                        className="input"
+                        style={{ paddingLeft: 32 }}
+                        placeholder="Filter by name, skill, tool, language..."
+                        value={empSearch}
+                        onChange={(e) => setEmpSearch(e.target.value)}
+                      />
+                    </div>
+                    <select
+                      className="select"
+                      style={{ width: 'auto', minWidth: 140 }}
+                      value={empDomainFilter}
+                      onChange={(e) => setEmpDomainFilter(e.target.value)}
+                    >
+                      <option value="all">All Domains</option>
+                      {availableDomains.map((d) => (
+                        <option key={d} value={d}>{d}</option>
+                      ))}
+                    </select>
+                    <select
+                      className="select"
+                      style={{ width: 'auto', minWidth: 130 }}
+                      value={empLangFilter}
+                      onChange={(e) => setEmpLangFilter(e.target.value)}
+                    >
+                      <option value="all">All Languages</option>
+                      {availableLanguages.map((l) => (
+                        <option key={l} value={l}>{l}</option>
+                      ))}
+                    </select>
+                    <select
+                      className="select"
+                      style={{ width: 'auto', minWidth: 130 }}
+                      value={empAvailFilter}
+                      onChange={(e) => setEmpAvailFilter(e.target.value)}
+                    >
+                      <option value="all">All Availability</option>
+                      <option value="available">Available</option>
+                      <option value="assigned">Assigned</option>
+                      <option value="on_project">On Project</option>
+                    </select>
+                    <select
+                      className="select"
+                      style={{ width: 'auto', minWidth: 150 }}
+                      value={empHistoryFilter}
+                      onChange={(e) =>
+                        setEmpHistoryFilter(e.target.value as 'all' | 'confirmed_work' | 'stale_only')
+                      }
+                    >
+                      <option value="all">All Employees</option>
+                      <option value="confirmed_work">Confirmed History Only</option>
+                      <option value="stale_only">Needs Regeneration</option>
+                    </select>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                      Showing {filteredBatchEmployees.length} of {employees.length} employees
+                    </span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={selectAllMatchingFilter}
+                      >
+                        <Users size={13} /> Select All Matching Filter ({filteredBatchEmployees.length})
+                      </button>
+                      {selectedEmpIds.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setSelectedEmpIds([])}
+                        >
+                          Clear Selected
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 330, overflowY: 'auto' }}>
+                    {filteredBatchEmployees.map((emp) => {
+                      const checked = selectedEmpIds.includes(emp.id);
+                      const workCount = (emp.work_experiences || []).filter((w) => w.confirmed !== false).length;
+                      const noHistory = workCount === 0 && !emp.resume_text.trim() && emp.skills.length === 0;
+                      return (
+                        <label
+                          key={emp.id}
+                          className={`batch-emp-row ${checked ? 'selected' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleEmpSelection(emp.id)}
+                          />
+                          <div style={{ flex: 1 }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: 13.5 }}>{emp.preferred_resume_name || emp.full_name}</strong>
+                              <div className="chip-group">
+                                <span className="pill pill-muted">{emp.domain || 'General'}</span>
+                                <span className="pill pill-muted">{workCount} confirmed roles</span>
+                                {noHistory && (
+                                  <span className="pill pill-danger">Missing work/resume data</span>
+                                )}
+                              </div>
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                              {emp.role_title || 'Specialist'} · Languages:{' '}
+                              {(emp.languages || []).map((l) => `${l.language} (${l.proficiency})`).join(', ') || 'None'}{' '}
+                              · Tools: {emp.tools.join(', ') || 'None'}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setBatchModalOpen(false)}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={buildingPreview || selectedEmpIds.length === 0}
+                      onClick={() => runPreview()}
+                    >
+                      {buildingPreview ? (
+                        <>
+                          <RefreshCw size={14} className="spin" /> Building Previews...
+                        </>
+                      ) : (
+                        <>Preview Selected ({selectedEmpIds.length}) →</>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* Step 2: Per-Employee Previews & Draft Overrides */}
+              {batchStep === 'preview' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                      Inspect target roles, confirmed experiences, missing requirement flags, and design/experience
+                      variations before generating PDFs. Draft edits stay strictly isolated to this project version.
+                    </div>
+                    {(randomizeDesign || randomizeExperience) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={buildingPreview}
+                        onClick={() => {
+                          const nextSeed = previewSeed + 17;
+                          setPreviewSeed(nextSeed);
+                          runPreview(nextSeed);
+                        }}
+                      >
+                        <Shuffle size={13} /> Re-roll Randomization
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {previews.map((draft) => {
+                      const isEditing = editingDraftEmpId === draft.employee_id;
+                      return (
+                        <div key={draft.employee_id} className="project-resume-card">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+                            <div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: 15 }}>{draft.preferred_resume_name}</strong>
+                                <span className={`pill ${draft.match_type === 'direct' ? 'pill-ok' : 'pill-warn'}`}>
+                                  {draft.match_type === 'direct' ? 'Direct Match' : 'Transferable Experience'} · {draft.match_score}%
+                                </span>
+                                {!draft.ready_to_generate && (
+                                  <span className="pill pill-danger">Will Fail (Incomplete Profile)</span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--blue)', marginTop: 3 }}>
+                                {draft.target_role_label}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                                Output File: <span className="mono">{draft.filename}</span> · Visible contacts:{' '}
+                                {Object.entries(draft.visible_contact)
+                                  .filter(([, v]) => Boolean(v))
+                                  .map(([k]) => k.replace('_url', ''))
+                                  .join(', ') || 'None'}
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                              <select
+                                className="select"
+                                style={{ fontSize: 12 }}
+                                aria-label={`Design template for ${draft.preferred_resume_name}`}
+                                value={draft.design_template}
+                                onChange={(e) =>
+                                  updateDraftField(draft.employee_id, {
+                                    design_template: e.target.value as ResumeDesignTemplate,
+                                  })
+                                }
+                              >
+                                {RESUME_DESIGN_TEMPLATES.map((t) => (
+                                  <option key={t.id} value={t.id}>Design: {t.label}</option>
+                                ))}
+                              </select>
+                              <select
+                                className="select"
+                                style={{ fontSize: 12 }}
+                                aria-label={`Experience framing for ${draft.preferred_resume_name}`}
+                                value={draft.experience_variant}
+                                onChange={(e) =>
+                                  updateDraftField(draft.employee_id, {
+                                    experience_variant: e.target.value as ResumeExperienceVariant,
+                                  })
+                                }
+                              >
+                                {RESUME_EXPERIENCE_VARIANTS.map((v) => (
+                                  <option key={v.id} value={v.id}>Framing: {v.label}</option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                disabled={!draft.ready_to_generate}
+                                onClick={() =>
+                                  openPdfPreviewTab({
+                                    fullName: draft.preferred_resume_name,
+                                    headline: draft.headline,
+                                    targetRoleLabel: draft.target_role_label,
+                                    email: draft.visible_contact?.email,
+                                    phone: draft.visible_contact?.phone,
+                                    location: draft.visible_contact?.location,
+                                    linkedinUrl: draft.visible_contact?.linkedin_url,
+                                    portfolioUrl: draft.visible_contact?.portfolio_url,
+                                    projectLabel: draft.project_name,
+                                    resumeMarkdown: draft.resume_markdown,
+                                    designTemplate: draft.design_template,
+                                    customFilename: draft.filename,
+                                  })
+                                }
+                              >
+                                <Eye size={12} /> Preview PDF
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                onClick={() =>
+                                  setEditingDraftEmpId(isEditing ? null : draft.employee_id)
+                                }
+                              >
+                                <Pencil size={12} /> {isEditing ? 'Close Editor' : 'Edit Draft'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Selected Experience Summary */}
+                          {draft.selected_experiences.length > 0 && (
+                            <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg)' }}>
+                              <span className="kicker">SELECTED &amp; PRIORITIZED EXPERIENCE</span>
+                              {draft.selected_experiences.map((exp) => (
+                                <div key={exp.id} style={{ fontSize: 12.5, marginTop: 4 }}>
+                                  <strong>{exp.role_title}</strong> — {exp.company_name}
+                                  {exp.date_range ? ` (${exp.date_range})` : ''}
+                                  {exp.matched_highlights[0] && (
+                                    <div style={{ fontSize: 12, color: 'var(--muted)', paddingLeft: 10 }}>
+                                      • {exp.matched_highlights[0]}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                              {draft.omitted_experiences.length > 0 && (
+                                <div style={{ fontSize: 11.5, color: 'var(--muted-2)', marginTop: 4 }}>
+                                  Omitted {draft.omitted_experiences.length} off-domain role(s):{' '}
+                                  {draft.omitted_experiences.map((o) => `${o.role_title} (${o.company_name})`).join(', ')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Missing Requirements Flag */}
+                          {draft.missing_details.length > 0 && (
+                            <div className="banner banner-warn" style={{ marginTop: 8, padding: '8px 12px' }}>
+                              <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                              <div style={{ fontSize: 12 }}>
+                                <strong>Missing Information (left out of exported resume):</strong>{' '}
+                                {draft.missing_details.map((m) => `${m.item} [${m.category}]`).join(' · ')}
+                              </div>
+                            </div>
+                          )}
+
+                          {draft.error && (
+                            <div className="banner banner-danger" style={{ marginTop: 8, padding: '8px 12px', fontSize: 12 }}>
+                              {draft.error}
+                            </div>
+                          )}
+
+                          {/* Inline Draft Editor (This Version Only) */}
+                          {isEditing && (
+                            <div style={{ marginTop: 10, padding: 12, borderRadius: 10, border: '1px solid var(--blue)', background: '#fff' }}>
+                              <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600, marginBottom: 8 }}>
+                                Draft Override — Changes affect ONLY this project resume version and never alter the employee master profile.
+                              </div>
+                              <div className="field">
+                                <label className="label">Headline</label>
+                                <input
+                                  className="input"
+                                  value={draft.headline}
+                                  onChange={(e) =>
+                                    updateDraftField(draft.employee_id, { headline: e.target.value })
+                                  }
+                                />
+                              </div>
+                              <div className="field" style={{ marginTop: 8 }}>
+                                <label className="label">Resume Body (Markdown)</label>
+                                <textarea
+                                  className="textarea mono"
+                                  style={{ minHeight: 210, fontSize: 12 }}
+                                  value={draft.resume_markdown}
+                                  onChange={(e) =>
+                                    updateDraftField(draft.employee_id, {
+                                      resume_markdown: e.target.value,
+                                    })
+                                  }
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setBatchStep('select')}
+                    >
+                      ← Back to Employee Selection
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={generatingBatch}
+                      onClick={handleGenerateBatch}
+                    >
+                      {generatingBatch ? (
+                        <>
+                          <RefreshCw size={14} className="spin" /> Generating PDFs...
+                        </>
+                      ) : (
+                        <>
+                          <FileText size={14} /> Finalize &amp; Generate {previews.length} Resume(s)
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {/* Step 3: Batch Results & Downloads */}
+              {batchStep === 'results' && latestBatchRun && (
+                <>
+                  <div className={`banner ${latestBatchRun.failed_count > 0 ? 'banner-warn' : 'banner-ok'}`}>
+                    {latestBatchRun.failed_count === 0 ? (
+                      <CheckCircle2 size={16} />
+                    ) : (
+                      <AlertTriangle size={16} />
+                    )}
+                    <div>
+                      <strong>
+                        Batch Completed: {latestBatchRun.succeeded_count} Succeeded ·{' '}
+                        {latestBatchRun.failed_count} Failed
+                      </strong>
+                      <div style={{ fontSize: 12 }}>
+                        Each succeeded resume has been saved as a finalized version and is available in
+                        both the project list ZIP and the employee&apos;s &ldquo;My Project Resumes&rdquo; hub.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {latestBatchRun.succeeded_count > 0 && (
+                      <a
+                        className="btn btn-primary"
+                        href={`/api/projects/${activeProject.id}/resumes/zip?batchId=${latestBatchRun.id}`}
+                        download
+                      >
+                        <Archive size={15} /> Download Full Batch ZIP ({latestBatchRun.succeeded_count} PDFs)
+                      </a>
+                    )}
+                    {latestBatchRun.failed_count > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={generatingBatch}
+                        onClick={() => handleRetryFailed(latestBatchRun)}
+                      >
+                        <RefreshCw size={14} /> Retry Failed Only ({latestBatchRun.failed_count})
+                      </button>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {latestBatchRun.items.map((item) => (
+                      <div
+                        key={item.employee_id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: '1px solid var(--line)',
+                          background: item.status === 'failed' ? 'var(--danger-bg)' : 'var(--surface)',
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                            <strong>{item.employee_name}</strong>
+                            <span className={`pill ${item.status === 'succeeded' ? 'pill-ok' : 'pill-danger'}`}>
+                              {item.status === 'succeeded' ? `Succeeded (v${item.version})` : 'Failed'}
+                            </span>
+                            {item.design_template && (
+                              <span className="pill pill-muted">
+                                {RESUME_DESIGN_TEMPLATES.find((t) => t.id === item.design_template)?.label ||
+                                  item.design_template}
+                              </span>
+                            )}
+                          </div>
+                          {item.filename && (
+                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
+                              {item.filename}
+                            </div>
+                          )}
+                          {item.error && (
+                            <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 3 }}>
+                              {item.error}
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {item.status === 'succeeded' && item.resume_id ? (
+                            <>
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`/project-resumes/${item.resume_id}/preview`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <Eye size={13} /> Preview Page
+                              </a>
+                              <a
+                                className="btn btn-secondary btn-sm"
+                                href={`/api/project-resumes/${item.resume_id}/pdf`}
+                                download={item.filename}
+                              >
+                                <Download size={13} /> Download PDF
+                              </a>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => onOpenEmployee(item.employee_id)}
+                            >
+                              Fix Profile
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => setBatchModalOpen(false)}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

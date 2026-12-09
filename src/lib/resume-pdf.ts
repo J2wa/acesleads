@@ -1,6 +1,9 @@
+import type { ResumeDesignTemplate } from './types';
+
 export interface ResumePdfExportPayload {
   fullName: string;
   headline?: string;
+  targetRoleLabel?: string;
   email?: string;
   phone?: string;
   location?: string;
@@ -9,7 +12,91 @@ export interface ResumePdfExportPayload {
   portfolioUrl?: string;
   projectLabel?: string;
   resumeMarkdown: string;
+  designTemplate?: ResumeDesignTemplate;
+  customFilename?: string;
+  footerNote?: string;
 }
+
+interface ThemeColors {
+  headerBg: string | null;
+  headerBorder?: string | null;
+  accentBar: string;
+  headerText: string;
+  headerSub: string;
+  headerContact: string;
+  sectionText: string;
+  ruleStroke: string;
+  bodyText: string;
+  mutedText: string;
+  leftSidebar?: boolean;
+  centeredHeader?: boolean;
+  compact?: boolean;
+  serif?: boolean;
+  monospaceContact?: boolean;
+}
+
+const PDF_THEMES: Record<ResumeDesignTemplate, ThemeColors> = {
+  cobalt_executive: {
+    headerBg: '0.039 0.078 0.188 rg', // Deep Navy
+    accentBar: '0.082 0.282 0.929 rg', // Royal Cobalt
+    headerText: '1 1 1 rg',
+    headerSub: '0.80 0.87 1.0 rg',
+    headerContact: '0.70 0.78 0.95 rg',
+    sectionText: '0.039 0.078 0.188 rg',
+    ruleStroke: '0.84 0.88 0.94 RG',
+    bodyText: '0.10 0.15 0.28 rg',
+    mutedText: '0.43 0.49 0.60 rg',
+  },
+  slate_minimal: {
+    headerBg: null,
+    accentBar: '0.20 0.25 0.33 rg', // Deep Slate
+    headerText: '0.06 0.09 0.16 rg',
+    headerSub: '0.28 0.33 0.41 rg',
+    headerContact: '0.39 0.45 0.55 rg',
+    sectionText: '0.06 0.09 0.16 rg',
+    ruleStroke: '0.80 0.84 0.89 RG',
+    bodyText: '0.14 0.19 0.27 rg',
+    mutedText: '0.45 0.50 0.58 rg',
+  },
+  editorial_serif: {
+    headerBg: null,
+    accentBar: '0.35 0.24 0.16 rg', // Warm Ink Umber
+    headerText: '0.09 0.08 0.08 rg',
+    headerSub: '0.32 0.28 0.25 rg',
+    headerContact: '0.38 0.34 0.31 rg',
+    sectionText: '0.12 0.10 0.09 rg',
+    ruleStroke: '0.75 0.72 0.69 RG',
+    bodyText: '0.13 0.12 0.12 rg',
+    mutedText: '0.44 0.40 0.38 rg',
+    centeredHeader: true,
+    serif: true,
+  },
+  emerald_modern: {
+    headerBg: '0.95 0.98 0.97 rg', // Soft Sage Tint
+    accentBar: '0.059 0.463 0.431 rg', // Deep Emerald (#0f766e)
+    headerText: '0.04 0.20 0.19 rg',
+    headerSub: '0.059 0.463 0.431 rg',
+    headerContact: '0.25 0.37 0.36 rg',
+    sectionText: '0.04 0.25 0.23 rg',
+    ruleStroke: '0.78 0.88 0.86 RG',
+    bodyText: '0.10 0.18 0.18 rg',
+    mutedText: '0.38 0.47 0.46 rg',
+    leftSidebar: true,
+  },
+  charcoal_compact: {
+    headerBg: '0.118 0.161 0.231 rg', // Charcoal Slate (#1e293b)
+    accentBar: '0.278 0.333 0.412 rg',
+    headerText: '0.98 0.98 0.99 rg',
+    headerSub: '0.82 0.86 0.92 rg',
+    headerContact: '0.72 0.78 0.86 rg',
+    sectionText: '0.118 0.161 0.231 rg',
+    ruleStroke: '0.82 0.84 0.88 RG',
+    bodyText: '0.12 0.15 0.20 rg',
+    mutedText: '0.42 0.47 0.54 rg',
+    compact: true,
+    monospaceContact: true,
+  },
+};
 
 function sanitizePdfText(input: string): string {
   return (input || '')
@@ -84,23 +171,44 @@ class ResumePdfDoc {
   private cursorY = 740;
   private readonly pageWidth = 612; // US Letter 8.5 in
   private readonly pageHeight = 792; // US Letter 11 in
-  private readonly marginX = 48;
+  private readonly marginX: number;
   private readonly bottomMargin = 54;
   private readonly fullName: string;
   private readonly headline: string;
+  private readonly targetRoleLabel: string;
   private readonly contactLine: string;
   private readonly projectLabel: string;
+  private readonly footerNote: string;
+  private readonly template: ResumeDesignTemplate;
+  private readonly theme: ThemeColors;
+  private readonly bodyFont: string;
+  private readonly boldFont: string;
+  private readonly monoFont = '/F5';
+  private readonly bodyLineHeight: number;
+  private readonly wrapWidth: number;
 
   constructor(payload: {
     fullName: string;
     headline: string;
+    targetRoleLabel: string;
     contactLine: string;
     projectLabel: string;
+    footerNote: string;
+    template: ResumeDesignTemplate;
   }) {
     this.fullName = payload.fullName || 'Candidate Resume';
     this.headline = payload.headline;
+    this.targetRoleLabel = payload.targetRoleLabel;
     this.contactLine = payload.contactLine;
     this.projectLabel = payload.projectLabel;
+    this.footerNote = payload.footerNote;
+    this.template = payload.template;
+    this.theme = PDF_THEMES[payload.template] || PDF_THEMES.cobalt_executive;
+    this.bodyFont = this.theme.serif ? '/F3' : '/F1';
+    this.boldFont = this.theme.serif ? '/F4' : '/F2';
+    this.marginX = this.theme.leftSidebar ? 58 : this.theme.compact ? 42 : 48;
+    this.bodyLineHeight = this.theme.compact ? 12.2 : 13.5;
+    this.wrapWidth = this.theme.compact ? 98 : this.theme.leftSidebar ? 86 : 90;
     this.startNewPage(true);
   }
 
@@ -108,39 +216,161 @@ class ResumePdfDoc {
     return this.pages[this.pages.length - 1];
   }
 
+  private centeredX(text: string, fontSize: number): number {
+    const approxWidth = text.length * fontSize * 0.48;
+    return Math.max(this.marginX, Math.round((this.pageWidth - approxWidth) / 2));
+  }
+
   private startNewPage(isFirst: boolean) {
     const ops: string[] = [];
+    const theme = this.theme;
+
+    if (theme.leftSidebar) {
+      ops.push(theme.accentBar);
+      ops.push(`0 0 14 ${this.pageHeight} re f`);
+    }
+
     if (isFirst) {
-      const bannerHeight = this.contactLine ? 96 : 82;
-      ops.push('0.039 0.078 0.188 rg'); // Deep Navy Ink (#0a1430)
-      ops.push(`0 ${this.pageHeight - bannerHeight} ${this.pageWidth} ${bannerHeight} re f`);
-      ops.push('0.082 0.282 0.929 rg'); // Royal Cobalt accent bar
-      ops.push(`0 ${this.pageHeight - bannerHeight - 3} ${this.pageWidth} 3 re f`);
-      ops.push('1 1 1 rg');
-      ops.push(
-        `BT /F2 18 Tf ${this.marginX} ${this.pageHeight - 34} Td (${pdfEscape(this.fullName.slice(0, 62))}) Tj ET`
-      );
-      if (this.headline) {
-        ops.push('0.80 0.87 1.0 rg');
+      if (this.template === 'cobalt_executive' || this.template === 'charcoal_compact') {
+        const hasTarget = Boolean(this.targetRoleLabel);
+        const hasContact = Boolean(this.contactLine);
+        const bannerHeight =
+          (this.theme.compact ? 74 : 84) + (hasTarget ? 14 : 0) + (hasContact ? 14 : 0);
+        if (theme.headerBg) {
+          ops.push(theme.headerBg);
+          ops.push(`0 ${this.pageHeight - bannerHeight} ${this.pageWidth} ${bannerHeight} re f`);
+        }
+        ops.push(theme.accentBar);
+        ops.push(`0 ${this.pageHeight - bannerHeight - 3} ${this.pageWidth} 3 re f`);
+
+        let y = this.pageHeight - (this.theme.compact ? 28 : 34);
+        ops.push(theme.headerText);
         ops.push(
-          `BT /F1 10 Tf ${this.marginX} ${this.pageHeight - 52} Td (${pdfEscape(this.headline.slice(0, 88))}) Tj ET`
+          `BT ${this.boldFont} ${this.theme.compact ? 16 : 18} Tf ${this.marginX} ${y} Td (${pdfEscape(this.fullName.slice(0, 62))}) Tj ET`
         );
-      }
-      if (this.contactLine) {
-        ops.push('0.70 0.78 0.95 rg');
+        if (this.headline) {
+          y -= 17;
+          ops.push(theme.headerSub);
+          ops.push(
+            `BT ${this.bodyFont} 9.8 Tf ${this.marginX} ${y} Td (${pdfEscape(this.headline.slice(0, 88))}) Tj ET`
+          );
+        }
+        if (this.targetRoleLabel) {
+          y -= 15;
+          ops.push(theme.headerSub);
+          ops.push(
+            `BT ${this.boldFont} 8.8 Tf ${this.marginX} ${y} Td (${pdfEscape(this.targetRoleLabel.slice(0, 92))}) Tj ET`
+          );
+        }
+        if (this.contactLine) {
+          y -= 15;
+          ops.push(theme.headerContact);
+          const cFont = theme.monospaceContact ? this.monoFont : this.bodyFont;
+          ops.push(
+            `BT ${cFont} 8.2 Tf ${this.marginX} ${y} Td (${pdfEscape(this.contactLine.slice(0, 108))}) Tj ET`
+          );
+        }
+        this.cursorY = this.pageHeight - bannerHeight - 22;
+      } else if (theme.centeredHeader) {
+        // Editorial serif centered masthead
+        let y = this.pageHeight - 42;
+        const cleanName = sanitizePdfText(this.fullName).slice(0, 62);
+        ops.push(theme.headerText);
         ops.push(
-          `BT /F1 8.5 Tf ${this.marginX} ${this.pageHeight - 72} Td (${pdfEscape(this.contactLine.slice(0, 108))}) Tj ET`
+          `BT ${this.boldFont} 19 Tf ${this.centeredX(cleanName, 19)} ${y} Td (${pdfEscape(cleanName)}) Tj ET`
         );
+        if (this.headline) {
+          y -= 17;
+          const cleanHead = sanitizePdfText(this.headline).slice(0, 86);
+          ops.push(theme.headerSub);
+          ops.push(
+            `BT ${this.bodyFont} 10 Tf ${this.centeredX(cleanHead, 10)} ${y} Td (${pdfEscape(cleanHead)}) Tj ET`
+          );
+        }
+        if (this.targetRoleLabel) {
+          y -= 15;
+          const cleanRole = sanitizePdfText(this.targetRoleLabel).slice(0, 88);
+          ops.push(theme.sectionText);
+          ops.push(
+            `BT ${this.boldFont} 9 Tf ${this.centeredX(cleanRole, 9)} ${y} Td (${pdfEscape(cleanRole)}) Tj ET`
+          );
+        }
+        if (this.contactLine) {
+          y -= 14;
+          const cleanContact = sanitizePdfText(this.contactLine).slice(0, 104);
+          ops.push(theme.headerContact);
+          ops.push(
+            `BT ${this.bodyFont} 8.5 Tf ${this.centeredX(cleanContact, 8.5)} ${y} Td (${pdfEscape(cleanContact)}) Tj ET`
+          );
+        }
+        y -= 10;
+        ops.push(`${theme.ruleStroke} 1.0 w`);
+        ops.push(`${this.marginX} ${y} m ${this.pageWidth - this.marginX} ${y} l S`);
+        ops.push(`${theme.ruleStroke} 0.4 w`);
+        ops.push(`${this.marginX} ${y - 3} m ${this.pageWidth - this.marginX} ${y - 3} l S`);
+        this.cursorY = y - 18;
+      } else {
+        // Slate minimal or Emerald modern clean header
+        const bannerHeight = 86 + (this.targetRoleLabel ? 14 : 0) + (this.contactLine ? 14 : 0);
+        if (theme.headerBg) {
+          ops.push(theme.headerBg);
+          ops.push(
+            `14 ${this.pageHeight - bannerHeight} ${this.pageWidth - 14} ${bannerHeight} re f`
+          );
+        }
+        let y = this.pageHeight - 36;
+        ops.push(theme.headerText);
+        ops.push(
+          `BT ${this.boldFont} 18 Tf ${this.marginX} ${y} Td (${pdfEscape(this.fullName.slice(0, 62))}) Tj ET`
+        );
+        if (this.headline) {
+          y -= 17;
+          ops.push(theme.headerSub);
+          ops.push(
+            `BT ${this.bodyFont} 10 Tf ${this.marginX} ${y} Td (${pdfEscape(this.headline.slice(0, 88))}) Tj ET`
+          );
+        }
+        if (this.targetRoleLabel) {
+          y -= 15;
+          ops.push(theme.sectionText);
+          ops.push(
+            `BT ${this.boldFont} 9 Tf ${this.marginX} ${y} Td (${pdfEscape(this.targetRoleLabel.slice(0, 92))}) Tj ET`
+          );
+        }
+        if (this.contactLine) {
+          y -= 14;
+          ops.push(theme.headerContact);
+          ops.push(
+            `BT ${this.bodyFont} 8.5 Tf ${this.marginX} ${y} Td (${pdfEscape(this.contactLine.slice(0, 108))}) Tj ET`
+          );
+        }
+        y -= 10;
+        ops.push(`${theme.ruleStroke} 1.0 w`);
+        ops.push(`${this.marginX} ${y} m ${this.pageWidth - this.marginX} ${y} l S`);
+        this.cursorY = y - 18;
       }
-      this.cursorY = this.pageHeight - bannerHeight - 24;
     } else {
-      ops.push('0.039 0.078 0.188 rg');
-      ops.push(`0 ${this.pageHeight - 34} ${this.pageWidth} 34 re f`);
-      ops.push('1 1 1 rg');
-      ops.push(
-        `BT /F2 9 Tf ${this.marginX} ${this.pageHeight - 22} Td (${pdfEscape(this.fullName.slice(0, 60))}${this.projectLabel ? `  |  ${pdfEscape(this.projectLabel.slice(0, 44))}` : ''}) Tj ET`
-      );
-      this.cursorY = this.pageHeight - 58;
+      if (this.template === 'cobalt_executive' || this.template === 'charcoal_compact') {
+        if (theme.headerBg) {
+          ops.push(theme.headerBg);
+          ops.push(`0 ${this.pageHeight - 34} ${this.pageWidth} 34 re f`);
+        }
+        ops.push(theme.headerText);
+        ops.push(
+          `BT ${this.boldFont} 9 Tf ${this.marginX} ${this.pageHeight - 22} Td (${pdfEscape(this.fullName.slice(0, 60))}${this.projectLabel ? `  |  ${pdfEscape(this.projectLabel.slice(0, 44))}` : ''}) Tj ET`
+        );
+        this.cursorY = this.pageHeight - 56;
+      } else {
+        ops.push(theme.mutedText);
+        ops.push(
+          `BT ${this.boldFont} 8.5 Tf ${this.marginX} ${this.pageHeight - 26} Td (${pdfEscape(this.fullName.slice(0, 60))}${this.projectLabel ? `  |  ${pdfEscape(this.projectLabel.slice(0, 44))}` : ''}) Tj ET`
+        );
+        ops.push(`${theme.ruleStroke} 0.6 w`);
+        ops.push(
+          `${this.marginX} ${this.pageHeight - 33} m ${this.pageWidth - this.marginX} ${this.pageHeight - 33} l S`
+        );
+        this.cursorY = this.pageHeight - 52;
+      }
     }
     this.pages.push(ops);
   }
@@ -153,19 +383,25 @@ class ResumePdfDoc {
 
   addSectionHeading(title: string) {
     this.ensureSpace(32);
-    this.cursorY -= 8;
-    this.currentPage.push('0.082 0.282 0.929 rg');
-    this.currentPage.push(`${this.marginX} ${this.cursorY - 2} 3 12 re f`);
-    this.currentPage.push('0.039 0.078 0.188 rg');
+    this.cursorY -= this.theme.compact ? 6 : 8;
+    if (this.template === 'cobalt_executive' || this.template === 'emerald_modern') {
+      this.currentPage.push(this.theme.accentBar);
+      this.currentPage.push(`${this.marginX} ${this.cursorY - 2} 3 12 re f`);
+    }
+    const textX =
+      this.template === 'cobalt_executive' || this.template === 'emerald_modern'
+        ? this.marginX + 9
+        : this.marginX;
+    this.currentPage.push(this.theme.sectionText);
     this.currentPage.push(
-      `BT /F2 11 Tf ${this.marginX + 9} ${this.cursorY} Td (${pdfEscape(title.toUpperCase())}) Tj ET`
+      `BT ${this.boldFont} ${this.theme.compact ? 10.5 : 11} Tf ${textX} ${this.cursorY} Td (${pdfEscape(title.toUpperCase())}) Tj ET`
     );
     this.cursorY -= 7;
-    this.currentPage.push('0.84 0.88 0.94 RG 0.6 w');
+    this.currentPage.push(`${this.theme.ruleStroke} 0.6 w`);
     this.currentPage.push(
       `${this.marginX} ${this.cursorY} m ${this.pageWidth - this.marginX} ${this.cursorY} l S`
     );
-    this.cursorY -= 14;
+    this.cursorY -= this.theme.compact ? 12 : 14;
   }
 
   addRoleSubheading(title: string) {
@@ -173,11 +409,11 @@ class ResumePdfDoc {
     this.ensureSpace(lines.length * 14 + 6);
     this.cursorY -= 4;
     for (const line of lines) {
-      this.currentPage.push('0.039 0.078 0.188 rg');
+      this.currentPage.push(this.theme.sectionText);
       this.currentPage.push(
-        `BT /F2 10 Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
+        `BT ${this.boldFont} 10 Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
       );
-      this.cursorY -= 14;
+      this.cursorY -= 13.5;
     }
     this.cursorY -= 2;
   }
@@ -185,14 +421,14 @@ class ResumePdfDoc {
   addBullet(text: string) {
     const clean = stripInlineMarkdown(text);
     if (!clean) return;
-    const lines = wrapText(clean, 86);
-    const lineHeight = 13.5;
+    const lines = wrapText(clean, this.wrapWidth - 4);
+    const lineHeight = this.bodyLineHeight;
     for (let i = 0; i < lines.length; i++) {
       this.ensureSpace(lineHeight + 2);
-      this.currentPage.push('0.10 0.15 0.28 rg');
+      this.currentPage.push(this.theme.bodyText);
       const prefix = i === 0 ? '* ' : '  ';
       this.currentPage.push(
-        `BT /F1 9.5 Tf ${this.marginX + 8} ${this.cursorY} Td (${pdfEscape(prefix + lines[i])}) Tj ET`
+        `BT ${this.bodyFont} ${this.theme.compact ? 9.1 : 9.5} Tf ${this.marginX + 8} ${this.cursorY} Td (${pdfEscape(prefix + lines[i])}) Tj ET`
       );
       this.cursorY -= lineHeight;
     }
@@ -202,22 +438,22 @@ class ResumePdfDoc {
   addParagraph(text: string, bold = false) {
     const clean = stripInlineMarkdown(text);
     if (!clean) return;
-    const lines = wrapText(clean, 92);
-    const lineHeight = 13.5;
-    const font = bold ? '/F2' : '/F1';
+    const lines = wrapText(clean, this.wrapWidth);
+    const lineHeight = this.bodyLineHeight;
+    const font = bold ? this.boldFont : this.bodyFont;
     for (const line of lines) {
       if (!line) {
         this.cursorY -= 6;
         continue;
       }
       this.ensureSpace(lineHeight + 2);
-      this.currentPage.push('0.10 0.15 0.28 rg');
+      this.currentPage.push(this.theme.bodyText);
       this.currentPage.push(
-        `BT ${font} 9.5 Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
+        `BT ${font} ${this.theme.compact ? 9.1 : 9.5} Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
       );
       this.cursorY -= lineHeight;
     }
-    this.cursorY -= 4;
+    this.cursorY -= 3.5;
   }
 
   addSpacer(px = 6) {
@@ -228,17 +464,19 @@ class ResumePdfDoc {
     const totalPages = this.pages.length;
     for (let i = 0; i < totalPages; i++) {
       const ops = this.pages[i];
-      ops.push('0.84 0.88 0.94 RG 0.5 w');
+      ops.push(`${this.theme.ruleStroke} 0.5 w`);
       ops.push(`${this.marginX} 38 m ${this.pageWidth - this.marginX} 38 l S`);
-      ops.push('0.43 0.49 0.60 rg');
-      const footerLeft = this.projectLabel
-        ? `ACES Intelligence  |  Tailored for ${this.projectLabel}`
-        : 'ACES Intelligence  |  Specialist Profile';
+      ops.push(this.theme.mutedText);
+      const footerLeft =
+        this.footerNote ||
+        (this.projectLabel
+          ? `ACES Intelligence  |  ${this.projectLabel}`
+          : 'ACES Intelligence  |  Specialist Profile');
       ops.push(
-        `BT /F1 8 Tf ${this.marginX} 24 Td (${pdfEscape(footerLeft.slice(0, 74))}) Tj ET`
+        `BT ${this.bodyFont} 8 Tf ${this.marginX} 24 Td (${pdfEscape(footerLeft.slice(0, 78))}) Tj ET`
       );
       ops.push(
-        `BT /F1 8 Tf ${this.pageWidth - 96} 24 Td (Page ${i + 1} of ${totalPages}) Tj ET`
+        `BT ${this.bodyFont} 8 Tf ${this.pageWidth - 96} 24 Td (Page ${i + 1} of ${totalPages}) Tj ET`
       );
     }
 
@@ -249,15 +487,18 @@ class ResumePdfDoc {
     objects.push('');
     objects.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
     objects.push('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
+    objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>\nendobj\n');
+    objects.push('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>\nendobj\n');
+    objects.push('7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n');
 
-    let nextObj = 5;
+    let nextObj = 8;
     for (const pageOps of this.pages) {
       const pageNum = nextObj++;
       const contentNum = nextObj++;
       pageObjNums.push(pageNum);
       const streamData = pageOps.join('\n');
       objects.push(
-        `${pageNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.pageWidth} ${this.pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentNum} 0 R >>\nendobj\n`
+        `${pageNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.pageWidth} ${this.pageHeight}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R >> >> /Contents ${contentNum} 0 R >>\nendobj\n`
       );
       objects.push(
         `${contentNum} 0 obj\n<< /Length ${streamData.length} >>\nstream\n${streamData}\nendstream\nendobj\n`
@@ -299,8 +540,11 @@ export function buildResumePdfBytes(payload: ResumePdfExportPayload): Uint8Array
   const doc = new ResumePdfDoc({
     fullName: payload.fullName,
     headline: payload.headline || payload.domain || '',
+    targetRoleLabel: (payload.targetRoleLabel || '').trim(),
     contactLine: contactParts.join('  |  '),
     projectLabel: payload.projectLabel || '',
+    footerNote: payload.footerNote || '',
+    template: payload.designTemplate || 'cobalt_executive',
   });
 
   const lines = (payload.resumeMarkdown || '').replace(/\r\n/g, '\n').split('\n');
@@ -350,20 +594,25 @@ export function buildResumePdfBytes(payload: ResumePdfExportPayload): Uint8Array
 
 export function downloadResumePdf(payload: ResumePdfExportPayload): string {
   const bytes = buildResumePdfBytes(payload);
-  const nameSlug =
-    (payload.fullName || 'employee')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'employee';
-  const projSlug = payload.projectLabel
-    ? `-${payload.projectLabel
+  let filename = (payload.customFilename || '').trim();
+  if (!filename) {
+    const nameSlug =
+      (payload.fullName || 'employee')
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .slice(0, 32)}`
-    : '';
-  const dateTag = new Date().toISOString().slice(0, 10);
-  const filename = `Resume-${nameSlug}${projSlug}-${dateTag}.pdf`;
+        .replace(/^-+|-+$/g, '') || 'employee';
+    const projSlug = payload.projectLabel
+      ? `-${payload.projectLabel
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '')
+          .slice(0, 32)}`
+      : '';
+    const dateTag = new Date().toISOString().slice(0, 10);
+    filename = `Resume-${nameSlug}${projSlug}-${dateTag}.pdf`;
+  } else if (!filename.toLowerCase().endsWith('.pdf')) {
+    filename = `${filename}.pdf`;
+  }
 
   const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
@@ -375,6 +624,22 @@ export function downloadResumePdf(payload: ResumePdfExportPayload): string {
   document.body.removeChild(a);
   window.setTimeout(() => URL.revokeObjectURL(url), 4000);
   return filename;
+}
+
+export function createResumePdfBlobUrl(payload: ResumePdfExportPayload): string {
+  const bytes = buildResumePdfBytes(payload);
+  const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/pdf' });
+  return URL.createObjectURL(blob);
+}
+
+export function openPdfPreviewTab(payload: ResumePdfExportPayload): void {
+  const url = createResumePdfBlobUrl(payload);
+  const win = window.open(url, '_blank', 'noopener,noreferrer');
+  if (!win) {
+    window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return;
+  }
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 function escapeHtml(text: string): string {
@@ -436,6 +701,7 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
   const win = window.open('', '_blank', 'noopener,noreferrer');
   if (!win) return;
 
+  const tpl = payload.designTemplate || 'cobalt_executive';
   const contactBits = [
     payload.email,
     payload.phone,
@@ -447,18 +713,46 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
     .map((x) => (x || '').trim())
     .filter(Boolean);
 
+  const fontStack =
+    tpl === 'editorial_serif'
+      ? 'Georgia, "Times New Roman", serif'
+      : '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+
+  const bannerCss =
+    tpl === 'slate_minimal'
+      ? 'background: #ffffff; color: #0f172a; border-bottom: 2px solid #334155; padding: 14px 4px;'
+      : tpl === 'editorial_serif'
+        ? 'background: #ffffff; color: #181412; text-align: center; border-bottom: 3px double #78716c; padding: 14px 4px;'
+        : tpl === 'emerald_modern'
+          ? 'background: #f2fbf9; color: #0b3b36; border-left: 8px solid #0f766e; padding: 20px 24px; border-radius: 10px;'
+          : tpl === 'charcoal_compact'
+            ? 'background: #1e293b; color: #ffffff; border-bottom: 4px solid #475569; padding: 18px 22px; border-radius: 10px;'
+            : 'background: #0a1430; color: #fff; border-bottom: 4px solid #1548ed; padding: 22px 26px; border-radius: 12px;';
+
+  const h2Color =
+    tpl === 'emerald_modern'
+      ? '#0f766e'
+      : tpl === 'charcoal_compact'
+        ? '#334155'
+        : tpl === 'editorial_serif'
+          ? '#57534e'
+          : tpl === 'slate_minimal'
+            ? '#1e293b'
+            : '#1548ed';
+
   const html = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <title>${escapeHtml(payload.fullName)} — Resume${payload.projectLabel ? ` (${escapeHtml(payload.projectLabel)})` : ''}</title>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0a1430; margin: 0; padding: 30px; line-height: 1.55; max-width: 820px; margin-inline: auto; }
-  .banner { background: #0a1430; color: #fff; padding: 22px 26px; border-radius: 12px; border-bottom: 4px solid #1548ed; margin-bottom: 22px; }
+  body { font-family: ${fontStack}; color: #0a1430; margin: 0; padding: 30px; line-height: ${tpl === 'charcoal_compact' ? '1.42' : '1.55'}; max-width: 820px; margin-inline: auto; }
+  .banner { ${bannerCss} margin-bottom: 20px; }
   .banner h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.02em; }
-  .banner .headline { font-size: 13.5px; color: #c7d6ff; margin-bottom: 8px; }
-  .banner .contact { font-size: 12px; color: #9ab3ee; font-family: ui-monospace, monospace; word-break: break-word; }
-  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: #1548ed; border-bottom: 1px solid #dce3f2; padding-bottom: 4px; margin: 18px 0 8px; }
+  .banner .headline { font-size: 13.5px; opacity: 0.88; margin-bottom: 6px; }
+  .banner .target-role { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; margin-bottom: 6px; opacity: 0.95; }
+  .banner .contact { font-size: 11.8px; opacity: 0.82; font-family: ${tpl === 'charcoal_compact' ? 'ui-monospace, monospace' : 'inherit'}; word-break: break-word; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: ${h2Color}; border-bottom: 1px solid #dce3f2; padding-bottom: 4px; margin: 18px 0 8px; }
   h3 { font-size: 14.5px; color: #0a1430; margin: 12px 0 4px; }
   .doc-title { font-size: 15px; font-weight: 700; color: #0a1430; margin: 6px 0; }
   p { font-size: 13.2px; margin: 4px 0 8px; color: #1d2b4f; }
@@ -476,6 +770,7 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
   <div class="banner">
     <h1>${escapeHtml(payload.fullName)}</h1>
     ${payload.headline ? `<div class="headline">${escapeHtml(payload.headline)}</div>` : ''}
+    ${payload.targetRoleLabel ? `<div class="target-role">${escapeHtml(payload.targetRoleLabel)}</div>` : ''}
     ${contactBits.length > 0 ? `<div class="contact">${escapeHtml(contactBits.join('  ·  '))}</div>` : ''}
   </div>
   <div class="content">

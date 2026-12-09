@@ -132,6 +132,10 @@ export function canAssignLeads(user: TeamMember): boolean {
   return user.role === 'admin' || user.role === 'manager';
 }
 
+export function canManageProjects(user: TeamMember): boolean {
+  return user.role === 'admin' || user.role === 'manager';
+}
+
 export function canEditOwnedRecord(user: TeamMember, ownerId?: string | null): boolean {
   if (user.role === 'admin' || user.role === 'manager') return true;
   if (!ownerId) return true;

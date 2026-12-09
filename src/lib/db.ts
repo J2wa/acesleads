@@ -10,6 +10,7 @@ import {
 import { normalizeGeminiModel } from './gemini';
 import {
   createDefaultAcesCompanyProfile,
+  createDefaultResumeProjects,
   createSeedData,
   type LocalDbSchema,
 } from './seed-data';
@@ -35,7 +36,11 @@ import type {
   DiscoveryAlert,
   DiscoveryMatch,
   EmployeeAvailability,
+  EmployeeCertification,
+  EmployeeEducation,
+  EmployeeLanguage,
   EmployeeRecord,
+  EmployeeWorkExperience,
   FollowUpSequence,
   InboundEmail,
   LeadDecisionScore,
@@ -43,7 +48,11 @@ import type {
   OutreachLog,
   OutreachTemplate,
   PartnerRecord,
+  ProjectResumeRecord,
   ReplyClassificationResult,
+  ResumeBatchRun,
+  ResumeContactVisibility,
+  ResumeProject,
   Role,
   SafeWorkspaceSettings,
   SavedAcesDocument,
@@ -58,6 +67,26 @@ const DATA_FILE = path.join(DATA_DIR, 'acesleads-db.json');
 
 function genId(): string {
   return crypto.randomUUID();
+}
+
+const DEFAULT_CONTACT_VISIBILITY: ResumeContactVisibility = {
+  show_email: true,
+  show_phone: false,
+  show_location: true,
+  show_linkedin: true,
+  show_portfolio: true,
+};
+
+function hydrateContactVisibility(
+  raw?: Partial<ResumeContactVisibility> | null
+): ResumeContactVisibility {
+  return {
+    show_email: raw?.show_email !== undefined ? Boolean(raw.show_email) : DEFAULT_CONTACT_VISIBILITY.show_email,
+    show_phone: raw?.show_phone !== undefined ? Boolean(raw.show_phone) : DEFAULT_CONTACT_VISIBILITY.show_phone,
+    show_location: raw?.show_location !== undefined ? Boolean(raw.show_location) : DEFAULT_CONTACT_VISIBILITY.show_location,
+    show_linkedin: raw?.show_linkedin !== undefined ? Boolean(raw.show_linkedin) : DEFAULT_CONTACT_VISIBILITY.show_linkedin,
+    show_portfolio: raw?.show_portfolio !== undefined ? Boolean(raw.show_portfolio) : DEFAULT_CONTACT_VISIBILITY.show_portfolio,
+  };
 }
 
 function hydrateAcesCompanyProfile(
@@ -110,9 +139,15 @@ function hydrateEmployeeRecord(raw: Partial<EmployeeRecord> & { id: string }): E
         ? Number(expRaw)
         : null;
 
+  const fullName = (raw.full_name || 'Unnamed Employee').trim();
+  const createdAt = raw.created_at || new Date().toISOString();
+  const updatedAt = raw.updated_at || createdAt;
+
   return {
     id: raw.id,
-    full_name: (raw.full_name || 'Unnamed Employee').trim(),
+    full_name: fullName,
+    preferred_resume_name: (raw.preferred_resume_name || fullName).trim(),
+    team_member_id: raw.team_member_id ?? null,
     email: normalizeEmail(raw.email),
     domain: (raw.domain || '').trim(),
     role_title: (raw.role_title || '').trim(),
@@ -127,6 +162,29 @@ function hydrateEmployeeRecord(raw: Partial<EmployeeRecord> & { id: string }): E
     phone: (raw.phone || '').trim(),
     linkedin_url: (raw.linkedin_url || '').trim(),
     portfolio_url: (raw.portfolio_url || '').trim(),
+    contact_visibility: hydrateContactVisibility(raw.contact_visibility),
+    work_experiences: Array.isArray(raw.work_experiences)
+      ? (raw.work_experiences as EmployeeWorkExperience[]).map((w) => ({
+          ...w,
+          confirmed: w.confirmed !== false,
+          highlights: Array.isArray(w.highlights) ? w.highlights : [],
+          tools_used: Array.isArray(w.tools_used) ? w.tools_used : [],
+          languages_used: Array.isArray(w.languages_used) ? w.languages_used : [],
+          project_categories: Array.isArray(w.project_categories) ? w.project_categories : [],
+        }))
+      : [],
+    education: Array.isArray(raw.education)
+      ? (raw.education as EmployeeEducation[])
+      : [],
+    languages: Array.isArray(raw.languages)
+      ? (raw.languages as EmployeeLanguage[])
+      : [],
+    tools: Array.isArray(raw.tools)
+      ? raw.tools.map((t) => String(t).trim()).filter(Boolean)
+      : [],
+    certifications: Array.isArray(raw.certifications)
+      ? (raw.certifications as EmployeeCertification[])
+      : [],
     resume_text: raw.resume_text || '',
     resume_filename: (raw.resume_filename || '').trim(),
     resume_url: (raw.resume_url || '').trim(),
@@ -134,9 +192,10 @@ function hydrateEmployeeRecord(raw: Partial<EmployeeRecord> & { id: string }): E
       ? (raw.tailored_resumes as TailoredResumeVersion[])
       : [],
     notes: raw.notes || '',
+    profile_updated_at: raw.profile_updated_at || updatedAt,
     created_by: raw.created_by ?? null,
-    created_at: raw.created_at || new Date().toISOString(),
-    updated_at: raw.updated_at || raw.created_at || new Date().toISOString(),
+    created_at: createdAt,
+    updated_at: updatedAt,
   };
 }
 
@@ -1467,7 +1526,12 @@ export const db = {
       '__aces_mail_config__',
       '__aces_company_intel__',
       '__aces_employee_record__',
+      '__aces_employee_profile_ext__',
       '__aces_company_profile__',
+      '__aces_resume_project__',
+      '__aces_projects_seeded__',
+      '__aces_project_resume__',
+      '__aces_resume_batch_run__',
     ];
     const sb = getSupabaseAdmin();
     if (sb) {
@@ -1704,8 +1768,20 @@ export const db = {
         .select('*')
         .order('updated_at', { ascending: false });
       if (!primary.error) {
+        const { data: extRows } = await sb
+          .from('csv_imports')
+          .select('summary')
+          .eq('filename', '__aces_employee_profile_ext__');
+        const extByEmp = new Map<string, Partial<EmployeeRecord>>();
+        for (const r of extRows || []) {
+          const s = (r as { summary?: Partial<EmployeeRecord> & { employee_id?: string } }).summary;
+          if (s?.employee_id) extByEmp.set(s.employee_id, s);
+        }
         return ((primary.data || []) as Array<Partial<EmployeeRecord> & { id: string }>).map(
-          hydrateEmployeeRecord
+          (row) => {
+            const ext = extByEmp.get(row.id);
+            return hydrateEmployeeRecord(ext ? { ...row, ...ext, id: row.id } : row);
+          }
         );
       }
 
@@ -1739,51 +1815,38 @@ export const db = {
   async findEmployeeById(id: string): Promise<EmployeeRecord | null> {
     const cleanId = (id || '').trim();
     if (!cleanId) return null;
-    const sb = getSupabaseAdmin();
-    if (sb) {
-      const primary = await sb.from('employees').select('*').eq('id', cleanId).maybeSingle();
-      if (!primary.error) {
-        return primary.data
-          ? hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string })
-          : null;
-      }
-      const all = await this.listEmployees();
-      return all.find((e) => e.id === cleanId) || null;
-    }
-    const found = (readLocalDb().employees || []).find((e) => e.id === cleanId);
-    return found ? hydrateEmployeeRecord(found) : null;
+    const all = await this.listEmployees();
+    return all.find((e) => e.id === cleanId) || null;
   },
 
   async findEmployeeByEmail(email: string): Promise<EmployeeRecord | null> {
     const clean = normalizeEmail(email);
     if (!clean) return null;
-    const sb = getSupabaseAdmin();
-    if (sb) {
-      const primary = await sb
-        .from('employees')
-        .select('*')
-        .ilike('email', clean)
-        .maybeSingle();
-      if (!primary.error) {
-        return primary.data
-          ? hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string })
-          : null;
-      }
-      const all = await this.listEmployees();
-      return all.find((e) => normalizeEmail(e.email) === clean) || null;
-    }
-    const found = (readLocalDb().employees || []).find((e) => normalizeEmail(e.email) === clean);
-    return found ? hydrateEmployeeRecord(found) : null;
+    const all = await this.listEmployees();
+    return all.find((e) => normalizeEmail(e.email) === clean) || null;
+  },
+
+  async findEmployeeForTeamMember(user: TeamMember): Promise<EmployeeRecord | null> {
+    const all = await this.listEmployees();
+    const cleanEmail = normalizeEmail(user.email);
+    return (
+      all.find((e) => e.team_member_id && e.team_member_id === user.id) ||
+      all.find((e) => cleanEmail && normalizeEmail(e.email) === cleanEmail) ||
+      null
+    );
   },
 
   async createEmployee(
-    input: Omit<EmployeeRecord, 'id' | 'created_at' | 'updated_at'>
+    input: Omit<EmployeeRecord, 'id' | 'created_at' | 'updated_at'> & { profile_updated_at?: string }
   ): Promise<EmployeeRecord> {
     const now = new Date().toISOString();
     const cleanEmail = normalizeEmail(input.email);
+    const fullName = input.full_name.trim();
     const normalized = {
       ...input,
-      full_name: input.full_name.trim(),
+      full_name: fullName,
+      preferred_resume_name: (input.preferred_resume_name || fullName).trim(),
+      team_member_id: input.team_member_id ?? null,
       email: cleanEmail,
       domain: (input.domain || '').trim(),
       role_title: (input.role_title || '').trim(),
@@ -1801,11 +1864,20 @@ export const db = {
       phone: (input.phone || '').trim(),
       linkedin_url: (input.linkedin_url || '').trim(),
       portfolio_url: (input.portfolio_url || '').trim(),
+      contact_visibility: hydrateContactVisibility(input.contact_visibility),
+      work_experiences: Array.isArray(input.work_experiences) ? input.work_experiences : [],
+      education: Array.isArray(input.education) ? input.education : [],
+      languages: Array.isArray(input.languages) ? input.languages : [],
+      tools: Array.isArray(input.tools)
+        ? input.tools.map((t) => String(t).trim()).filter(Boolean)
+        : [],
+      certifications: Array.isArray(input.certifications) ? input.certifications : [],
       resume_text: input.resume_text || '',
       resume_filename: (input.resume_filename || '').trim(),
       resume_url: (input.resume_url || '').trim(),
       tailored_resumes: Array.isArray(input.tailored_resumes) ? input.tailored_resumes : [],
       notes: input.notes || '',
+      profile_updated_at: input.profile_updated_at || now,
     };
 
     const sb = getSupabaseAdmin();
@@ -1814,6 +1886,58 @@ export const db = {
       if (!primary.error) {
         return hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string });
       }
+
+      // If migration 010 exists without migration 012 columns, insert base columns + save extension sidecar
+      if (/column|schema cache/i.test(primary.error.message)) {
+        const basePayload = {
+          full_name: normalized.full_name,
+          email: normalized.email,
+          domain: normalized.domain,
+          role_title: normalized.role_title,
+          skills: normalized.skills,
+          credentials: normalized.credentials,
+          experience_years: normalized.experience_years,
+          location: normalized.location,
+          availability: normalized.availability,
+          hourly_rate: normalized.hourly_rate,
+          phone: normalized.phone,
+          linkedin_url: normalized.linkedin_url,
+          portfolio_url: normalized.portfolio_url,
+          resume_text: normalized.resume_text,
+          resume_filename: normalized.resume_filename,
+          resume_url: normalized.resume_url,
+          tailored_resumes: normalized.tailored_resumes,
+          notes: normalized.notes,
+          created_by: normalized.created_by,
+        };
+        const retry = await sb.from('employees').insert(basePayload).select('*').single();
+        if (!retry.error && retry.data) {
+          const empId = (retry.data as { id: string }).id;
+          const extPayload = {
+            employee_id: empId,
+            preferred_resume_name: normalized.preferred_resume_name,
+            team_member_id: normalized.team_member_id,
+            contact_visibility: normalized.contact_visibility,
+            work_experiences: normalized.work_experiences,
+            education: normalized.education,
+            languages: normalized.languages,
+            tools: normalized.tools,
+            certifications: normalized.certifications,
+            profile_updated_at: normalized.profile_updated_at,
+          };
+          await sb.from('csv_imports').insert({
+            filename: '__aces_employee_profile_ext__',
+            imported_by: normalized.created_by || null,
+            total_rows: 1,
+            created_count: 1,
+            duplicate_count: 0,
+            error_count: 0,
+            summary: extPayload,
+          });
+          return hydrateEmployeeRecord({ ...(retry.data as Record<string, unknown>), ...extPayload, id: empId });
+        }
+      }
+
       const summaryPayload = {
         ...normalized,
         created_at: now,
@@ -1861,12 +1985,49 @@ export const db = {
     };
     if (cleanPatch.email !== undefined) cleanPatch.email = normalizeEmail(cleanPatch.email);
     if (cleanPatch.full_name !== undefined) cleanPatch.full_name = cleanPatch.full_name.trim();
+    if (cleanPatch.preferred_resume_name !== undefined) {
+      cleanPatch.preferred_resume_name = cleanPatch.preferred_resume_name.trim();
+    }
     if (cleanPatch.domain !== undefined) cleanPatch.domain = cleanPatch.domain.trim();
     if (cleanPatch.skills !== undefined) {
       cleanPatch.skills = Array.isArray(cleanPatch.skills)
         ? cleanPatch.skills.map((s) => String(s).trim()).filter(Boolean)
         : [];
     }
+    if (cleanPatch.tools !== undefined) {
+      cleanPatch.tools = Array.isArray(cleanPatch.tools)
+        ? cleanPatch.tools.map((t) => String(t).trim()).filter(Boolean)
+        : [];
+    }
+
+    const profileTouchKeys: Array<keyof EmployeeRecord> = [
+      'full_name',
+      'preferred_resume_name',
+      'email',
+      'domain',
+      'role_title',
+      'skills',
+      'credentials',
+      'experience_years',
+      'location',
+      'phone',
+      'linkedin_url',
+      'portfolio_url',
+      'contact_visibility',
+      'work_experiences',
+      'education',
+      'languages',
+      'tools',
+      'certifications',
+      'resume_text',
+    ];
+    if (
+      cleanPatch.profile_updated_at === undefined &&
+      profileTouchKeys.some((k) => patch[k] !== undefined)
+    ) {
+      cleanPatch.profile_updated_at = now;
+    }
+
     delete cleanPatch.id;
     delete cleanPatch.created_at;
 
@@ -1881,6 +2042,63 @@ export const db = {
       if (!primary.error) {
         return hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string });
       }
+
+      // If migration 010 exists without migration 012 columns, update base columns + upsert extension sidecar
+      if (/column|schema cache/i.test(primary.error.message)) {
+        const extKeys = new Set([
+          'preferred_resume_name',
+          'team_member_id',
+          'contact_visibility',
+          'work_experiences',
+          'education',
+          'languages',
+          'tools',
+          'certifications',
+          'profile_updated_at',
+        ]);
+        const basePatch: Record<string, unknown> = {};
+        const extPatch: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(cleanPatch)) {
+          if (extKeys.has(k)) extPatch[k] = v;
+          else basePatch[k] = v;
+        }
+        const retry = await sb
+          .from('employees')
+          .update(basePatch)
+          .eq('id', id)
+          .select('*')
+          .single();
+        if (!retry.error && retry.data) {
+          const { data: extRows } = await sb
+            .from('csv_imports')
+            .select('id, summary')
+            .eq('filename', '__aces_employee_profile_ext__');
+          const matchRow = (extRows || []).find(
+            (r) =>
+              ((r as { summary?: { employee_id?: string } }).summary?.employee_id || '') === id
+          ) as { id: string; summary?: Record<string, unknown> } | undefined;
+          const mergedExt = {
+            ...(matchRow?.summary || {}),
+            ...extPatch,
+            employee_id: id,
+          };
+          if (matchRow?.id) {
+            await sb.from('csv_imports').update({ summary: mergedExt }).eq('id', matchRow.id);
+          } else {
+            await sb.from('csv_imports').insert({
+              filename: '__aces_employee_profile_ext__',
+              imported_by: null,
+              total_rows: 1,
+              created_count: 1,
+              duplicate_count: 0,
+              error_count: 0,
+              summary: mergedExt,
+            });
+          }
+          return hydrateEmployeeRecord({ ...(retry.data as Record<string, unknown>), ...mergedExt, id });
+        }
+      }
+
       const { data: existing, error: fetchErr } = await sb
         .from('csv_imports')
         .select('*')
@@ -1928,7 +2146,19 @@ export const db = {
     const sb = getSupabaseAdmin();
     if (sb) {
       const primary = await sb.from('employees').delete().eq('id', id);
-      if (!primary.error) return;
+      if (!primary.error) {
+        const { data: extRows } = await sb
+          .from('csv_imports')
+          .select('id, summary')
+          .eq('filename', '__aces_employee_profile_ext__');
+        for (const r of extRows || []) {
+          const row = r as { id: string; summary?: { employee_id?: string } };
+          if (row.summary?.employee_id === id) {
+            await sb.from('csv_imports').delete().eq('id', row.id);
+          }
+        }
+        return;
+      }
       const fallback = await sb
         .from('csv_imports')
         .delete()
@@ -2013,6 +2243,576 @@ export const db = {
     });
     writeLocalDb(store);
     return updatedCount;
+  },
+
+  // ---------------- ACES PROJECTS & BATCH RESUMES ----------------
+  async listResumeProjects(): Promise<ResumeProject[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      let primaryRows: ResumeProject[] | null = null;
+      const primary = await sb
+        .from('resume_projects')
+        .select('id, name, project_category, status, data, created_by, created_at, updated_at')
+        .order('updated_at', { ascending: false });
+      if (!primary.error) {
+        primaryRows = (primary.data || []).map((r) => {
+          const row = r as {
+            id: string;
+            name: string;
+            project_category?: string;
+            status?: string;
+            data?: Partial<ResumeProject>;
+            created_by?: string | null;
+            created_at: string;
+            updated_at: string;
+          };
+          const d = row.data || {};
+          return {
+            ...(d as ResumeProject),
+            id: row.id,
+            name: d.name || row.name || 'ACES Project',
+            project_category: (d.project_category || row.project_category || 'custom') as ResumeProject['project_category'],
+            target_role: d.target_role || 'Specialist',
+            status: (d.status || row.status || 'active') as ResumeProject['status'],
+            description: d.description || '',
+            responsibilities: Array.isArray(d.responsibilities) ? d.responsibilities : [],
+            required_skills: Array.isArray(d.required_skills) ? d.required_skills : [],
+            preferred_skills: Array.isArray(d.preferred_skills) ? d.preferred_skills : [],
+            required_languages: Array.isArray(d.required_languages) ? d.required_languages : [],
+            required_tools: Array.isArray(d.required_tools) ? d.required_tools : [],
+            relevant_qualifications: Array.isArray(d.relevant_qualifications) ? d.relevant_qualifications : [],
+            allow_transferable: d.allow_transferable !== false,
+            assigned_employee_ids: Array.isArray(d.assigned_employee_ids) ? d.assigned_employee_ids : [],
+            requirements_updated_at: d.requirements_updated_at || row.updated_at,
+            created_by: d.created_by ?? row.created_by ?? null,
+            created_at: d.created_at || row.created_at,
+            updated_at: d.updated_at || row.updated_at,
+          };
+        });
+      }
+
+      let rows: ResumeProject[] = primaryRows ?? [];
+      if (primaryRows === null) {
+        const fallback = await sb
+          .from('csv_imports')
+          .select('*')
+          .eq('filename', '__aces_resume_project__')
+          .order('created_at', { ascending: false });
+        if (fallback.error) throw new Error(fallback.error.message);
+        rows = (fallback.data || [])
+          .map((r) => {
+            const row = r as { id: string; created_at: string; summary?: Partial<ResumeProject> };
+            const d = row.summary;
+            if (!d || !d.name) return null;
+            return {
+              ...(d as ResumeProject),
+              id: row.id,
+              responsibilities: Array.isArray(d.responsibilities) ? d.responsibilities : [],
+              required_skills: Array.isArray(d.required_skills) ? d.required_skills : [],
+              preferred_skills: Array.isArray(d.preferred_skills) ? d.preferred_skills : [],
+              required_languages: Array.isArray(d.required_languages) ? d.required_languages : [],
+              required_tools: Array.isArray(d.required_tools) ? d.required_tools : [],
+              relevant_qualifications: Array.isArray(d.relevant_qualifications) ? d.relevant_qualifications : [],
+              allow_transferable: d.allow_transferable !== false,
+              assigned_employee_ids: Array.isArray(d.assigned_employee_ids) ? d.assigned_employee_ids : [],
+              requirements_updated_at: d.requirements_updated_at || d.updated_at || row.created_at,
+              created_at: d.created_at || row.created_at,
+              updated_at: d.updated_at || row.created_at,
+            };
+          })
+          .filter((x): x is ResumeProject => Boolean(x))
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      }
+
+      if (rows.length === 0) {
+        const { data: seedMark } = await sb
+          .from('csv_imports')
+          .select('id')
+          .eq('filename', '__aces_projects_seeded__')
+          .limit(1)
+          .maybeSingle();
+        if (!seedMark) {
+          const defaults = createDefaultResumeProjects();
+          const created: ResumeProject[] = [];
+          for (const d of defaults) {
+            created.push(
+              await this.createResumeProject({
+                ...d,
+                assigned_employee_ids: [],
+              })
+            );
+          }
+          await sb.from('csv_imports').insert({
+            filename: '__aces_projects_seeded__',
+            imported_by: null,
+            total_rows: created.length,
+            created_count: created.length,
+            duplicate_count: 0,
+            error_count: 0,
+            summary: { seeded_at: new Date().toISOString() },
+          });
+          return created;
+        }
+      }
+      return rows;
+    }
+
+    const store = readLocalDb();
+    if (!store.resume_projects) {
+      const defaults = createDefaultResumeProjects();
+      store.resume_projects = defaults;
+      writeLocalDb(store);
+      return defaults;
+    }
+    return [...store.resume_projects].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async findResumeProjectById(id: string): Promise<ResumeProject | null> {
+    const cleanId = (id || '').trim();
+    if (!cleanId) return null;
+    const all = await this.listResumeProjects();
+    return all.find((p) => p.id === cleanId) || null;
+  },
+
+  async createResumeProject(
+    input: Omit<ResumeProject, 'id' | 'created_at' | 'updated_at' | 'requirements_updated_at'>
+  ): Promise<ResumeProject> {
+    const now = new Date().toISOString();
+    const normalized: Omit<ResumeProject, 'id'> = {
+      name: input.name.trim(),
+      project_category: input.project_category || 'custom',
+      target_role: (input.target_role || 'Specialist').trim(),
+      client_company_id: input.client_company_id ?? null,
+      partner_id: input.partner_id ?? null,
+      client_name: (input.client_name || '').trim(),
+      status: input.status || 'active',
+      description: input.description || '',
+      responsibilities: Array.isArray(input.responsibilities) ? input.responsibilities.filter(Boolean) : [],
+      required_skills: Array.isArray(input.required_skills) ? input.required_skills.filter(Boolean) : [],
+      preferred_skills: Array.isArray(input.preferred_skills) ? input.preferred_skills.filter(Boolean) : [],
+      required_languages: Array.isArray(input.required_languages) ? input.required_languages : [],
+      required_tools: Array.isArray(input.required_tools) ? input.required_tools.filter(Boolean) : [],
+      relevant_qualifications: Array.isArray(input.relevant_qualifications)
+        ? input.relevant_qualifications.filter(Boolean)
+        : [],
+      allow_transferable: input.allow_transferable !== false,
+      assigned_employee_ids: Array.isArray(input.assigned_employee_ids) ? input.assigned_employee_ids : [],
+      requirements_updated_at: now,
+      created_by: input.created_by ?? null,
+      created_at: now,
+      updated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('resume_projects')
+        .insert({
+          name: normalized.name,
+          project_category: normalized.project_category,
+          status: normalized.status,
+          data: normalized,
+          created_by: normalized.created_by,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('id')
+        .single();
+      if (!primary.error && primary.data) {
+        return { ...normalized, id: (primary.data as { id: string }).id };
+      }
+      const fallback = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_resume_project__',
+          imported_by: normalized.created_by || null,
+          total_rows: normalized.assigned_employee_ids.length,
+          created_count: 1,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: normalized,
+        })
+        .select('id')
+        .single();
+      if (fallback.error) throw new Error(fallback.error.message);
+      return { ...normalized, id: (fallback.data as { id: string }).id };
+    }
+
+    const store = readLocalDb();
+    const created: ResumeProject = { ...normalized, id: genId() };
+    store.resume_projects = [created, ...(store.resume_projects || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateResumeProject(id: string, patch: Partial<ResumeProject>): Promise<ResumeProject> {
+    const existing = await this.findResumeProjectById(id);
+    if (!existing) throw new Error('Project not found');
+    const now = new Date().toISOString();
+
+    const reqKeys: Array<keyof ResumeProject> = [
+      'name',
+      'project_category',
+      'target_role',
+      'description',
+      'responsibilities',
+      'required_skills',
+      'preferred_skills',
+      'required_languages',
+      'required_tools',
+      'relevant_qualifications',
+      'allow_transferable',
+    ];
+    const reqChanged = reqKeys.some((k) => patch[k] !== undefined);
+
+    const next: ResumeProject = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      name: (patch.name ?? existing.name).trim(),
+      target_role: (patch.target_role ?? existing.target_role).trim(),
+      created_at: existing.created_at,
+      requirements_updated_at: reqChanged ? now : existing.requirements_updated_at,
+      updated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('resume_projects')
+        .update({
+          name: next.name,
+          project_category: next.project_category,
+          status: next.status,
+          data: next,
+          updated_at: now,
+        })
+        .eq('id', id)
+        .select('id')
+        .single();
+      if (!primary.error) return next;
+
+      const { error: fbErr } = await sb
+        .from('csv_imports')
+        .update({
+          total_rows: next.assigned_employee_ids.length,
+          summary: next,
+        })
+        .eq('id', id)
+        .eq('filename', '__aces_resume_project__');
+      if (fbErr) throw new Error(fbErr.message);
+      return next;
+    }
+
+    const store = readLocalDb();
+    const list = store.resume_projects || [];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx < 0) throw new Error('Project not found');
+    list[idx] = next;
+    store.resume_projects = list;
+    writeLocalDb(store);
+    return next;
+  },
+
+  async deleteResumeProject(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('resume_projects').delete().eq('id', id);
+      if (!primary.error) return;
+      const fb = await sb
+        .from('csv_imports')
+        .delete()
+        .eq('id', id)
+        .eq('filename', '__aces_resume_project__');
+      if (fb.error) throw new Error(fb.error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.resume_projects = (store.resume_projects || []).filter((p) => p.id !== id);
+    writeLocalDb(store);
+  },
+
+  async listProjectResumes(filter?: {
+    projectId?: string;
+    employeeId?: string;
+    batchId?: string;
+  }): Promise<ProjectResumeRecord[]> {
+    const sb = getSupabaseAdmin();
+    let rows: ProjectResumeRecord[] = [];
+    if (sb) {
+      const primary = await sb
+        .from('project_resumes')
+        .select('id, project_id, employee_id, version, status, data, generated_by, generated_at')
+        .order('generated_at', { ascending: false });
+      if (!primary.error) {
+        rows = (primary.data || []).map((r) => {
+          const row = r as {
+            id: string;
+            project_id: string;
+            employee_id: string;
+            version: number;
+            status: 'finalized';
+            data?: Partial<ProjectResumeRecord>;
+            generated_by?: string | null;
+            generated_at: string;
+          };
+          return {
+            ...(row.data as ProjectResumeRecord),
+            id: row.id,
+            project_id: row.project_id,
+            employee_id: row.employee_id,
+            version: row.version || row.data?.version || 1,
+            status: 'finalized',
+            generated_by: row.generated_by ?? row.data?.generated_by ?? null,
+            generated_at: row.generated_at || row.data?.generated_at || new Date().toISOString(),
+          };
+        });
+      } else {
+        const fb = await sb
+          .from('csv_imports')
+          .select('*')
+          .eq('filename', '__aces_project_resume__')
+          .order('created_at', { ascending: false });
+        if (fb.error) throw new Error(fb.error.message);
+        rows = (fb.data || [])
+          .map((r) => {
+            const row = r as { id: string; created_at: string; summary?: Partial<ProjectResumeRecord> };
+            const d = row.summary;
+            if (!d || !d.employee_id || !d.project_id) return null;
+            return {
+              ...(d as ProjectResumeRecord),
+              id: row.id,
+              generated_at: d.generated_at || row.created_at,
+            };
+          })
+          .filter((x): x is ProjectResumeRecord => Boolean(x));
+      }
+    } else {
+      rows = [...(readLocalDb().project_resumes || [])];
+    }
+
+    rows.sort((a, b) => b.generated_at.localeCompare(a.generated_at));
+    return rows.filter((r) => {
+      if (filter?.projectId && r.project_id !== filter.projectId) return false;
+      if (filter?.employeeId && r.employee_id !== filter.employeeId) return false;
+      if (filter?.batchId && r.batch_id !== filter.batchId) return false;
+      return true;
+    });
+  },
+
+  async findProjectResumeById(id: string): Promise<ProjectResumeRecord | null> {
+    const cleanId = (id || '').trim();
+    if (!cleanId) return null;
+    const all = await this.listProjectResumes();
+    return all.find((r) => r.id === cleanId) || null;
+  },
+
+  async getNextProjectResumeVersion(employeeId: string, projectId: string): Promise<number> {
+    const existing = await this.listProjectResumes({ employeeId, projectId });
+    const maxV = existing.reduce((m, r) => Math.max(m, r.version || 0), 0);
+    return maxV + 1;
+  },
+
+  async createProjectResume(
+    input: Omit<ProjectResumeRecord, 'id' | 'generated_at'> & { generated_at?: string }
+  ): Promise<ProjectResumeRecord> {
+    const now = input.generated_at || new Date().toISOString();
+    const recordWithoutId: Omit<ProjectResumeRecord, 'id'> = {
+      ...input,
+      status: 'finalized',
+      generated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('project_resumes')
+        .insert({
+          project_id: recordWithoutId.project_id,
+          employee_id: recordWithoutId.employee_id,
+          version: recordWithoutId.version,
+          status: 'finalized',
+          data: recordWithoutId,
+          generated_by: recordWithoutId.generated_by ?? null,
+          generated_at: now,
+        })
+        .select('id')
+        .single();
+      if (!primary.error && primary.data) {
+        return { ...recordWithoutId, id: (primary.data as { id: string }).id };
+      }
+
+      const fb = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_project_resume__',
+          imported_by: recordWithoutId.generated_by || null,
+          total_rows: 1,
+          created_count: recordWithoutId.version,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: recordWithoutId,
+        })
+        .select('id')
+        .single();
+      if (fb.error) throw new Error(fb.error.message);
+      return { ...recordWithoutId, id: (fb.data as { id: string }).id };
+    }
+
+    const store = readLocalDb();
+    const created: ProjectResumeRecord = { ...recordWithoutId, id: genId() };
+    store.project_resumes = [created, ...(store.project_resumes || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async listResumeBatchRuns(projectId?: string): Promise<ResumeBatchRun[]> {
+    const sb = getSupabaseAdmin();
+    let rows: ResumeBatchRun[] = [];
+    if (sb) {
+      const primary = await sb
+        .from('resume_batch_runs')
+        .select('id, project_id, data, created_at, updated_at')
+        .order('created_at', { ascending: false });
+      if (!primary.error) {
+        rows = (primary.data || []).map((r) => {
+          const row = r as {
+            id: string;
+            project_id: string;
+            data?: Partial<ResumeBatchRun>;
+            created_at: string;
+            updated_at: string;
+          };
+          return {
+            ...(row.data as ResumeBatchRun),
+            id: row.id,
+            project_id: row.project_id,
+            created_at: row.created_at || row.data?.created_at || new Date().toISOString(),
+            updated_at: row.updated_at || row.data?.updated_at || new Date().toISOString(),
+          };
+        });
+      } else {
+        const fb = await sb
+          .from('csv_imports')
+          .select('*')
+          .eq('filename', '__aces_resume_batch_run__')
+          .order('created_at', { ascending: false });
+        if (fb.error) throw new Error(fb.error.message);
+        rows = (fb.data || [])
+          .map((r) => {
+            const row = r as { id: string; created_at: string; summary?: Partial<ResumeBatchRun> };
+            const d = row.summary;
+            if (!d || !d.project_id) return null;
+            return {
+              ...(d as ResumeBatchRun),
+              id: row.id,
+              created_at: d.created_at || row.created_at,
+              updated_at: d.updated_at || row.created_at,
+            };
+          })
+          .filter((x): x is ResumeBatchRun => Boolean(x));
+      }
+    } else {
+      rows = [...(readLocalDb().resume_batch_runs || [])];
+    }
+    rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return projectId ? rows.filter((r) => r.project_id === projectId) : rows;
+  },
+
+  async createResumeBatchRun(
+    input: Omit<ResumeBatchRun, 'id' | 'created_at' | 'updated_at'>
+  ): Promise<ResumeBatchRun> {
+    const now = new Date().toISOString();
+    const payload: Omit<ResumeBatchRun, 'id'> = {
+      ...input,
+      created_at: now,
+      updated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('resume_batch_runs')
+        .insert({
+          project_id: payload.project_id,
+          data: payload,
+          created_by: payload.created_by ?? null,
+          created_at: now,
+          updated_at: now,
+        })
+        .select('id')
+        .single();
+      if (!primary.error && primary.data) {
+        return { ...payload, id: (primary.data as { id: string }).id };
+      }
+      const fb = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_resume_batch_run__',
+          imported_by: payload.created_by || null,
+          total_rows: payload.total_count,
+          created_count: payload.succeeded_count,
+          duplicate_count: 0,
+          error_count: payload.failed_count,
+          summary: payload,
+        })
+        .select('id')
+        .single();
+      if (fb.error) throw new Error(fb.error.message);
+      return { ...payload, id: (fb.data as { id: string }).id };
+    }
+
+    const store = readLocalDb();
+    const created: ResumeBatchRun = { ...payload, id: genId() };
+    store.resume_batch_runs = [created, ...(store.resume_batch_runs || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateResumeBatchRun(id: string, patch: Partial<ResumeBatchRun>): Promise<ResumeBatchRun> {
+    const all = await this.listResumeBatchRuns();
+    const existing = all.find((b) => b.id === id);
+    if (!existing) throw new Error('Batch run not found');
+    const now = new Date().toISOString();
+    const next: ResumeBatchRun = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('resume_batch_runs')
+        .update({ data: next, updated_at: now })
+        .eq('id', id)
+        .select('id')
+        .single();
+      if (!primary.error) return next;
+
+      const { error: fbErr } = await sb
+        .from('csv_imports')
+        .update({
+          total_rows: next.total_count,
+          created_count: next.succeeded_count,
+          error_count: next.failed_count,
+          summary: next,
+        })
+        .eq('id', id)
+        .eq('filename', '__aces_resume_batch_run__');
+      if (fbErr) throw new Error(fbErr.message);
+      return next;
+    }
+
+    const store = readLocalDb();
+    const list = store.resume_batch_runs || [];
+    const idx = list.findIndex((b) => b.id === id);
+    if (idx < 0) throw new Error('Batch run not found');
+    list[idx] = next;
+    store.resume_batch_runs = list;
+    writeLocalDb(store);
+    return next;
   },
 
   // ---------------- ACES OWN COMPANY PROFILE & KNOWLEDGE BASE ----------------

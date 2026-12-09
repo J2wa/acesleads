@@ -286,6 +286,9 @@ export interface WorkspacePayload {
   companyIntel: Record<string, CompanyIntelProfile>;
   employees: EmployeeRecord[];
   acesProfile: AcesCompanyProfile;
+  resumeProjects: ResumeProject[];
+  projectResumes: ProjectResumeRecord[];
+  resumeBatchRuns: ResumeBatchRun[];
   templates: OutreachTemplate[];
   discoveryAlerts: DiscoveryAlert[];
   discoveryMatches: DiscoveryMatch[];
@@ -895,9 +898,95 @@ export interface TailoredResumeVersion {
   created_at: string;
 }
 
+export type AcesProjectCategory =
+  | 'mos_speech_eval'
+  | 'cmos_speech_eval'
+  | 'transcription'
+  | 'multilingual_captioning'
+  | 'text_to_audio_eval'
+  | 'sft'
+  | 'python_coding_annotation'
+  | 'legal_annotation'
+  | 'medical_annotation'
+  | 'image_video_annotation'
+  | 'custom';
+
+export type ResumeDesignTemplate =
+  | 'cobalt_executive'
+  | 'slate_minimal'
+  | 'editorial_serif'
+  | 'emerald_modern'
+  | 'charcoal_compact';
+
+export type ResumeExperienceVariant =
+  | 'relevance_classic'
+  | 'skills_credentials_lead'
+  | 'impact_highlights_first'
+  | 'transferable_specialist';
+
+export interface ResumeContactVisibility {
+  show_email: boolean;
+  show_phone: boolean;
+  show_location: boolean;
+  show_linkedin: boolean;
+  show_portfolio: boolean;
+}
+
+export interface EmployeeWorkExperience {
+  id: string;
+  company_name: string;
+  role_title: string;
+  employment_type: 'company_related' | 'aces_project' | 'prior_role' | 'freelance';
+  related_company_id?: string | null;
+  start_date: string;
+  end_date: string;
+  location?: string;
+  project_categories: AcesProjectCategory[];
+  summary: string;
+  highlights: string[];
+  tools_used: string[];
+  languages_used: string[];
+  confirmed: boolean;
+  is_transferable_only?: boolean;
+}
+
+export interface EmployeeEducation {
+  id: string;
+  institution: string;
+  degree: string;
+  field_of_study: string;
+  start_year: string;
+  end_year: string;
+  honors?: string;
+}
+
+export type LanguageProficiencyLevel =
+  | 'Native'
+  | 'Fluent (C2)'
+  | 'Professional (C1)'
+  | 'Upper Intermediate (B2)'
+  | 'Intermediate (B1)'
+  | 'Basic (A2)';
+
+export interface EmployeeLanguage {
+  language: string;
+  proficiency: LanguageProficiencyLevel;
+  verified?: boolean;
+}
+
+export interface EmployeeCertification {
+  id: string;
+  name: string;
+  issuer: string;
+  year: string;
+  credential_id?: string;
+}
+
 export interface EmployeeRecord {
   id: string;
   full_name: string;
+  preferred_resume_name: string;
+  team_member_id?: string | null;
   email: string;
   domain: string;
   role_title: string;
@@ -910,14 +999,175 @@ export interface EmployeeRecord {
   phone: string;
   linkedin_url: string;
   portfolio_url: string;
+  contact_visibility: ResumeContactVisibility;
+  work_experiences: EmployeeWorkExperience[];
+  education: EmployeeEducation[];
+  languages: EmployeeLanguage[];
+  tools: string[];
+  certifications: EmployeeCertification[];
   resume_text: string;
   resume_filename: string;
   resume_url: string;
   tailored_resumes: TailoredResumeVersion[];
   notes: string;
+  profile_updated_at: string;
   created_by: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ProjectLanguageRequirement {
+  language: string;
+  min_proficiency: string;
+}
+
+export interface ResumeProject {
+  id: string;
+  name: string;
+  project_category: AcesProjectCategory;
+  target_role: string;
+  client_company_id?: string | null;
+  partner_id?: string | null;
+  client_name?: string;
+  status: 'active' | 'scoping' | 'staffing' | 'completed' | 'archived';
+  description: string;
+  responsibilities: string[];
+  required_skills: string[];
+  preferred_skills: string[];
+  required_languages: ProjectLanguageRequirement[];
+  required_tools: string[];
+  relevant_qualifications: string[];
+  allow_transferable: boolean;
+  assigned_employee_ids: string[];
+  requirements_updated_at: string;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectResumeMissingDetail {
+  category: 'skill' | 'language' | 'tool' | 'qualification' | 'profile';
+  item: string;
+  severity: 'required' | 'recommended';
+  note: string;
+}
+
+export interface ProjectResumeVisibleContact {
+  email?: string;
+  phone?: string;
+  location?: string;
+  linkedin_url?: string;
+  portfolio_url?: string;
+}
+
+export interface ProjectResumeDraftPreview {
+  employee_id: string;
+  employee_name: string;
+  preferred_resume_name: string;
+  employee_email: string;
+  project_id: string;
+  project_name: string;
+  filename: string;
+  target_role_label: string;
+  match_type: 'direct' | 'transferable';
+  match_score: number;
+  design_template: ResumeDesignTemplate;
+  experience_variant: ResumeExperienceVariant;
+  headline: string;
+  tailored_summary: string;
+  resume_markdown: string;
+  visible_contact: ProjectResumeVisibleContact;
+  selected_experiences: Array<{
+    id: string;
+    company_name: string;
+    role_title: string;
+    date_range: string;
+    relevance_score: number;
+    matched_highlights: string[];
+  }>;
+  omitted_experiences: Array<{
+    id: string;
+    company_name: string;
+    role_title: string;
+    reason: string;
+  }>;
+  highlighted_skills: string[];
+  highlighted_tools: string[];
+  highlighted_languages: string[];
+  missing_details: ProjectResumeMissingDetail[];
+  warnings: string[];
+  ready_to_generate: boolean;
+  error?: string;
+}
+
+export interface ProjectResumeRecord {
+  id: string;
+  batch_id?: string | null;
+  project_id: string;
+  project_name: string;
+  project_category: AcesProjectCategory;
+  target_role: string;
+  target_role_label: string;
+  employee_id: string;
+  employee_name: string;
+  preferred_resume_name: string;
+  employee_email: string;
+  version: number;
+  status: 'finalized';
+  filename: string;
+  design_template: ResumeDesignTemplate;
+  experience_variant: ResumeExperienceVariant;
+  match_type: 'direct' | 'transferable';
+  match_score: number;
+  headline: string;
+  tailored_summary: string;
+  resume_markdown: string;
+  visible_contact: ProjectResumeVisibleContact;
+  selected_experience_ids: string[];
+  highlighted_skills: string[];
+  highlighted_tools: string[];
+  highlighted_languages: string[];
+  missing_details: ProjectResumeMissingDetail[];
+  source_profile_updated_at: string;
+  source_project_updated_at: string;
+  generated_by?: string | null;
+  generated_by_name?: string;
+  generated_at: string;
+}
+
+export interface ResumeBatchRunItem {
+  employee_id: string;
+  employee_name: string;
+  status: 'succeeded' | 'failed';
+  resume_id?: string;
+  version?: number;
+  filename?: string;
+  design_template?: ResumeDesignTemplate;
+  experience_variant?: ResumeExperienceVariant;
+  error?: string;
+}
+
+export interface ResumeBatchRun {
+  id: string;
+  project_id: string;
+  project_name: string;
+  randomize_design: boolean;
+  randomize_experience: boolean;
+  total_count: number;
+  succeeded_count: number;
+  failed_count: number;
+  items: ResumeBatchRunItem[];
+  created_by?: string | null;
+  created_by_name?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ResumeFreshnessStatus {
+  needs_regeneration: boolean;
+  profile_changed: boolean;
+  project_changed: boolean;
+  reasons: string[];
 }
 
 export type AcesKnowledgeCategory =

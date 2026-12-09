@@ -43,6 +43,7 @@ interface EmployeesViewProps {
   employees: EmployeeRecord[];
   hasGeminiKey: boolean;
   onOpenEmployee: (employeeId: string, tab?: EmployeeDrawerTab) => void;
+  onOpenProjects?: () => void;
   onCreateEmployee: (payload: Record<string, unknown>) => Promise<EmployeeRecord | void>;
   onDeleteEmployee: (id: string) => Promise<void>;
   onBatchDeleteEmployees: (ids: string[]) => Promise<void>;
@@ -84,6 +85,7 @@ export default function EmployeesView({
   employees,
   hasGeminiKey,
   onOpenEmployee,
+  onOpenProjects,
   onCreateEmployee,
   onDeleteEmployee,
   onBatchDeleteEmployees,
@@ -586,6 +588,15 @@ export default function EmployeesView({
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {onOpenProjects && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={onOpenProjects}
+            >
+              <Sparkles size={15} /> Batch Generate by Project
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-secondary"

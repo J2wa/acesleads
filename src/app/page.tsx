@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import WorkspaceApp from '@/components/WorkspaceApp';
-import { getSessionUser } from '@/lib/auth';
+import { canManageProjects, getSessionUser } from '@/lib/auth';
+import { normalizeEmail } from '@/lib/constants';
 import { db, toSafeSettings } from '@/lib/db';
 import { isGoogleAuthConfigured } from '@/lib/supabase';
 import type { WorkspacePayload } from '@/lib/types';
@@ -22,8 +23,11 @@ export default async function HomePage() {
     partners,
     inboundEmails,
     companyIntel,
-    employees,
+    allEmployees,
     acesProfile,
+    resumeProjects,
+    allProjectResumes,
+    allBatchRuns,
     templates,
     discoveryAlerts,
     discoveryMatches,
@@ -40,12 +44,32 @@ export default async function HomePage() {
     db.listCompanyIntel(),
     db.listEmployees(),
     db.getAcesProfile(),
+    db.listResumeProjects(),
+    db.listProjectResumes(),
+    db.listResumeBatchRuns(),
     db.listTemplates(),
     db.listDiscoveryAlerts(),
     db.listDiscoveryMatches(),
     db.listCsvImports(),
     db.getSettings(),
   ]);
+
+  const isPrivileged = canManageProjects(user);
+  const cleanEmail = normalizeEmail(user.email);
+  const ownEmployee =
+    allEmployees.find((e) => e.team_member_id && e.team_member_id === user.id) ||
+    allEmployees.find((e) => cleanEmail && normalizeEmail(e.email) === cleanEmail) ||
+    null;
+
+  const employees = isPrivileged ? allEmployees : ownEmployee ? [ownEmployee] : [];
+  const projectResumes = isPrivileged
+    ? allProjectResumes
+    : ownEmployee
+      ? allProjectResumes.filter(
+          (r) => r.employee_id === ownEmployee.id && r.status === 'finalized'
+        )
+      : [];
+  const resumeBatchRuns = isPrivileged ? allBatchRuns : [];
 
   const initialData: WorkspacePayload = {
     currentUser: user,
@@ -61,6 +85,9 @@ export default async function HomePage() {
     companyIntel,
     employees,
     acesProfile,
+    resumeProjects,
+    projectResumes,
+    resumeBatchRuns,
     templates,
     discoveryAlerts,
     discoveryMatches,

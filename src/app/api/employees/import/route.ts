@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
+import { canManageProjects } from '@/lib/auth';
 import { normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
 import {
@@ -12,6 +13,9 @@ import {
 export async function POST(req: NextRequest) {
   const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
+  if (!canManageProjects(user)) {
+    return jsonError('Only admins or managers can mass import employees.', 403);
+  }
 
   try {
     const body = (await req.json()) as {
@@ -120,6 +124,8 @@ export async function POST(req: NextRequest) {
       try {
         const created = await db.createEmployee({
           full_name: effectiveName,
+          preferred_resume_name: effectiveName,
+          team_member_id: null,
           email,
           domain,
           role_title: (row.role_title || '').trim(),
@@ -132,11 +138,24 @@ export async function POST(req: NextRequest) {
           phone: (row.phone || '').trim(),
           linkedin_url: (row.linkedin_url || '').trim(),
           portfolio_url: (row.portfolio_url || '').trim(),
+          contact_visibility: {
+            show_email: true,
+            show_phone: false,
+            show_location: true,
+            show_linkedin: true,
+            show_portfolio: true,
+          },
+          work_experiences: [],
+          education: [],
+          languages: [],
+          tools: [],
+          certifications: [],
           resume_text: (row.resume_text || '').trim(),
           resume_filename: '',
           resume_url: (row.resume_url || '').trim(),
           tailored_resumes: [],
           notes: (row.notes || '').trim(),
+          profile_updated_at: new Date().toISOString(),
           created_by: user.id,
         });
         if (created.email) byEmail.set(normalizeEmail(created.email), created);

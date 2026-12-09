@@ -10,6 +10,7 @@ import {
   CheckSquare,
   FileSearch,
   FileText,
+  FolderKanban,
   Handshake,
   Inbox,
   Kanban,
@@ -21,6 +22,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  UserCheck,
   Users,
   Wrench,
   X,
@@ -50,6 +52,7 @@ import type {
   InboundEmail,
   Opportunity,
   PartnerRecord,
+  ResumeProject,
   Role,
   SavedOutreachDraftIntel,
   TemplateServiceLine,
@@ -67,11 +70,13 @@ import DiscoveryView from './DiscoveryView';
 import EmployeeDrawer from './EmployeeDrawer';
 import EmployeesView from './EmployeesView';
 import InboxView from './InboxView';
+import MyProjectResumesView from './MyProjectResumesView';
 import MyWorkView from './MyWorkView';
 import OutreachComposerModal from './OutreachComposerModal';
 import OutreachView from './OutreachView';
 import PartnersView from './PartnersView';
 import PipelineView from './PipelineView';
+import ProjectsView from './ProjectsView';
 import SettingsView from './SettingsView';
 import TemplatesView from './TemplatesView';
 
@@ -86,6 +91,8 @@ type NavTab =
   | 'outreach'
   | 'partners'
   | 'employees'
+  | 'projects'
+  | 'my-resumes'
   | 'aces-profile'
   | 'discovery'
   | 'templates'
@@ -102,6 +109,8 @@ const TAB_TITLES: Record<NavTab, string> = {
   outreach: 'Outreach History',
   partners: 'Partners & Contracts',
   employees: 'Employees & Talent Bench',
+  projects: 'Projects & Batch Resumes',
+  'my-resumes': 'My Project Resumes',
   'aces-profile': 'ACES Company Profile & AI Docs',
   discovery: 'AI Lead Hunter & Discovery',
   templates: 'Templates & Insights',
@@ -137,6 +146,25 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     };
   }>({ open: false });
   const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+
+  const isAdminOrManager =
+    data.currentUser.role === 'admin' || data.currentUser.role === 'manager';
+
+  const ownEmployee = useMemo(() => {
+    const emailLow = data.currentUser.email.toLowerCase();
+    return (
+      (data.employees || []).find((e) => e.team_member_id === data.currentUser.id) ||
+      (data.employees || []).find((e) => e.email && e.email.toLowerCase() === emailLow) ||
+      null
+    );
+  }, [data.employees, data.currentUser]);
+
+  const ownResumeCount = useMemo(() => {
+    if (!ownEmployee) return 0;
+    return (data.projectResumes || []).filter(
+      (r) => r.employee_id === ownEmployee.id && r.status === 'finalized'
+    ).length;
+  }, [data.projectResumes, ownEmployee]);
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
@@ -579,6 +607,34 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             </span>
             <span className="nav-count" title="Employees & talent bench">
               {(data.employees || []).length}
+            </span>
+          </button>
+
+          {isAdminOrManager && (
+            <button
+              type="button"
+              className={`nav-item ${activeTab === 'projects' ? 'active' : ''}`}
+              onClick={() => navTo('projects')}
+            >
+              <span className="nav-item-left">
+                <FolderKanban size={16} /> Projects &amp; Resumes
+              </span>
+              <span className="nav-count" title="ACES staffing & batch resume projects">
+                {(data.resumeProjects || []).length}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'my-resumes' ? 'active' : ''}`}
+            onClick={() => navTo('my-resumes')}
+          >
+            <span className="nav-item-left">
+              <UserCheck size={16} /> My Project Resumes
+            </span>
+            <span className="nav-count" title="Your finalized project resumes">
+              {ownResumeCount}
             </span>
           </button>
         </nav>
@@ -1105,6 +1161,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               employees={data.employees || []}
               hasGeminiKey={data.settings.has_gemini_key}
               onOpenEmployee={openEmployeeDrawer}
+              onOpenProjects={isAdminOrManager ? () => navTo('projects') : undefined}
               onCreateEmployee={async (payload) => {
                 const res = await apiMutate<{ employee: EmployeeRecord }>(
                   '/api/employees',
@@ -1155,6 +1212,53 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                   errorCount: number;
                 }>('/api/employees/import', 'POST', payload);
               }}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'projects' && isAdminOrManager && (
+            <ProjectsView
+              projects={data.resumeProjects || []}
+              projectResumes={data.projectResumes || []}
+              batchRuns={data.resumeBatchRuns || []}
+              employees={data.employees || []}
+              companies={data.companies}
+              partners={data.partners}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onCreateProject={async (payload) => {
+                const res = await apiMutate<{ project: ResumeProject }>(
+                  '/api/projects',
+                  'POST',
+                  payload
+                );
+                return res.project;
+              }}
+              onUpdateProject={async (id, patch) => {
+                const res = await apiMutate<{ project: ResumeProject }>(
+                  `/api/projects/${id}`,
+                  'PATCH',
+                  patch
+                );
+                return res.project;
+              }}
+              onDeleteProject={async (id) => {
+                await apiMutate(`/api/projects/${id}`, 'DELETE');
+              }}
+              onOpenEmployee={(empId) => openEmployeeDrawer(empId, 'profile')}
+              onRefreshWorkspace={refreshWorkspace}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'my-resumes' && (
+            <MyProjectResumesView
+              key={`${data.currentUser.id}-${ownEmployee?.profile_updated_at || 'none'}`}
+              currentUser={data.currentUser}
+              employee={ownEmployee}
+              projectResumes={data.projectResumes || []}
+              projects={data.resumeProjects || []}
+              companies={data.companies}
+              onRefreshWorkspace={refreshWorkspace}
               onToast={showToast}
             />
           )}
@@ -1302,6 +1406,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         onClose={() => setDrawerEmployeeId(null)}
         companies={data.companies}
         partners={data.partners}
+        projects={data.resumeProjects || []}
+        projectResumes={data.projectResumes || []}
         hasGeminiKey={data.settings.has_gemini_key}
         onUpdateEmployee={async (id: string, patch: Record<string, unknown>) => {
           const res = await apiMutate<{ employee: EmployeeRecord }>(
@@ -1429,6 +1535,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           className={`mobile-bottom-item ${
             mobileMenuOpen ||
             activeTab === 'employees' ||
+            activeTab === 'projects' ||
+            activeTab === 'my-resumes' ||
             activeTab === 'aces-profile' ||
             activeTab === 'inbox' ||
             activeTab === 'company-profile' ||

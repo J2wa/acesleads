@@ -1,12 +1,16 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
+import { canManageProjects } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { normalizeAvailability } from '@/lib/employee-csv';
 import type { EmployeeAvailability } from '@/lib/types';
 
 export async function POST(req: NextRequest) {
-  const { errorResponse } = await requireUser();
+  const { user, errorResponse } = await requireUser();
   if (errorResponse) return errorResponse;
+  if (!canManageProjects(user)) {
+    return jsonError('Only admins or managers can perform batch employee actions.', 403);
+  }
 
   try {
     const body = (await req.json()) as {

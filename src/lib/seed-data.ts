@@ -13,6 +13,9 @@ import type {
   OutreachLog,
   OutreachTemplate,
   PartnerRecord,
+  ProjectResumeRecord,
+  ResumeBatchRun,
+  ResumeProject,
   TeamMember,
   WorkspaceSettings,
 } from './types';
@@ -29,10 +32,144 @@ export interface LocalDbSchema {
   company_intel?: Record<string, CompanyIntelProfile>;
   employees?: EmployeeRecord[];
   aces_company_profile?: AcesCompanyProfile;
+  resume_projects?: ResumeProject[];
+  project_resumes?: ProjectResumeRecord[];
+  resume_batch_runs?: ResumeBatchRun[];
   discovery_alerts: DiscoveryAlert[];
   discovery_matches: DiscoveryMatch[];
   csv_imports: CsvImportRecord[];
   workspace_settings: WorkspaceSettings;
+}
+
+export function createDefaultResumeProjects(): ResumeProject[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'proj-cmos-speech',
+      name: 'CMOS Speech Evaluation',
+      project_category: 'cmos_speech_eval',
+      target_role: 'Paired Speech Comparison Evaluator (CMOS)',
+      client_company_id: null,
+      partner_id: null,
+      client_name: 'Speech & Voice AI Bench',
+      status: 'active',
+      description:
+        'Blind side-by-side Comparative Mean Opinion Score (CMOS) listening evaluations comparing speech synthesis checkpoints on naturalness, prosody, pronunciation, and structured written comparative justifications.',
+      responsibilities: [
+        'Conduct blind A/B paired audio comparisons across model checkpoints using CMOS scales',
+        'Author clear, objective written comparative justifications detailing prosody, pacing, and artifact differences',
+        'Escalate subtle audio distortions and maintain high inter-annotator agreement',
+      ],
+      required_skills: [
+        'CMOS Paired Speech Comparisons',
+        'Written Comparative Justifications',
+        'Prosody & Audio Artifact Evaluation',
+      ],
+      preferred_skills: ['MOS Perceptual Listening Evaluation', 'Turn-Taking Latency QA'],
+      required_languages: [{ language: 'English', min_proficiency: 'Fluent (C2)' }],
+      required_tools: ['Praat', 'Audacity'],
+      relevant_qualifications: ['Verified listening calibration & written justification accuracy'],
+      allow_transferable: true,
+      assigned_employee_ids: ['emp-3', 'emp-5'],
+      requirements_updated_at: now,
+      created_by: 'tm-admin-1',
+      created_at: now,
+      updated_at: now,
+    },
+    {
+      id: 'proj-multilingual-captioning',
+      name: 'Multilingual Captioning',
+      project_category: 'multilingual_captioning',
+      target_role: 'Multilingual Captioning & Subtitle Timing Specialist',
+      client_company_id: null,
+      partner_id: null,
+      client_name: 'Multilingual Video & Media Pod',
+      status: 'active',
+      description:
+        'Timecoded English and Tagalog/Taglish verbatim transcription, SRT/VTT subtitle timing segmentation, CPS compliance, and speaker diarization.',
+      responsibilities: [
+        'Create frame-accurate SRT and VTT caption tracks adhering to reading-speed and line-break rules',
+        'Produce verbatim bilingual transcriptions accurately preserving English/Tagalog code-switching',
+        'Audit non-speech tags, speaker changes, and subtitle synchronization against video cuts',
+      ],
+      required_skills: [
+        'Multilingual Transcription',
+        'Subtitle Timing & Segmentation',
+        'Code-Switching Localization QA',
+      ],
+      preferred_skills: ['Speaker Diarization & Timestamps'],
+      required_languages: [
+        { language: 'English', min_proficiency: 'Fluent (C2)' },
+        { language: 'Tagalog', min_proficiency: 'Native' },
+      ],
+      required_tools: ['Aegisub', 'SRT / VTT Timing'],
+      relevant_qualifications: ['Verified English and Tagalog language fluency'],
+      allow_transferable: true,
+      assigned_employee_ids: ['emp-5', 'emp-6', 'emp-3'],
+      requirements_updated_at: now,
+      created_by: 'tm-admin-1',
+      created_at: now,
+      updated_at: now,
+    },
+    {
+      id: 'proj-medical-safety',
+      name: 'Clinical Scribe Safety Audit',
+      project_category: 'medical_annotation',
+      target_role: 'Clinical AI Annotation & Medical Safety Reviewer',
+      client_company_id: null,
+      partner_id: null,
+      client_name: 'Clinical AI Partner Pod',
+      status: 'staffing',
+      description:
+        'SOAP note accuracy auditing, medication/allergy omission detection, and diagnostic VLM safety evaluations.',
+      responsibilities: [
+        'Audit ambient clinical scribe SOAP documentation against ground-truth encounter transcripts',
+        'Flag contraindicated dosing errors and hallucinated allergy assertions using clinical safety rubrics',
+      ],
+      required_skills: ['SOAP Note QA', 'Clinical Hallucination Audits', 'Medical VLM Reasoning'],
+      preferred_skills: ['ICD-10 / CPT Coding'],
+      required_languages: [{ language: 'English', min_proficiency: 'Professional (C1)' }],
+      required_tools: ['ICD-10 / CPT Reference'],
+      relevant_qualifications: ['Licensed Physician (MD), RN, or clinical specialist'],
+      allow_transferable: false,
+      assigned_employee_ids: ['emp-1'],
+      requirements_updated_at: now,
+      created_by: 'tm-admin-1',
+      created_at: now,
+      updated_at: now,
+    },
+    {
+      id: 'proj-python-sft',
+      name: 'Python Coding & SFT Evaluation',
+      project_category: 'python_coding_annotation',
+      target_role: 'Python Code Evaluation & SFT Specialist',
+      client_company_id: null,
+      partner_id: null,
+      client_name: 'Foundation Model Engineering Pod',
+      status: 'active',
+      description:
+        'Reviewing Python debugging trajectories, pytest unit tests, JSONL validation pipelines, and high-signal SFT gold responses.',
+      responsibilities: [
+        'Verify Python patches and reproducible pytest failure cases cleanly',
+        'Author rubric-scored SFT gold responses and trajectory critiques',
+      ],
+      required_skills: [
+        'Python / JSONL Pipelines',
+        'Supervised Fine-Tuning (SFT)',
+        'Unit Test Verification',
+      ],
+      preferred_skills: ['GUI Agent Trajectories'],
+      required_languages: [{ language: 'English', min_proficiency: 'Professional (C1)' }],
+      required_tools: ['Python', 'Git', 'Pytest'],
+      relevant_qualifications: ['Documented Python engineering or quantitative CS background'],
+      allow_transferable: true,
+      assigned_employee_ids: ['emp-4'],
+      requirements_updated_at: now,
+      created_by: 'tm-admin-1',
+      created_at: now,
+      updated_at: now,
+    },
+  ];
 }
 
 export function createDefaultAcesCompanyProfile(): AcesCompanyProfile {
@@ -850,6 +987,8 @@ export function createSeedData(): LocalDbSchema {
     {
       id: 'emp-1',
       full_name: 'Dr. Clarisse Mendoza, MD',
+      preferred_resume_name: 'Clarisse Mendoza, MD',
+      team_member_id: null,
       email: 'clarisse.mendoza@acesintelligence.xyz',
       domain: 'Clinical & Healthcare AI',
       role_title: 'Senior Clinical AI Safety Reviewer',
@@ -863,42 +1002,130 @@ export function createSeedData(): LocalDbSchema {
       ],
       credentials: 'PRC-Licensed Physician (MD), Internal Medicine Residency',
       experience_years: 7,
-      location: 'Manila, PH (US/EU Overnight SLA)',
+      location: 'Manila, PH',
       availability: 'available',
       hourly_rate: '$42/hr (Pod Allocation)',
       phone: '+63 917 555 0142',
       linkedin_url: 'https://linkedin.com/in/dr-clarisse-mendoza-md',
       portfolio_url: '',
+      contact_visibility: {
+        show_email: true,
+        show_phone: false,
+        show_location: true,
+        show_linkedin: true,
+        show_portfolio: false,
+      },
+      languages: [
+        { language: 'English', proficiency: 'Fluent (C2)', verified: true },
+        { language: 'Tagalog', proficiency: 'Native', verified: true },
+      ],
+      tools: ['ICD-10 / CPT Reference', 'Clinical Rubric Workspaces'],
+      education: [
+        {
+          id: 'edu-emp1-1',
+          institution: 'University of the Philippines Manila',
+          degree: 'Doctor of Medicine (MD)',
+          field_of_study: 'Medicine',
+          start_year: '2014',
+          end_year: '2019',
+        },
+      ],
+      certifications: [
+        {
+          id: 'cert-emp1-1',
+          name: 'PRC Physician License #0148821',
+          issuer: 'Professional Regulation Commission (PH)',
+          year: '2019',
+          credential_id: '0148821',
+        },
+        {
+          id: 'cert-emp1-2',
+          name: 'Good Clinical Practice (GCP) & HIPAA Privacy Training',
+          issuer: 'Clinical Compliance Program',
+          year: '2023',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-emp1-aces',
+          company_name: 'ACES Intelligence',
+          role_title: 'Senior Clinical AI Safety Reviewer',
+          employment_type: 'aces_project',
+          start_date: '2024-01',
+          end_date: 'Present',
+          location: 'Manila, PH',
+          project_categories: ['medical_annotation', 'sft'],
+          summary: 'Lead medical safety auditor for clinical LLMs, ambient scribes, and diagnostic VLM evaluations.',
+          highlights: [
+            'Audited ambient AI scribe SOAP notes for medication dosing omissions and allergy alert accuracy.',
+            'Designed step-level clinical reasoning rubrics and adjudicated clinician disagreements on chest X-ray and dermatology VLM evaluations.',
+            'Authored clinical triage SFT datasets across primary care, urgent care, and cardiology workflows.',
+          ],
+          tools_used: ['ICD-10 / CPT Reference', 'Clinical Rubric Workspaces'],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp1-stlukes',
+          company_name: "St. Luke's Medical Center",
+          role_title: 'Resident Physician, Internal Medicine',
+          employment_type: 'prior_role',
+          start_date: '2019-06',
+          end_date: '2024-01',
+          location: 'Manila, PH',
+          project_categories: ['medical_annotation'],
+          summary: 'Full-time inpatient and outpatient internal medicine resident.',
+          highlights: [
+            'Authored structured EHR SOAP documentation across complex multi-morbidity inpatient and outpatient encounters.',
+            'Co-authored hospital quality improvement audit reviewing discharge prescription accuracy.',
+          ],
+          tools_used: ['ICD-10 / CPT Reference'],
+          languages_used: ['English', 'Tagalog'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp1-barista',
+          company_name: 'Bean & Leaf Coffee Co.',
+          role_title: 'Part-Time Barista & Shift Lead',
+          employment_type: 'prior_role',
+          start_date: '2015-05',
+          end_date: '2017-08',
+          location: 'Manila, PH',
+          project_categories: [],
+          summary: 'College summer hospitality counter work.',
+          highlights: [
+            'Operated espresso bar, restocked pastry inventory, and balanced shift cash drawers.',
+          ],
+          tools_used: [],
+          languages_used: ['English', 'Tagalog'],
+          confirmed: true,
+        },
+      ],
       resume_filename: 'clarisse-mendoza-md-master.md',
       resume_url: '',
       resume_text: `# Dr. Clarisse Mendoza, MD
 Clinical AI Safety Reviewer & Internal Medicine Physician · Manila, Philippines
 
 ## Summary
-PRC-licensed physician with 5+ years of hospital internal medicine practice and 2+ years evaluating clinical LLMs, ambient medical scribes, and diagnostic vision-language models. Experienced in structured disagreement adjudication (>98% IAA) and FDA-aligned clinical risk taxonomies.
+PRC-licensed physician with hospital internal medicine practice and experience evaluating clinical LLMs, ambient medical scribes, and diagnostic vision-language models.
 
 ## Experience
 ### Senior Clinical AI Safety Reviewer — ACES Intelligence (2024 – Present)
-- Lead medical safety audits for ambient AI scribe startups across 4,500+ SOAP notes, catching medication dosing omissions and fabricated allergy alerts before model release.
-- Designed step-level clinical reasoning rubrics and adjudicated inter-clinician disagreements on chest X-ray and dermatology VLM evaluations under <24h Manila overnight turnaround.
-- Built gold-standard clinical triage SFT datasets across primary care, urgent care, and cardiology scenarios.
+- Lead medical safety audits for ambient AI scribe startups across SOAP notes, catching medication dosing omissions and allergy alerts before model release.
+- Designed step-level clinical reasoning rubrics and adjudicated inter-clinician disagreements on diagnostic VLM evaluations.
 
 ### Resident Physician, Internal Medicine — St. Luke's Medical Center (2019 – 2024)
-- Managed 35+ daily inpatient and outpatient cases, authored structured EHR SOAP documentation, and mentored 12 junior medical clerks on diagnostic differential workflows.
-- Co-authored hospital quality improvement audit reducing discharge prescription discrepancies by 31%.
+- Authored structured EHR SOAP documentation and co-authored hospital discharge prescription quality audits.
 
 ### Part-Time Barista & Café Shift Lead — Bean & Leaf Coffee Co. (2015 – 2017)
-- Operated espresso machines, managed morning inventory restocking, balanced cash registers, and trained 4 part-time counter staff during pre-med college summers.
-
-### Freelance Event Usher & Registration Staff — Metro Expo Events (2014 – 2015)
-- Checked in attendees at weekend trade fairs, handed out event lanyards, and directed foot traffic at convention booths.
+- Operated espresso machines and balanced shift registers.
 
 ## Education & Credentials
 - Doctor of Medicine (MD), University of the Philippines Manila
-- PRC Physician License #0148821 (Active, Good Standing)
-- Good Clinical Practice (GCP) & HIPAA Privacy Training Certified`,
+- PRC Physician License #0148821 (Active)`,
       tailored_resumes: [],
       notes: 'Lead clinician for MedSight & ambient clinical scribe 50-sample proof pods.',
+      profile_updated_at: daysAgoIso(2),
       created_by: 'tm-admin-1',
       created_at: daysAgoIso(18),
       updated_at: daysAgoIso(2),
@@ -906,6 +1133,8 @@ PRC-licensed physician with 5+ years of hospital internal medicine practice and 
     {
       id: 'emp-2',
       full_name: 'Atty. Rafael Navarro, JD',
+      preferred_resume_name: 'Rafael Navarro, JD',
+      team_member_id: null,
       email: 'rafael.navarro@acesintelligence.xyz',
       domain: 'Legal & Compliance AI',
       role_title: 'Lead Legal AI & Citation Grounding Specialist',
@@ -925,32 +1154,117 @@ PRC-licensed physician with 5+ years of hospital internal medicine practice and 
       phone: '+63 917 555 0198',
       linkedin_url: 'https://linkedin.com/in/atty-rafael-navarro',
       portfolio_url: '',
+      contact_visibility: {
+        show_email: true,
+        show_phone: false,
+        show_location: true,
+        show_linkedin: true,
+        show_portfolio: false,
+      },
+      languages: [
+        { language: 'English', proficiency: 'Fluent (C2)', verified: true },
+        { language: 'Tagalog', proficiency: 'Native', verified: true },
+      ],
+      tools: ['Clause Taxonomy Sheets', 'JSONL QA Tools'],
+      education: [
+        {
+          id: 'edu-emp2-1',
+          institution: 'Ateneo de Manila School of Law',
+          degree: 'Juris Doctor (JD)',
+          field_of_study: 'Law',
+          start_year: '2016',
+          end_year: '2020',
+          honors: 'Second Honors',
+        },
+      ],
+      certifications: [
+        {
+          id: 'cert-emp2-1',
+          name: 'Philippine Bar Admission',
+          issuer: 'Supreme Court / IBP',
+          year: '2020',
+        },
+        {
+          id: 'cert-emp2-2',
+          name: 'CIPP/US Privacy Credential',
+          issuer: 'IAPP',
+          year: '2022',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-emp2-aces',
+          company_name: 'ACES Intelligence',
+          role_title: 'Legal AI Evaluation Lead',
+          employment_type: 'aces_project',
+          start_date: '2024-02',
+          end_date: 'Present',
+          location: 'Makati, PH',
+          project_categories: ['legal_annotation', 'sft'],
+          summary: 'Legal RAG citation grounding and commercial contract redlining evaluation specialist.',
+          highlights: [
+            'Audited AI-generated M&A due diligence memos and commercial MSA redlines for hallucinated case citations and omitted indemnity clauses.',
+            'Authored adversarial legal red-teaming prompts and structured error taxonomies for regulatory compliance copilots.',
+          ],
+          tools_used: ['Clause Taxonomy Sheets', 'JSONL QA Tools'],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp2-cruz',
+          company_name: 'Cruz & Partners Law Offices',
+          role_title: 'Senior Corporate & Tech Counsel',
+          employment_type: 'prior_role',
+          start_date: '2020-08',
+          end_date: '2024-01',
+          location: 'Makati, PH',
+          project_categories: ['legal_annotation'],
+          summary: 'Commercial technology contracts and privacy compliance practice.',
+          highlights: [
+            'Negotiated SaaS MSAs, DPAs, IP licensing agreements, and investment term sheets across cross-border software engagements.',
+            'Conducted regulatory gap assessments across GDPR and fintech frameworks.',
+          ],
+          tools_used: [],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp2-retail',
+          company_name: 'Urban Footwear Outlet',
+          role_title: 'Retail Sales Associate',
+          employment_type: 'prior_role',
+          start_date: '2016-06',
+          end_date: '2017-04',
+          location: 'Manila, PH',
+          project_categories: [],
+          summary: 'Part-time retail store associate.',
+          highlights: ['Processed POS returns and organized stockroom footwear shelves.'],
+          tools_used: [],
+          languages_used: ['English', 'Tagalog'],
+          confirmed: true,
+        },
+      ],
       resume_filename: 'rafael-navarro-jd-master.md',
       resume_url: '',
       resume_text: `# Atty. Rafael Navarro, JD
 Bar-Admitted Corporate Attorney & Legal AI Evaluation Specialist · Makati, PH
 
-## Summary
-Bar-admitted corporate & technology attorney specializing in commercial contract redlining, statutory citation verification, and LLM/RAG hallucination audits for LegalTech copilots.
-
 ## Experience
 ### Legal AI Evaluation Lead — ACES Intelligence (2024 – Present)
-- Audited 3,200+ AI-generated M&A due diligence memos and commercial MSA redlines for hallucinated case citations, misquoted statutory clauses, and omitted indemnity carve-outs.
-- Authored adversarial legal red-teaming prompts and structured error taxonomies for SEC, GDPR, and cross-border vendor compliance copilots.
-- Managed 4-attorney adjudication pods delivering <24h Manila overnight regression suites.
+- Audited AI M&A memos and MSA redlines for hallucinated case citations and statutory compliance.
 
 ### Senior Corporate & Tech Counsel — Cruz & Partners Law Offices (2020 – 2024)
-- Negotiated 180+ SaaS MSAs, DPAs, IP licensing agreements, and Series A/B investment term sheets for US, UK, and APAC software clients.
-- Led regulatory gap assessments across data privacy and fintech licensing frameworks.
+- Negotiated SaaS MSAs, DPAs, and IP licensing agreements.
 
 ### Retail Sales Associate — Urban Footwear Outlet (2016 – 2017)
-- Assisted mall customers with shoe sizing, organized stockroom shelves, and processed POS returns during law school evening breaks.
+- Processed POS returns and organized stockroom shelves.
 
 ## Education & Credentials
 - Juris Doctor (JD), Ateneo de Manila School of Law (Second Honors)
-- Admitted to the Philippine Bar (2020) · CIPP/US Privacy Credential`,
+- Philippine Bar (2020) · CIPP/US`,
       tailored_resumes: [],
       notes: 'Ready for LexBridge legal citation grounding and contract redlining pods.',
+      profile_updated_at: daysAgoIso(1),
       created_by: 'tm-manager-1',
       created_at: daysAgoIso(14),
       updated_at: daysAgoIso(1),
@@ -958,16 +1272,18 @@ Bar-admitted corporate & technology attorney specializing in commercial contract
     {
       id: 'emp-3',
       full_name: 'Camille Bautista',
+      preferred_resume_name: 'Camille Bautista',
+      team_member_id: null,
       email: 'camille.bautista@acesintelligence.xyz',
       domain: 'Voice & Speech AI',
       role_title: 'Speech QA & Multilingual Audio Eval Lead',
       skills: [
-        'MOS / CMOS Perceptual Evals',
-        'Taglish & SEA Code-Switching',
-        'Turn-Taking Latency QA',
-        'ASR Diarization & Timestamps',
-        'Acoustic Noise Testing',
-        'Praat & Audacity',
+        'CMOS Paired Speech Comparisons',
+        'Written Comparative Justifications',
+        'MOS Perceptual Listening Evaluation',
+        'Multilingual Transcription',
+        'Code-Switching Localization QA',
+        'Speaker Diarization & Timestamps',
       ],
       credentials: 'BA Linguistics (Cum Laude), Bilingual EN/TL/Cebuano',
       experience_years: 5,
@@ -977,33 +1293,118 @@ Bar-admitted corporate & technology attorney specializing in commercial contract
       phone: '+63 918 555 0211',
       linkedin_url: 'https://linkedin.com/in/camille-bautista-speech',
       portfolio_url: '',
+      contact_visibility: {
+        show_email: true,
+        show_phone: false,
+        show_location: true,
+        show_linkedin: true,
+        show_portfolio: false,
+      },
+      languages: [
+        { language: 'Tagalog', proficiency: 'Native', verified: true },
+        { language: 'English', proficiency: 'Fluent (C2)', verified: true },
+        { language: 'Cebuano', proficiency: 'Fluent (C2)', verified: true },
+      ],
+      tools: ['Praat', 'Audacity', 'ELAN', 'SRT / VTT Timing'],
+      education: [
+        {
+          id: 'edu-emp3-1',
+          institution: 'University of the Philippines Diliman',
+          degree: 'BA Linguistics',
+          field_of_study: 'Linguistics',
+          start_year: '2015',
+          end_year: '2019',
+          honors: 'Cum Laude',
+        },
+      ],
+      certifications: [
+        {
+          id: 'cert-emp3-1',
+          name: 'Speech & Prosody Quality Calibration Specialist',
+          issuer: 'ACES Audio Lab QA',
+          year: '2024',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-emp3-aces',
+          company_name: 'ACES Intelligence',
+          role_title: 'Speech QA & Audio Eval Lead',
+          employment_type: 'aces_project',
+          start_date: '2023-03',
+          end_date: 'Present',
+          location: 'Quezon City, PH',
+          project_categories: [
+            'cmos_speech_eval',
+            'mos_speech_eval',
+            'transcription',
+            'multilingual_captioning',
+            'text_to_audio_eval',
+          ],
+          summary:
+            'Linguistic evaluation specialist covering MOS/CMOS speech quality benchmarks and multilingual Taglish/SEA audio corpora.',
+          highlights: [
+            'Conducted paired CMOS and MOS perceptual listening evaluations with structured written comparative justifications for TTS naturalness and prosody.',
+            'Annotated Taglish and accented English speech corpora with phoneme-level and speaker-diarization timestamps in Praat and Audacity.',
+          ],
+          tools_used: ['Praat', 'Audacity', 'ELAN'],
+          languages_used: ['English', 'Tagalog', 'Cebuano'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp3-pacific',
+          company_name: 'Pacific Voice Tech',
+          role_title: 'Computational Linguist',
+          employment_type: 'prior_role',
+          start_date: '2021-02',
+          end_date: '2023-02',
+          location: 'Manila, PH',
+          project_categories: ['cmos_speech_eval', 'text_to_audio_eval', 'transcription'],
+          summary: 'Annotated prosody breaks, disfluencies, and entity normalization rules for neural TTS.',
+          highlights: [
+            'Scored paired neural TTS voice outputs for prosody breaks, breathing realism, and entity pronunciation accuracy.',
+            'Validated multilingual IVR transcription alignment and timecoded speaker turns.',
+          ],
+          tools_used: ['Praat', 'ELAN'],
+          languages_used: ['English', 'Tagalog'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp3-bpo',
+          company_name: 'Horizon BPO',
+          role_title: 'Customer Service Representative (Travel Account)',
+          employment_type: 'prior_role',
+          start_date: '2019-06',
+          end_date: '2020-12',
+          location: 'Quezon City, PH',
+          project_categories: [],
+          summary: 'Travel customer support phone desk.',
+          highlights: ['Handled inbound hotel bookings and airline seat rebookings over phone queues.'],
+          tools_used: [],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+      ],
       resume_filename: 'camille-bautista-speech-master.md',
       resume_url: '',
       resume_text: `# Camille Bautista
 Speech QA & Multilingual Voice AI Evaluation Lead · Quezon City, PH
 
-## Summary
-Linguist and speech data evaluation lead with 5 years of experience scoring real-time voice agents, TTS prosody (MOS/CMOS), turn-taking barge-in latency, and Taglish/Southeast Asian code-switching ASR models.
-
 ## Experience
 ### Speech QA & Audio Eval Lead — ACES Intelligence (2023 – Present)
-- Directed 50-sample overnight MOS/CMOS benchmarking and barge-in/endpointing latency audits for Series A/B voice agent labs.
-- Curated 120+ hours of multi-speaker acoustic noise and Taglish/English code-switching speech corpora with phoneme-level and speaker-diarization timestamps (>98.4% IAA).
-- Built QA calibration guides for accented English, Tagalog, Cebuano, and Bahasa Indonesia customer support voice bots.
+- Conducted paired CMOS and MOS listening evaluations with written justifications and multilingual diarization timestamps.
 
 ### Computational Linguist — Pacific Voice Tech (2021 – 2023)
-- Annotated prosody breaks, disfluencies, and entity normalization rules for neural TTS voices across call-center IVR deployments.
+- Annotated prosody breaks and neural TTS pronunciation rules.
 
-### Customer Service Representative (Travel Account) — Horizon BPO (2019 – 2020)
-- Handled inbound hotel booking cancellations, luggage inquiries, and airline seat rebookings over phone queues.
-
-### Campus Library Desk Assistant — UP Diliman (2018 – 2019)
-- Shelved returned periodicals, issued library cards, and maintained quiet-zone sign-in logs.
+### Customer Service Representative — Horizon BPO (2019 – 2020)
+- Handled hotel and airline phone support queues.
 
 ## Education
 - BA Linguistics (Cum Laude), University of the Philippines Diliman`,
       tailored_resumes: [],
       notes: 'Currently supporting VoxSEA Labs voice regression sprint; available for secondary audit review.',
+      profile_updated_at: daysAgoIso(3),
       created_by: 'tm-manager-1',
       created_at: daysAgoIso(12),
       updated_at: daysAgoIso(3),
@@ -1011,16 +1412,18 @@ Linguist and speech data evaluation lead with 5 years of experience scoring real
     {
       id: 'emp-4',
       full_name: 'Marco Villanueva',
+      preferred_resume_name: 'Marco Villanueva',
+      team_member_id: null,
       email: 'marco.villanueva@acesintelligence.xyz',
       domain: 'Multimodal VLM & Robotics',
       role_title: 'Multimodal Data Ops & GUI Trajectory Engineer',
       skills: [
+        'Python / JSONL Pipelines',
+        'Supervised Fine-Tuning (SFT)',
+        'Unit Test Verification',
         '30fps Egocentric Video QA',
         'GUI Agent Trajectories',
         'Chart & OCR Series-Swap Grounding',
-        'Python / JSONL Pipelines',
-        'Temporal Action Tagging',
-        'VLM Regression Evals',
       ],
       credentials: 'BS Computer Engineering, Python & CVAT Automation',
       experience_years: 4,
@@ -1030,36 +1433,343 @@ Linguist and speech data evaluation lead with 5 years of experience scoring real
       phone: '+63 917 555 0377',
       linkedin_url: 'https://linkedin.com/in/marco-villanueva-vlm',
       portfolio_url: 'https://github.com/marcov-dataops',
+      contact_visibility: {
+        show_email: true,
+        show_phone: false,
+        show_location: true,
+        show_linkedin: true,
+        show_portfolio: true,
+      },
+      languages: [
+        { language: 'English', proficiency: 'Fluent (C2)', verified: true },
+        { language: 'Tagalog', proficiency: 'Native', verified: true },
+      ],
+      tools: ['Python', 'Git', 'Pytest', 'CVAT', 'Label Studio'],
+      education: [
+        {
+          id: 'edu-emp4-1',
+          institution: 'University of San Carlos',
+          degree: 'BS Computer Engineering',
+          field_of_study: 'Computer Engineering',
+          start_year: '2016',
+          end_year: '2020',
+        },
+      ],
+      certifications: [
+        {
+          id: 'cert-emp4-1',
+          name: 'Python Data Engineering & QA Automation',
+          issuer: 'Visaya Engineering Guild',
+          year: '2023',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-emp4-aces',
+          company_name: 'ACES Intelligence',
+          role_title: 'Multimodal Data Ops & Trajectory Engineer',
+          employment_type: 'aces_project',
+          start_date: '2024-01',
+          end_date: 'Present',
+          location: 'Cebu City, PH',
+          project_categories: ['python_coding_annotation', 'sft', 'image_video_annotation'],
+          summary: 'Python JSONL validation automation, GUI trajectory QA, and VLM SFT annotation specialist.',
+          highlights: [
+            'Built Python and pytest schema validation checks verifying JSONL annotation packs, bounding-box sanity, and GUI agent trajectories.',
+            'Reviewed coding and multimodal SFT reasoning samples, resolving chart series-swap errors and OCR table alignment issues.',
+          ],
+          tools_used: ['Python', 'Git', 'Pytest', 'CVAT'],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp4-visaya',
+          company_name: 'Visaya AI Labs',
+          role_title: 'Computer Vision QA Specialist',
+          employment_type: 'prior_role',
+          start_date: '2022-03',
+          end_date: '2024-01',
+          location: 'Cebu City, PH',
+          project_categories: ['image_video_annotation'],
+          summary: 'Temporal action segmentation and robotics vision annotation auditing.',
+          highlights: [
+            'Audited 30fps temporal action segmentation, 3D cuboid tracking, and robotics teleoperation video sequences in CVAT.',
+          ],
+          tools_used: ['CVAT', 'Label Studio'],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-emp4-photo',
+          company_name: 'Studio Cebu',
+          role_title: 'Freelance Wedding Photographer',
+          employment_type: 'freelance',
+          start_date: '2019-01',
+          end_date: '2021-10',
+          location: 'Cebu City, PH',
+          project_categories: [],
+          summary: 'Weekend wedding photography and portrait color editing.',
+          highlights: ['Shot weekend weddings and delivered Lightroom portrait prints.'],
+          tools_used: [],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+      ],
       resume_filename: 'marco-villanueva-vlm-master.md',
       resume_url: '',
       resume_text: `# Marco Villanueva
 Multimodal VLM Data Operations & GUI Trajectory Engineer · Cebu City, PH
 
-## Summary
-Computer Engineering graduate with 4 years designing AI-pre-labeled multimodal annotation pipelines, 30fps robotics/egocentric manipulation QA, computer-use GUI trajectory verification, and chart/OCR series-swap grounding datasets.
-
 ## Experience
 ### Multimodal Data Ops & Trajectory Engineer — ACES Intelligence (2024 – Present)
-- Built Python validation checks and disagreement-adjudication workflows for 30fps egocentric video manipulation clips and multi-step browser/OS GUI agent trajectories.
-- Caught and resolved chart legend/series-swap hallucinations and dense table OCR alignment failures across 18,000+ document VLM gold samples (>98.6% IAA).
-- Automated JSONL schema verification, bounding-box sanity checks, and overnight client delivery packaging.
+- Built Python and pytest JSONL validation checks and adjudicated VLM/GUI trajectory datasets.
 
 ### Computer Vision QA Specialist — Visaya AI Labs (2022 – 2024)
-- Audited temporal action segmentation, 3D cuboid tracking, and warehouse robotics teleoperation datasets.
-
-### Freelance Wedding & Lifestyle Photographer — Studio Cebu (2019 – 2021)
-- Shot weekend wedding receptions, edited Lightroom color presets for portrait albums, and managed client print deliveries.
-
-### Dormitory IT Helpdesk Student Aide — USC Cebu (2018 – 2019)
-- Reset Wi-Fi passwords, replaced Ethernet cables, and refilled dorm laser printers.
+- Audited temporal action segmentation and 3D cuboid tracking in CVAT.
 
 ## Education
 - BS Computer Engineering, University of San Carlos`,
       tailored_resumes: [],
-      notes: 'Strong fit for robotics/VLA manipulation demos and document/chart VLM gold packs.',
+      notes: 'Strong fit for Python coding annotation and robotics/VLM multimodal packs.',
+      profile_updated_at: daysAgoIso(1),
       created_by: 'tm-admin-1',
       created_at: daysAgoIso(10),
       updated_at: daysAgoIso(1),
+    },
+    {
+      id: 'emp-5',
+      full_name: 'Carlo Mendoza',
+      preferred_resume_name: 'Carlo Mendoza',
+      team_member_id: 'tm-member-1',
+      email: 'carlo@acesintelligence.xyz',
+      domain: 'Speech QA & Multilingual Localization',
+      role_title: 'Speech Quality & Multilingual Captioning Specialist',
+      skills: [
+        'CMOS Paired Speech Comparisons',
+        'Written Comparative Justifications',
+        'Prosody & Audio Artifact Evaluation',
+        'Multilingual Transcription',
+        'Subtitle Timing & Segmentation',
+        'Code-Switching Localization QA',
+      ],
+      credentials: 'BA Broadcast Communication (Magna Cum Laude), Bilingual EN/TL Speech & Caption QA',
+      experience_years: 4,
+      location: 'Manila, PH',
+      availability: 'available',
+      hourly_rate: '$24/hr (Pod Allocation)',
+      phone: '+63 917 555 0901',
+      linkedin_url: 'https://linkedin.com/in/carlo-mendoza-audioqa',
+      portfolio_url: 'https://acesintelligence.xyz/team/carlo-mendoza',
+      contact_visibility: {
+        show_email: true,
+        show_phone: false,
+        show_location: true,
+        show_linkedin: true,
+        show_portfolio: true,
+      },
+      languages: [
+        { language: 'Tagalog', proficiency: 'Native', verified: true },
+        { language: 'English', proficiency: 'Fluent (C2)', verified: true },
+      ],
+      tools: ['Praat', 'Audacity', 'Aegisub', 'SRT / VTT Timing', 'ELAN'],
+      education: [
+        {
+          id: 'edu-emp5-1',
+          institution: 'Polytechnic University of the Philippines',
+          degree: 'BA Broadcast Communication',
+          field_of_study: 'Broadcast Communication & Audio Media',
+          start_year: '2016',
+          end_year: '2020',
+          honors: 'Magna Cum Laude',
+        },
+      ],
+      certifications: [
+        {
+          id: 'cert-emp5-1',
+          name: 'ACES Speech & Perceptual Audio QA Calibration',
+          issuer: 'ACES Intelligence QA Program',
+          year: '2024',
+        },
+        {
+          id: 'cert-emp5-2',
+          name: 'Timed Text & Multilingual Captioning Style Certification',
+          issuer: 'WaveSync Localization Guild',
+          year: '2022',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-carlo-cmos',
+          company_name: 'ACES Intelligence',
+          role_title: 'Speech Evaluation Specialist (CMOS & Listening QA)',
+          employment_type: 'aces_project',
+          start_date: '2024-02',
+          end_date: 'Present',
+          location: 'Manila, PH',
+          project_categories: ['cmos_speech_eval', 'mos_speech_eval', 'text_to_audio_eval'],
+          summary:
+            'Conducts blind paired A/B comparative listening evaluations and writes precise speech quality justifications.',
+          highlights: [
+            'Performed blind paired CMOS A/B speech comparisons evaluating naturalness, prosody, inflection, and synthetic artifact deltas.',
+            'Wrote structured written comparative justifications citing exact pronunciation, breathiness, and cadence differences across candidate audio clips.',
+            'Audited waveform clipping and background acoustic anomalies in Praat and Audacity.',
+          ],
+          tools_used: ['Praat', 'Audacity'],
+          languages_used: ['English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-carlo-caption',
+          company_name: 'WaveSync Media Localization',
+          role_title: 'Multilingual Transcription & Subtitle Timing Specialist',
+          employment_type: 'prior_role',
+          start_date: '2021-05',
+          end_date: '2024-01',
+          location: 'Manila, PH',
+          project_categories: ['multilingual_captioning', 'transcription'],
+          summary:
+            'Delivered verbatim bilingual audio transcription and timecoded subtitle tracks for English and Tagalog media.',
+          highlights: [
+            'Produced frame-accurate SRT and VTT subtitles in Aegisub adhering strictly to CPS reading-speed and shot-change timing rules.',
+            'Transcribed Tagalog, English, and Taglish code-switching dialogues verbatim with verified speaker diarization labels.',
+            'Reviewed caption localization QA for idiomatic fidelity, non-speech tags, and timing synchronization.',
+          ],
+          tools_used: ['Aegisub', 'SRT / VTT Timing', 'ELAN'],
+          languages_used: ['Tagalog', 'English'],
+          confirmed: true,
+        },
+        {
+          id: 'exp-carlo-retail',
+          company_name: 'Sunrise Coffee Bar Manila',
+          role_title: 'Part-Time Barista & Cashier',
+          employment_type: 'prior_role',
+          start_date: '2018-06',
+          end_date: '2019-11',
+          location: 'Manila, PH',
+          project_categories: [],
+          summary: 'Campus café part-time service role.',
+          highlights: ['Prepared coffee drinks and operated cashier register during undergraduate evenings.'],
+          tools_used: [],
+          languages_used: ['Tagalog', 'English'],
+          confirmed: true,
+        },
+      ],
+      resume_filename: 'carlo-mendoza-master.md',
+      resume_url: '',
+      resume_text: `# Carlo Mendoza
+Speech Quality & Multilingual Captioning Specialist · Manila, PH
+
+## Summary
+Broadcast Communication graduate combining paired CMOS speech evaluation experience with multilingual English/Tagalog transcription and Aegisub subtitle timing.
+
+## Experience
+### Speech Evaluation Specialist — ACES Intelligence (2024 – Present)
+- Performed blind paired CMOS A/B speech comparisons evaluating prosody, naturalness, and written comparative justifications in Praat and Audacity.
+
+### Multilingual Transcription & Subtitle Timing Specialist — WaveSync Media Localization (2021 – 2024)
+- Produced frame-accurate SRT/VTT subtitles in Aegisub and verbatim Tagalog/English/Taglish transcriptions with speaker diarization.
+
+### Part-Time Barista & Cashier — Sunrise Coffee Bar Manila (2018 – 2019)
+- Prepared beverages and handled point-of-sale counter orders.
+
+## Education
+- BA Broadcast Communication (Magna Cum Laude), Polytechnic University of the Philippines`,
+      tailored_resumes: [],
+      notes: 'Linked to Carlo Mendoza user login (tm-member-1). Holds confirmed experience across both Speech Evaluation and Multilingual Captioning.',
+      profile_updated_at: daysAgoIso(1),
+      created_by: 'tm-admin-1',
+      created_at: daysAgoIso(15),
+      updated_at: daysAgoIso(1),
+    },
+    {
+      id: 'emp-6',
+      full_name: 'Elena Reyes',
+      preferred_resume_name: 'Elena Reyes',
+      team_member_id: 'tm-member-2',
+      email: 'elena@acesintelligence.xyz',
+      domain: 'Captioning & SFT Annotation',
+      role_title: 'Bilingual Captioning & Rubric QA Analyst',
+      skills: [
+        'Multilingual Transcription',
+        'Subtitle Timing & Segmentation',
+        'Code-Switching Localization QA',
+        'SFT Gold Response Authoring',
+      ],
+      credentials: 'BS Development Communication, Bilingual EN/TL',
+      experience_years: 3,
+      location: 'Makati, PH',
+      availability: 'available',
+      hourly_rate: '$22/hr (Pod Allocation)',
+      phone: '+63 917 555 0902',
+      linkedin_url: 'https://linkedin.com/in/elena-reyes-qa',
+      portfolio_url: '',
+      contact_visibility: {
+        show_email: true,
+        show_phone: false,
+        show_location: true,
+        show_linkedin: true,
+        show_portfolio: false,
+      },
+      languages: [
+        { language: 'Tagalog', proficiency: 'Native', verified: true },
+        { language: 'English', proficiency: 'Fluent (C2)', verified: true },
+      ],
+      tools: ['Aegisub', 'SRT / VTT Timing', 'Label Studio'],
+      education: [
+        {
+          id: 'edu-emp6-1',
+          institution: 'University of the Philippines Los Banos',
+          degree: 'BS Development Communication',
+          field_of_study: 'Development Communication',
+          start_year: '2017',
+          end_year: '2021',
+        },
+      ],
+      certifications: [
+        {
+          id: 'cert-emp6-1',
+          name: 'ACES SFT & Localization Rubric Evaluator',
+          issuer: 'ACES Intelligence',
+          year: '2024',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-elena-aces',
+          company_name: 'ACES Intelligence',
+          role_title: 'Bilingual Captioning & Rubric QA Analyst',
+          employment_type: 'aces_project',
+          start_date: '2024-03',
+          end_date: 'Present',
+          location: 'Makati, PH',
+          project_categories: ['multilingual_captioning', 'transcription', 'sft'],
+          summary: 'Subtitle QA and Tagalog/English code-switching transcription reviewer.',
+          highlights: [
+            'Reviewed bilingual English/Tagalog subtitle timing in Aegisub and corrected CPS overflow breaks.',
+            'Graded conversational assistant SFT outputs against structured instruction-following rubrics.',
+          ],
+          tools_used: ['Aegisub', 'SRT / VTT Timing', 'Label Studio'],
+          languages_used: ['Tagalog', 'English'],
+          confirmed: true,
+        },
+      ],
+      resume_filename: 'elena-reyes-master.md',
+      resume_url: '',
+      resume_text: `# Elena Reyes
+Bilingual Captioning & Rubric QA Analyst · Makati, PH
+
+## Experience
+### Bilingual Captioning & Rubric QA Analyst — ACES Intelligence (2024 – Present)
+- Audited English/Tagalog SRT/VTT subtitle timing in Aegisub and graded SFT rubric responses.
+
+## Education
+- BS Development Communication, University of the Philippines Los Banos`,
+      tailored_resumes: [],
+      notes: 'Linked to Elena Reyes account (tm-member-2).',
+      profile_updated_at: daysAgoIso(2),
+      created_by: 'tm-admin-1',
+      created_at: daysAgoIso(11),
+      updated_at: daysAgoIso(2),
     },
   ];
 
@@ -1082,6 +1792,9 @@ Computer Engineering graduate with 4 years designing AI-pre-labeled multimodal a
     outreach_templates: templates,
     employees,
     aces_company_profile: createDefaultAcesCompanyProfile(),
+    resume_projects: createDefaultResumeProjects(),
+    project_resumes: [],
+    resume_batch_runs: [],
     discovery_alerts,
     discovery_matches,
     csv_imports,

@@ -3,15 +3,20 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Award,
   Briefcase,
   CheckCircle2,
   Columns2,
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileText,
+  GraduationCap,
   History,
+  Languages,
   Mail,
+  Plus,
   Printer,
   Save,
   Sparkles,
@@ -27,14 +32,30 @@ import {
   EMPLOYEE_DOMAIN_PRESETS,
   parseSkillsList,
 } from '@/lib/employee-csv';
+import {
+  ACES_PROJECT_CATEGORY_PRESETS,
+  ACES_PROJECT_PRESET_MAP,
+  COMPANY_EXPERIENCE_TEMPLATES,
+  evaluateResumeFreshness,
+  LANGUAGE_PROFICIENCY_OPTIONS,
+} from '@/lib/project-resume-engine';
 import type { ExtractedResumeProfileFields } from '@/lib/gemini-resume';
-import { downloadResumePdf, openPrintableResume } from '@/lib/resume-pdf';
+import { downloadResumePdf, openPdfPreviewTab, openPrintableResume } from '@/lib/resume-pdf';
 import type {
+  AcesProjectCategory,
   Company,
   EmployeeAvailability,
+  EmployeeCertification,
   EmployeeDrawerTab,
+  EmployeeEducation,
+  EmployeeLanguage,
   EmployeeRecord,
+  EmployeeWorkExperience,
+  LanguageProficiencyLevel,
   PartnerRecord,
+  ProjectResumeRecord,
+  ResumeContactVisibility,
+  ResumeProject,
   ResumeTailoringMode,
   TailoredResumeResult,
   TailoredResumeVersion,
@@ -46,6 +67,8 @@ interface EmployeeDrawerProps {
   onClose: () => void;
   companies: Company[];
   partners: PartnerRecord[];
+  projects?: ResumeProject[];
+  projectResumes?: ProjectResumeRecord[];
   hasGeminiKey: boolean;
   onUpdateEmployee: (id: string, patch: Record<string, unknown>) => Promise<EmployeeRecord | void>;
   onDeleteEmployee: (id: string) => Promise<void>;
@@ -117,6 +140,8 @@ export default function EmployeeDrawer({
   onClose,
   companies,
   partners,
+  projects = [],
+  projectResumes = [],
   hasGeminiKey,
   onUpdateEmployee,
   onDeleteEmployee,
@@ -127,6 +152,9 @@ export default function EmployeeDrawer({
 
   // Profile & Master Resume editable state (reset via key in parent)
   const [fullName, setFullName] = useState(employee?.full_name || '');
+  const [preferredResumeName, setPreferredResumeName] = useState(
+    employee?.preferred_resume_name || employee?.full_name || ''
+  );
   const [email, setEmail] = useState(employee?.email || '');
   const [domain, setDomain] = useState(employee?.domain || '');
   const [roleTitle, setRoleTitle] = useState(employee?.role_title || '');
@@ -141,8 +169,30 @@ export default function EmployeeDrawer({
   const [phone, setPhone] = useState(employee?.phone || '');
   const [credentials, setCredentials] = useState(employee?.credentials || '');
   const [skillsText, setSkillsText] = useState((employee?.skills || []).join(', '));
+  const [toolsText, setToolsText] = useState((employee?.tools || []).join(', '));
   const [linkedinUrl, setLinkedinUrl] = useState(employee?.linkedin_url || '');
   const [portfolioUrl, setPortfolioUrl] = useState(employee?.portfolio_url || '');
+  const [contactVis, setContactVis] = useState<ResumeContactVisibility>(
+    employee?.contact_visibility || {
+      show_email: true,
+      show_phone: false,
+      show_location: true,
+      show_linkedin: true,
+      show_portfolio: true,
+    }
+  );
+  const [workExperiences, setWorkExperiences] = useState<EmployeeWorkExperience[]>(
+    employee?.work_experiences || []
+  );
+  const [educationList, setEducationList] = useState<EmployeeEducation[]>(
+    employee?.education || []
+  );
+  const [languagesList, setLanguagesList] = useState<EmployeeLanguage[]>(
+    employee?.languages || []
+  );
+  const [certList, setCertList] = useState<EmployeeCertification[]>(
+    employee?.certifications || []
+  );
   const [resumeUrl, setResumeUrl] = useState(employee?.resume_url || '');
   const [resumeFilename, setResumeFilename] = useState(employee?.resume_filename || '');
   const [resumeText, setResumeText] = useState(employee?.resume_text || '');
@@ -151,6 +201,21 @@ export default function EmployeeDrawer({
   const [extractingFile, setExtractingFile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileErr, setProfileErr] = useState('');
+
+  // Company-Based Related Experience Form State
+  const [showAddExp, setShowAddExp] = useState(false);
+  const [expCompanyName, setExpCompanyName] = useState('ACES Intelligence');
+  const [expCompanyId, setExpCompanyId] = useState('');
+  const [expRoleTitle, setExpRoleTitle] = useState('');
+  const [expType, setExpType] = useState<EmployeeWorkExperience['employment_type']>('company_related');
+  const [expStartDate, setExpStartDate] = useState('');
+  const [expEndDate, setExpEndDate] = useState('');
+  const [expCategories, setExpCategories] = useState<AcesProjectCategory[]>([]);
+  const [expSummary, setExpSummary] = useState('');
+  const [expHighlights, setExpHighlights] = useState('');
+  const [expTools, setExpTools] = useState('');
+  const [expLanguages, setExpLanguages] = useState('');
+  const [expConfirmed, setExpConfirmed] = useState(true);
 
   // AI Resume Tailor state
   const [crmContextKey, setCrmContextKey] = useState('');
@@ -171,6 +236,7 @@ export default function EmployeeDrawer({
   const [versionSaved, setVersionSaved] = useState(Boolean(employee?.tailored_resumes?.[0]));
 
   const parsedSkills = useMemo(() => parseSkillsList(skillsText), [skillsText]);
+  const parsedTools = useMemo(() => parseSkillsList(toolsText), [toolsText]);
 
   if (!employee) return null;
 
@@ -224,6 +290,57 @@ export default function EmployeeDrawer({
     }
   }
 
+  function applyCompanyExpTemplate(tplId: string) {
+    const tpl = COMPANY_EXPERIENCE_TEMPLATES.find((t) => t.id === tplId);
+    if (!tpl) return;
+    setExpCompanyName(tpl.company_name);
+    setExpRoleTitle(tpl.role_title);
+    setExpType('company_related');
+    setExpCategories(tpl.project_categories);
+    setExpSummary('');
+    setExpHighlights(tpl.highlight_suggestions.join('\n'));
+    setExpTools(tpl.tools_used.join(', '));
+    setExpLanguages(tpl.languages_used.join(', '));
+  }
+
+  function handleAddExperienceItem() {
+    if (!expCompanyName.trim() || !expRoleTitle.trim()) {
+      onToast?.('Company name and role title are required.', true);
+      return;
+    }
+    const item: EmployeeWorkExperience = {
+      id: `exp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      company_name: expCompanyName.trim(),
+      role_title: expRoleTitle.trim(),
+      employment_type: expType,
+      related_company_id: expCompanyId || null,
+      start_date: expStartDate.trim(),
+      end_date: expEndDate.trim(),
+      location: location.trim(),
+      project_categories: expCategories,
+      summary: expSummary.trim(),
+      highlights: expHighlights
+        .split(/\n+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      tools_used: expTools
+        .split(/[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      languages_used: expLanguages
+        .split(/[,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      confirmed: expConfirmed,
+    };
+    setWorkExperiences((prev) => [item, ...prev]);
+    setShowAddExp(false);
+    setExpRoleTitle('');
+    setExpSummary('');
+    setExpHighlights('');
+    onToast?.('Added experience to profile draft. Click "Save Profile & Resume" to persist.');
+  }
+
   async function handleSaveProfile(e?: React.FormEvent) {
     if (e) e.preventDefault();
     if (!employee) return;
@@ -236,6 +353,7 @@ export default function EmployeeDrawer({
     try {
       await onUpdateEmployee(employee.id, {
         full_name: fullName.trim(),
+        preferred_resume_name: preferredResumeName.trim() || fullName.trim(),
         email: email.trim(),
         domain: domain.trim(),
         role_title: roleTitle.trim(),
@@ -246,8 +364,14 @@ export default function EmployeeDrawer({
         phone: phone.trim(),
         credentials: credentials.trim(),
         skills: parsedSkills,
+        tools: parsedTools,
         linkedin_url: linkedinUrl.trim(),
         portfolio_url: portfolioUrl.trim(),
+        contact_visibility: contactVis,
+        work_experiences: workExperiences,
+        education: educationList.filter((ed) => ed.institution.trim() || ed.degree.trim()),
+        languages: languagesList.filter((l) => l.language.trim()),
+        certifications: certList.filter((c) => c.name.trim()),
         resume_url: resumeUrl.trim(),
         resume_filename: resumeFilename.trim(),
         resume_text: resumeText,
@@ -488,6 +612,21 @@ export default function EmployeeDrawer({
     });
   }
 
+  function previewPdf(markdown: string, headline?: string, projLabel?: string) {
+    openPdfPreviewTab({
+      fullName: fullName || employee?.full_name || 'Employee',
+      headline: headline || roleTitle || domain,
+      email,
+      phone,
+      location,
+      domain,
+      linkedinUrl,
+      portfolioUrl,
+      projectLabel: projLabel,
+      resumeMarkdown: markdown,
+    });
+  }
+
   return (
     <div
       className="overlay overlay-drawer"
@@ -674,6 +813,15 @@ export default function EmployeeDrawer({
                     />
                   </div>
                   <div className="field">
+                    <label>Preferred Resume Name</label>
+                    <input
+                      className="input"
+                      value={preferredResumeName}
+                      onChange={(e) => setPreferredResumeName(e.target.value)}
+                      placeholder="e.g. Clarisse Mendoza, MD"
+                    />
+                  </div>
+                  <div className="field">
                     <label>Email</label>
                     <input
                       className="input"
@@ -698,7 +846,7 @@ export default function EmployeeDrawer({
                       ))}
                     </datalist>
                   </div>
-                  <div className="field">
+                  <div className="field col-span-2">
                     <label>Role / Title</label>
                     <input
                       className="input"
@@ -794,6 +942,15 @@ export default function EmployeeDrawer({
                       </div>
                     )}
                   </div>
+                  <div className="field col-span-2">
+                    <label>Verified Tools &amp; Software (comma-separated)</label>
+                    <input
+                      className="input"
+                      value={toolsText}
+                      onChange={(e) => setToolsText(e.target.value)}
+                      placeholder="Praat, Audacity, Aegisub, Python, CVAT, Label Studio"
+                    />
+                  </div>
                   <div className="field">
                     <label>LinkedIn URL</label>
                     <input
@@ -822,6 +979,485 @@ export default function EmployeeDrawer({
                     />
                   </div>
                 </div>
+
+                {/* Export Contact Visibility */}
+                <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--bg)', border: '1px solid var(--line)' }}>
+                  <span className="kicker">EXPORT CONTACT VISIBILITY (APPEARS ON PROJECT PDFs)</span>
+                  <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 6, fontSize: 12.5 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <input
+                        type="checkbox"
+                        checked={contactVis.show_email}
+                        onChange={(e) => setContactVis((p) => ({ ...p, show_email: e.target.checked }))}
+                      />
+                      Show Email
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <input
+                        type="checkbox"
+                        checked={contactVis.show_phone}
+                        onChange={(e) => setContactVis((p) => ({ ...p, show_phone: e.target.checked }))}
+                      />
+                      Show Phone
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <input
+                        type="checkbox"
+                        checked={contactVis.show_location}
+                        onChange={(e) => setContactVis((p) => ({ ...p, show_location: e.target.checked }))}
+                      />
+                      Show Location
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <input
+                        type="checkbox"
+                        checked={contactVis.show_linkedin}
+                        onChange={(e) => setContactVis((p) => ({ ...p, show_linkedin: e.target.checked }))}
+                      />
+                      Show LinkedIn
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <input
+                        type="checkbox"
+                        checked={contactVis.show_portfolio}
+                        onChange={(e) => setContactVis((p) => ({ ...p, show_portfolio: e.target.checked }))}
+                      />
+                      Show Portfolio
+                    </label>
+                  </div>
+                </div>
+              </section>
+
+              {/* Languages, Education & Certifications */}
+              <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <span className="kicker">LANGUAGES, EDUCATION &amp; CERTIFICATIONS</span>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label style={{ fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Languages size={13} /> Languages &amp; Proficiency
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() =>
+                        setLanguagesList((prev) => [
+                          ...prev,
+                          { language: '', proficiency: 'Fluent (C2)', verified: false },
+                        ])
+                      }
+                    >
+                      <Plus size={12} /> Add Language
+                    </button>
+                  </div>
+                  {languagesList.map((lang, idx) => (
+                    <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 6 }}>
+                      <input
+                        className="input"
+                        placeholder="Language"
+                        value={lang.language}
+                        onChange={(e) =>
+                          setLanguagesList((prev) =>
+                            prev.map((l, i) => (i === idx ? { ...l, language: e.target.value } : l))
+                          )
+                        }
+                      />
+                      <select
+                        className="select"
+                        value={lang.proficiency}
+                        onChange={(e) =>
+                          setLanguagesList((prev) =>
+                            prev.map((l, i) =>
+                              i === idx
+                                ? { ...l, proficiency: e.target.value as LanguageProficiencyLevel }
+                                : l
+                            )
+                          )
+                        }
+                      >
+                        {LANGUAGE_PROFICIENCY_OPTIONS.map((lvl) => (
+                          <option key={lvl} value={lvl}>{lvl}</option>
+                        ))}
+                      </select>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11.5, whiteSpace: 'nowrap' }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(lang.verified)}
+                          onChange={(e) =>
+                            setLanguagesList((prev) =>
+                              prev.map((l, i) => (i === idx ? { ...l, verified: e.target.checked } : l))
+                            )
+                          }
+                        />
+                        Verified
+                      </label>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => setLanguagesList((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label style={{ fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <GraduationCap size={13} /> Education
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() =>
+                        setEducationList((prev) => [
+                          ...prev,
+                          {
+                            id: `edu-${Date.now()}`,
+                            institution: '',
+                            degree: '',
+                            field_of_study: '',
+                            start_year: '',
+                            end_year: '',
+                          },
+                        ])
+                      }
+                    >
+                      <Plus size={12} /> Add Education
+                    </button>
+                  </div>
+                  {educationList.map((ed, idx) => (
+                    <div key={ed.id || idx} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 74px 74px auto', gap: 6, marginTop: 6 }}>
+                      <input
+                        className="input"
+                        placeholder="Institution"
+                        value={ed.institution}
+                        onChange={(e) =>
+                          setEducationList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, institution: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Degree"
+                        value={ed.degree}
+                        onChange={(e) =>
+                          setEducationList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, degree: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Start"
+                        value={ed.start_year}
+                        onChange={(e) =>
+                          setEducationList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, start_year: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="End"
+                        value={ed.end_year}
+                        onChange={(e) =>
+                          setEducationList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, end_year: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => setEducationList((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label style={{ fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <Award size={13} /> Certifications &amp; Licenses
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() =>
+                        setCertList((prev) => [
+                          ...prev,
+                          { id: `cert-${Date.now()}`, name: '', issuer: '', year: '' },
+                        ])
+                      }
+                    >
+                      <Plus size={12} /> Add Cert
+                    </button>
+                  </div>
+                  {certList.map((cert, idx) => (
+                    <div key={cert.id || idx} style={{ display: 'grid', gridTemplateColumns: '1.5fr 1.2fr 74px auto', gap: 6, marginTop: 6 }}>
+                      <input
+                        className="input"
+                        placeholder="Certification Name"
+                        value={cert.name}
+                        onChange={(e) =>
+                          setCertList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, name: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Issuer"
+                        value={cert.issuer}
+                        onChange={(e) =>
+                          setCertList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, issuer: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Year"
+                        value={cert.year}
+                        onChange={(e) =>
+                          setCertList((prev) =>
+                            prev.map((x, i) => (i === idx ? { ...x, year: e.target.value } : x))
+                          )
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        onClick={() => setCertList((prev) => prev.filter((_, i) => i !== idx))}
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Company-Based Related Experience & Confirmed Work History */}
+              <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <span className="kicker">COMPANY-BASED &amp; WORK EXPERIENCE ({workExperiences.length})</span>
+                    <h3 className="card-title" style={{ marginTop: 2 }}>
+                      Confirmed Experience for Batch Tailoring
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setShowAddExp((v) => !v)}
+                  >
+                    <Plus size={13} /> Add Company-Based Related Experience
+                  </button>
+                </div>
+
+                {showAddExp && (
+                  <div className="ai-form-card" style={{ padding: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                      <strong style={{ fontSize: 12.5 }}>New Confirmed Company Experience</strong>
+                      <select
+                        className="select"
+                        style={{ width: 'auto', fontSize: 11.5 }}
+                        defaultValue=""
+                        onChange={(e) => {
+                          if (e.target.value) applyCompanyExpTemplate(e.target.value);
+                        }}
+                      >
+                        <option value="">Template helper (optional)...</option>
+                        {COMPANY_EXPERIENCE_TEMPLATES.map((t) => (
+                          <option key={t.id} value={t.id}>{t.label}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="form-grid">
+                      <div className="field">
+                        <label>Company / Account *</label>
+                        <input
+                          className="input"
+                          value={expCompanyName}
+                          onChange={(e) => setExpCompanyName(e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Link CRM Company (Optional)</label>
+                        <select
+                          className="select"
+                          value={expCompanyId}
+                          onChange={(e) => {
+                            setExpCompanyId(e.target.value);
+                            const comp = companies.find((c) => c.id === e.target.value);
+                            if (comp) setExpCompanyName(`ACES Intelligence (${comp.name} Engagement)`);
+                          }}
+                        >
+                          <option value="">— ACES Internal / Prior —</option>
+                          {companies.map((c) => (
+                            <option key={c.id} value={c.id}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label>Confirmed Role Title *</label>
+                        <input
+                          className="input"
+                          value={expRoleTitle}
+                          onChange={(e) => setExpRoleTitle(e.target.value)}
+                          placeholder="e.g. Speech Evaluation Specialist"
+                        />
+                      </div>
+                      <div className="field">
+                        <label>Type</label>
+                        <select
+                          className="select"
+                          value={expType}
+                          onChange={(e) =>
+                            setExpType(e.target.value as EmployeeWorkExperience['employment_type'])
+                          }
+                        >
+                          <option value="company_related">Company-Based Related Experience</option>
+                          <option value="aces_project">ACES Project Role</option>
+                          <option value="prior_role">Prior Employer</option>
+                          <option value="freelance">Freelance / Contract</option>
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label>Start Date (Employee Dates Only)</label>
+                        <input
+                          className="input"
+                          placeholder="YYYY-MM"
+                          value={expStartDate}
+                          onChange={(e) => setExpStartDate(e.target.value)}
+                        />
+                      </div>
+                      <div className="field">
+                        <label>End Date</label>
+                        <input
+                          className="input"
+                          placeholder="Present"
+                          value={expEndDate}
+                          onChange={(e) => setExpEndDate(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="field">
+                      <label>Relevant ACES Project Categories</label>
+                      <div className="chip-group">
+                        {ACES_PROJECT_CATEGORY_PRESETS.filter((p) => p.id !== 'custom').map((cat) => {
+                          const active = expCategories.includes(cat.id);
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              className={`chip-toggle ${active ? 'selected' : ''}`}
+                              onClick={() =>
+                                setExpCategories((prev) =>
+                                  active ? prev.filter((c) => c !== cat.id) : [...prev, cat.id]
+                                )
+                              }
+                            >
+                              {cat.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="field">
+                      <label>Confirmed Individual Highlights (one per line — no team metrics)</label>
+                      <textarea
+                        className="textarea"
+                        style={{ minHeight: 68 }}
+                        value={expHighlights}
+                        onChange={(e) => setExpHighlights(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="form-grid">
+                      <input
+                        className="input"
+                        placeholder="Tools used (comma separated)"
+                        value={expTools}
+                        onChange={(e) => setExpTools(e.target.value)}
+                      />
+                      <input
+                        className="input"
+                        placeholder="Languages used (comma separated)"
+                        value={expLanguages}
+                        onChange={(e) => setExpLanguages(e.target.value)}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12 }}>
+                        <input
+                          type="checkbox"
+                          checked={expConfirmed}
+                          onChange={(e) => setExpConfirmed(e.target.checked)}
+                        />
+                        Confirmed by employee work record
+                      </label>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowAddExp(false)}>
+                          Cancel
+                        </button>
+                        <button type="button" className="btn btn-primary btn-sm" onClick={handleAddExperienceItem}>
+                          Add Experience
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {workExperiences.map((exp) => (
+                  <div key={exp.id} className="project-resume-card" style={{ padding: '10px 12px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                      <div style={{ fontSize: 12.5 }}>
+                        <strong>{exp.role_title}</strong> — {exp.company_name}{' '}
+                        {(exp.start_date || exp.end_date) && (
+                          <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                            ({[exp.start_date, exp.end_date].filter(Boolean).join(' – ')})
+                          </span>
+                        )}
+                        <div className="chip-group" style={{ marginTop: 4 }}>
+                          <span className="pill pill-blue">{exp.employment_type}</span>
+                          {exp.project_categories.map((c) => (
+                            <span key={c} className="pill pill-muted">
+                              {ACES_PROJECT_PRESET_MAP[c]?.label || c}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ color: 'var(--danger)' }}
+                        onClick={() =>
+                          setWorkExperiences((prev) => prev.filter((w) => w.id !== exp.id))
+                        }
+                        title="Remove experience"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                    {exp.highlights.length > 0 && (
+                      <ul style={{ margin: '6px 0 0', paddingLeft: 18, fontSize: 12, color: 'var(--muted)' }}>
+                        {exp.highlights.map((h, i) => (
+                          <li key={i}>{h}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
               </section>
 
               {/* Master Resume Editor & Upload */}
@@ -1187,6 +1823,19 @@ export default function EmployeeDrawer({
                         type="button"
                         className="btn btn-secondary btn-sm"
                         onClick={() =>
+                          previewPdf(
+                            editedMarkdown || tailorResult.tailored_resume_markdown,
+                            tailorResult.tailored_headline,
+                            projectTitle || 'Tailored'
+                          )
+                        }
+                      >
+                        <Eye size={13} /> Preview PDF
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
                           printResume(
                             editedMarkdown || tailorResult.tailored_resume_markdown,
                             tailorResult.tailored_headline,
@@ -1399,6 +2048,68 @@ export default function EmployeeDrawer({
           {/* ==================== TAB 3: SAVED VERSIONS ==================== */}
           {activeTab === 'versions' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {(() => {
+                const empProjResumes = projectResumes
+                  .filter((pr) => pr.employee_id === employee.id)
+                  .sort((a, b) => b.version - a.version || b.generated_at.localeCompare(a.generated_at));
+                const projById = new Map(projects.map((p) => [p.id, p]));
+                if (empProjResumes.length === 0) return null;
+                return (
+                  <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <span className="kicker">FINALIZED PROJECT RESUMES ({empProjResumes.length})</span>
+                    {empProjResumes.map((pr) => {
+                      const freshness = evaluateResumeFreshness(pr, employee, projById.get(pr.project_id));
+                      return (
+                        <div
+                          key={pr.id}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                            padding: '8px 10px',
+                            borderRadius: 8,
+                            border: '1px solid var(--line)',
+                            background: 'var(--bg)',
+                          }}
+                        >
+                          <div style={{ fontSize: 12.5 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <strong>{pr.project_name}</strong>
+                              <span className="pill pill-blue mono">v{pr.version}</span>
+                              {freshness.needs_regeneration && (
+                                <span className="pill pill-warn">Needs Regeneration</span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                              {pr.target_role_label} · {formatShortDate(pr.generated_at)}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`/project-resumes/${pr.id}/preview`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Eye size={12} /> Preview
+                            </a>
+                            <a
+                              className="btn btn-secondary btn-sm"
+                              href={`/api/project-resumes/${pr.id}/pdf`}
+                              download={pr.filename}
+                            >
+                              <Download size={12} /> PDF
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                );
+              })()}
+
               {versions.length === 0 ? (
                 <section className="card card-pad" style={{ textAlign: 'center', padding: 32 }}>
                   <p style={{ margin: '0 0 12px', color: 'var(--muted)', fontSize: 13.5 }}>
@@ -1469,6 +2180,20 @@ export default function EmployeeDrawer({
                           }
                         >
                           <Download size={13} /> PDF
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            previewPdf(
+                              ver.result.tailored_resume_markdown,
+                              ver.result.tailored_headline,
+                              ver.project_title
+                            )
+                          }
+                          title="Preview formatted PDF in a new tab"
+                        >
+                          <Eye size={13} />
                         </button>
                         <button
                           type="button"
