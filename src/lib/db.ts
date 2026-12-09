@@ -8,7 +8,11 @@ import {
   toSupabaseLegacyServiceLine,
 } from './constants';
 import { normalizeGeminiModel } from './gemini';
-import { createSeedData, type LocalDbSchema } from './seed-data';
+import {
+  createDefaultAcesCompanyProfile,
+  createSeedData,
+  type LocalDbSchema,
+} from './seed-data';
 import {
   embedOutreachMetaInBody,
   hydrateOutreachLog,
@@ -20,6 +24,8 @@ import {
 } from './source-evidence';
 import { getSupabaseAdmin, hasSupabaseServiceRole, isSupabaseConfigured } from './supabase';
 import type {
+  AcesCompanyProfile,
+  AcesKnowledgeEntry,
   Company,
   CompanyContactSearchResult,
   CompanyOfferFitCheck,
@@ -28,6 +34,8 @@ import type {
   CsvImportRecord,
   DiscoveryAlert,
   DiscoveryMatch,
+  EmployeeAvailability,
+  EmployeeRecord,
   FollowUpSequence,
   InboundEmail,
   LeadDecisionScore,
@@ -38,7 +46,9 @@ import type {
   ReplyClassificationResult,
   Role,
   SafeWorkspaceSettings,
+  SavedAcesDocument,
   SavedOutreachDraftIntel,
+  TailoredResumeVersion,
   TeamMember,
   WorkspaceSettings,
 } from './types';
@@ -48,6 +58,86 @@ const DATA_FILE = path.join(DATA_DIR, 'acesleads-db.json');
 
 function genId(): string {
   return crypto.randomUUID();
+}
+
+function hydrateAcesCompanyProfile(
+  raw?: Partial<AcesCompanyProfile> | null
+): AcesCompanyProfile {
+  const base = createDefaultAcesCompanyProfile();
+  if (!raw) return base;
+  return {
+    ...base,
+    ...raw,
+    id: 1,
+    company_name: (raw.company_name ?? base.company_name).trim() || base.company_name,
+    legal_entity_name: (raw.legal_entity_name ?? base.legal_entity_name).trim(),
+    tagline: (raw.tagline ?? base.tagline).trim(),
+    website: (raw.website ?? base.website).trim(),
+    contact_email: (raw.contact_email ?? base.contact_email).trim(),
+    hq_location: (raw.hq_location ?? base.hq_location).trim(),
+    founded_year: (raw.founded_year ?? base.founded_year).trim(),
+    founder_leadership: (raw.founder_leadership ?? base.founder_leadership).trim(),
+    company_overview: raw.company_overview ?? base.company_overview,
+    core_pillars: raw.core_pillars ?? base.core_pillars,
+    flagship_offers_sla: raw.flagship_offers_sla ?? base.flagship_offers_sla,
+    pricing_and_commercials: raw.pricing_and_commercials ?? base.pricing_and_commercials,
+    security_and_compliance: raw.security_and_compliance ?? base.security_and_compliance,
+    case_studies_and_proof: raw.case_studies_and_proof ?? base.case_studies_and_proof,
+    legal_and_billing_details: raw.legal_and_billing_details ?? base.legal_and_billing_details,
+    knowledge_entries: Array.isArray(raw.knowledge_entries)
+      ? (raw.knowledge_entries as AcesKnowledgeEntry[])
+      : base.knowledge_entries,
+    saved_documents: Array.isArray(raw.saved_documents)
+      ? (raw.saved_documents as SavedAcesDocument[])
+      : [],
+    updated_at: raw.updated_at || base.updated_at,
+  };
+}
+
+function hydrateEmployeeRecord(raw: Partial<EmployeeRecord> & { id: string }): EmployeeRecord {
+  const validAvail: EmployeeAvailability[] = ['available', 'assigned', 'on_project', 'inactive'];
+  const availability: EmployeeAvailability = validAvail.includes(
+    raw.availability as EmployeeAvailability
+  )
+    ? (raw.availability as EmployeeAvailability)
+    : 'available';
+
+  const expRaw = raw.experience_years;
+  const expNum =
+    typeof expRaw === 'number' && Number.isFinite(expRaw)
+      ? expRaw
+      : typeof expRaw === 'string' && String(expRaw).trim() && Number.isFinite(Number(expRaw))
+        ? Number(expRaw)
+        : null;
+
+  return {
+    id: raw.id,
+    full_name: (raw.full_name || 'Unnamed Employee').trim(),
+    email: normalizeEmail(raw.email),
+    domain: (raw.domain || '').trim(),
+    role_title: (raw.role_title || '').trim(),
+    skills: Array.isArray(raw.skills)
+      ? raw.skills.map((s) => String(s).trim()).filter(Boolean)
+      : [],
+    credentials: (raw.credentials || '').trim(),
+    experience_years: expNum,
+    location: (raw.location || '').trim(),
+    availability,
+    hourly_rate: (raw.hourly_rate || '').trim(),
+    phone: (raw.phone || '').trim(),
+    linkedin_url: (raw.linkedin_url || '').trim(),
+    portfolio_url: (raw.portfolio_url || '').trim(),
+    resume_text: raw.resume_text || '',
+    resume_filename: (raw.resume_filename || '').trim(),
+    resume_url: (raw.resume_url || '').trim(),
+    tailored_resumes: Array.isArray(raw.tailored_resumes)
+      ? (raw.tailored_resumes as TailoredResumeVersion[])
+      : [],
+    notes: raw.notes || '',
+    created_by: raw.created_by ?? null,
+    created_at: raw.created_at || new Date().toISOString(),
+    updated_at: raw.updated_at || raw.created_at || new Date().toISOString(),
+  };
 }
 
 function readLocalDb(): LocalDbSchema {
@@ -1376,6 +1466,8 @@ export const db = {
       '__aces_inbound_email__',
       '__aces_mail_config__',
       '__aces_company_intel__',
+      '__aces_employee_record__',
+      '__aces_company_profile__',
     ];
     const sb = getSupabaseAdmin();
     if (sb) {
@@ -1601,6 +1693,597 @@ export const db = {
     const store = readLocalDb();
     store.partners = (store.partners || []).filter((p) => p.id !== id);
     writeLocalDb(store);
+  },
+
+  // ---------------- EMPLOYEES & TALENT BENCH ----------------
+  async listEmployees(): Promise<EmployeeRecord[]> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('employees')
+        .select('*')
+        .order('updated_at', { ascending: false });
+      if (!primary.error) {
+        return ((primary.data || []) as Array<Partial<EmployeeRecord> & { id: string }>).map(
+          hydrateEmployeeRecord
+        );
+      }
+
+      // Graceful fallback when migration 010 has not been applied yet: read from csv_imports JSONB rows
+      const fallback = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('filename', '__aces_employee_record__')
+        .order('created_at', { ascending: false });
+      if (fallback.error) throw new Error(fallback.error.message);
+      return (fallback.data || [])
+        .map((row) => {
+          const rec = (row as { id: string; created_at: string; summary?: Record<string, unknown> })
+            .summary as Partial<EmployeeRecord> | undefined;
+          if (!rec || !rec.full_name) return null;
+          return hydrateEmployeeRecord({
+            ...rec,
+            id: (row as { id: string }).id,
+            created_at: rec.created_at || (row as { created_at: string }).created_at,
+            updated_at: rec.updated_at || (row as { created_at: string }).created_at,
+          });
+        })
+        .filter((x): x is EmployeeRecord => Boolean(x))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    }
+    return (readLocalDb().employees || [])
+      .map((e) => hydrateEmployeeRecord(e))
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  },
+
+  async findEmployeeById(id: string): Promise<EmployeeRecord | null> {
+    const cleanId = (id || '').trim();
+    if (!cleanId) return null;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('employees').select('*').eq('id', cleanId).maybeSingle();
+      if (!primary.error) {
+        return primary.data
+          ? hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string })
+          : null;
+      }
+      const all = await this.listEmployees();
+      return all.find((e) => e.id === cleanId) || null;
+    }
+    const found = (readLocalDb().employees || []).find((e) => e.id === cleanId);
+    return found ? hydrateEmployeeRecord(found) : null;
+  },
+
+  async findEmployeeByEmail(email: string): Promise<EmployeeRecord | null> {
+    const clean = normalizeEmail(email);
+    if (!clean) return null;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('employees')
+        .select('*')
+        .ilike('email', clean)
+        .maybeSingle();
+      if (!primary.error) {
+        return primary.data
+          ? hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string })
+          : null;
+      }
+      const all = await this.listEmployees();
+      return all.find((e) => normalizeEmail(e.email) === clean) || null;
+    }
+    const found = (readLocalDb().employees || []).find((e) => normalizeEmail(e.email) === clean);
+    return found ? hydrateEmployeeRecord(found) : null;
+  },
+
+  async createEmployee(
+    input: Omit<EmployeeRecord, 'id' | 'created_at' | 'updated_at'>
+  ): Promise<EmployeeRecord> {
+    const now = new Date().toISOString();
+    const cleanEmail = normalizeEmail(input.email);
+    const normalized = {
+      ...input,
+      full_name: input.full_name.trim(),
+      email: cleanEmail,
+      domain: (input.domain || '').trim(),
+      role_title: (input.role_title || '').trim(),
+      skills: Array.isArray(input.skills)
+        ? input.skills.map((s) => String(s).trim()).filter(Boolean)
+        : [],
+      credentials: (input.credentials || '').trim(),
+      experience_years:
+        typeof input.experience_years === 'number' && Number.isFinite(input.experience_years)
+          ? input.experience_years
+          : null,
+      location: (input.location || '').trim(),
+      availability: input.availability || 'available',
+      hourly_rate: (input.hourly_rate || '').trim(),
+      phone: (input.phone || '').trim(),
+      linkedin_url: (input.linkedin_url || '').trim(),
+      portfolio_url: (input.portfolio_url || '').trim(),
+      resume_text: input.resume_text || '',
+      resume_filename: (input.resume_filename || '').trim(),
+      resume_url: (input.resume_url || '').trim(),
+      tailored_resumes: Array.isArray(input.tailored_resumes) ? input.tailored_resumes : [],
+      notes: input.notes || '',
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('employees').insert(normalized).select('*').single();
+      if (!primary.error) {
+        return hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string });
+      }
+      const summaryPayload = {
+        ...normalized,
+        created_at: now,
+        updated_at: now,
+      };
+      const fallback = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_employee_record__',
+          imported_by: normalized.created_by || null,
+          total_rows: normalized.tailored_resumes.length,
+          created_count: 1,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: summaryPayload,
+        })
+        .select('*')
+        .single();
+      if (fallback.error) throw new Error(fallback.error.message);
+      return hydrateEmployeeRecord({
+        ...normalized,
+        id: (fallback.data as { id: string }).id,
+        created_at: now,
+        updated_at: now,
+      });
+    }
+
+    const store = readLocalDb();
+    const created: EmployeeRecord = hydrateEmployeeRecord({
+      ...normalized,
+      id: genId(),
+      created_at: now,
+      updated_at: now,
+    });
+    store.employees = [created, ...(store.employees || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateEmployee(id: string, patch: Partial<EmployeeRecord>): Promise<EmployeeRecord> {
+    const now = new Date().toISOString();
+    const cleanPatch: Partial<EmployeeRecord> & { updated_at: string } = {
+      ...patch,
+      updated_at: now,
+    };
+    if (cleanPatch.email !== undefined) cleanPatch.email = normalizeEmail(cleanPatch.email);
+    if (cleanPatch.full_name !== undefined) cleanPatch.full_name = cleanPatch.full_name.trim();
+    if (cleanPatch.domain !== undefined) cleanPatch.domain = cleanPatch.domain.trim();
+    if (cleanPatch.skills !== undefined) {
+      cleanPatch.skills = Array.isArray(cleanPatch.skills)
+        ? cleanPatch.skills.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+    }
+    delete cleanPatch.id;
+    delete cleanPatch.created_at;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('employees')
+        .update(cleanPatch)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (!primary.error) {
+        return hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string });
+      }
+      const { data: existing, error: fetchErr } = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('id', id)
+        .eq('filename', '__aces_employee_record__')
+        .single();
+      if (fetchErr || !existing) throw new Error(fetchErr?.message || 'Employee not found');
+      const prev = ((existing as { summary?: Record<string, unknown> }).summary ||
+        {}) as Partial<EmployeeRecord>;
+      const merged = hydrateEmployeeRecord({
+        ...prev,
+        ...cleanPatch,
+        id,
+        created_at: prev.created_at || (existing as { created_at: string }).created_at,
+        updated_at: now,
+      });
+      const { error: updErr } = await sb
+        .from('csv_imports')
+        .update({
+          total_rows: merged.tailored_resumes.length,
+          summary: merged,
+        })
+        .eq('id', id);
+      if (updErr) throw new Error(updErr.message);
+      return merged;
+    }
+
+    const store = readLocalDb();
+    const list = store.employees || [];
+    const idx = list.findIndex((e) => e.id === id);
+    if (idx < 0) throw new Error('Employee not found');
+    const updated = hydrateEmployeeRecord({
+      ...list[idx],
+      ...cleanPatch,
+      id,
+      updated_at: now,
+    });
+    list[idx] = updated;
+    store.employees = list;
+    writeLocalDb(store);
+    return updated;
+  },
+
+  async deleteEmployee(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('employees').delete().eq('id', id);
+      if (!primary.error) return;
+      const fallback = await sb
+        .from('csv_imports')
+        .delete()
+        .eq('id', id)
+        .eq('filename', '__aces_employee_record__');
+      if (fallback.error) throw new Error(fallback.error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.employees = (store.employees || []).filter((e) => e.id !== id);
+    writeLocalDb(store);
+  },
+
+  async deleteEmployeesBatch(ids: string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb.from('employees').delete().in('id', uniqueIds).select('id');
+      if (!primary.error) {
+        return primary.data?.length ?? uniqueIds.length;
+      }
+      const fallback = await sb
+        .from('csv_imports')
+        .delete()
+        .in('id', uniqueIds)
+        .eq('filename', '__aces_employee_record__')
+        .select('id');
+      if (fallback.error) throw new Error(fallback.error.message);
+      return fallback.data?.length ?? uniqueIds.length;
+    }
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    const list = store.employees || [];
+    const before = list.length;
+    store.employees = list.filter((e) => !idSet.has(e.id));
+    writeLocalDb(store);
+    return before - store.employees.length;
+  },
+
+  async updateEmployeesBatch(
+    ids: string[],
+    patch: Partial<Pick<EmployeeRecord, 'availability' | 'domain'>>
+  ): Promise<number> {
+    const uniqueIds = Array.from(new Set(ids.filter(Boolean)));
+    if (uniqueIds.length === 0) return 0;
+    const now = new Date().toISOString();
+    const cleanPatch: Partial<Pick<EmployeeRecord, 'availability' | 'domain'>> = {};
+    if (patch.availability !== undefined) cleanPatch.availability = patch.availability;
+    if (patch.domain !== undefined) cleanPatch.domain = patch.domain.trim();
+    if (Object.keys(cleanPatch).length === 0) return 0;
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('employees')
+        .update({ ...cleanPatch, updated_at: now })
+        .in('id', uniqueIds)
+        .select('id');
+      if (!primary.error) {
+        return primary.data?.length ?? uniqueIds.length;
+      }
+      let updatedCount = 0;
+      for (const id of uniqueIds) {
+        try {
+          await this.updateEmployee(id, cleanPatch);
+          updatedCount++;
+        } catch {
+          // Ignore missing IDs in partial batch updates
+        }
+      }
+      return updatedCount;
+    }
+
+    const idSet = new Set(uniqueIds);
+    const store = readLocalDb();
+    let updatedCount = 0;
+    store.employees = (store.employees || []).map((emp) => {
+      if (!idSet.has(emp.id)) return emp;
+      updatedCount++;
+      return hydrateEmployeeRecord({ ...emp, ...cleanPatch, updated_at: now });
+    });
+    writeLocalDb(store);
+    return updatedCount;
+  },
+
+  // ---------------- ACES OWN COMPANY PROFILE & KNOWLEDGE BASE ----------------
+  async getAcesProfile(): Promise<AcesCompanyProfile> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('aces_company_profile')
+        .select('data, updated_by, updated_at')
+        .eq('id', 1)
+        .maybeSingle();
+      if (!primary.error) {
+        if (!primary.data) return createDefaultAcesCompanyProfile();
+        const row = primary.data as {
+          data?: Partial<AcesCompanyProfile>;
+          updated_by?: string | null;
+          updated_at?: string;
+        };
+        return hydrateAcesCompanyProfile({
+          ...(row.data || {}),
+          updated_by: row.data?.updated_by ?? row.updated_by ?? null,
+          updated_at: row.data?.updated_at || row.updated_at,
+        });
+      }
+
+      // Graceful fallback when migration 011 has not been applied yet
+      const fallback = await sb
+        .from('csv_imports')
+        .select('id, created_at, summary')
+        .eq('filename', '__aces_company_profile__')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (fallback.error) throw new Error(fallback.error.message);
+      if (!fallback.data) return createDefaultAcesCompanyProfile();
+      const rec = (fallback.data as { summary?: Partial<AcesCompanyProfile> }).summary;
+      return hydrateAcesCompanyProfile(rec);
+    }
+
+    return hydrateAcesCompanyProfile(readLocalDb().aces_company_profile);
+  },
+
+  async saveAcesProfile(
+    next: AcesCompanyProfile,
+    actor?: { id?: string | null; name?: string }
+  ): Promise<AcesCompanyProfile> {
+    const now = new Date().toISOString();
+    const hydrated = hydrateAcesCompanyProfile({
+      ...next,
+      id: 1,
+      updated_by: actor?.id ?? next.updated_by ?? null,
+      updated_by_name: actor?.name || next.updated_by_name || 'ACES Team',
+      updated_at: now,
+    });
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const primary = await sb
+        .from('aces_company_profile')
+        .upsert(
+          {
+            id: 1,
+            data: hydrated,
+            updated_by: actor?.id ?? null,
+            updated_at: now,
+          },
+          { onConflict: 'id' }
+        )
+        .select('id')
+        .single();
+      if (!primary.error) {
+        return hydrated;
+      }
+
+      const { data: existingRow } = await sb
+        .from('csv_imports')
+        .select('id')
+        .eq('filename', '__aces_company_profile__')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (existingRow && (existingRow as { id?: string }).id) {
+        const { error: updErr } = await sb
+          .from('csv_imports')
+          .update({
+            imported_by: actor?.id ?? null,
+            total_rows: hydrated.knowledge_entries.length,
+            created_count: hydrated.saved_documents.length,
+            summary: hydrated,
+          })
+          .eq('id', (existingRow as { id: string }).id);
+        if (updErr) throw new Error(updErr.message);
+      } else {
+        const { error: insErr } = await sb.from('csv_imports').insert({
+          filename: '__aces_company_profile__',
+          imported_by: actor?.id ?? null,
+          total_rows: hydrated.knowledge_entries.length,
+          created_count: hydrated.saved_documents.length,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: hydrated,
+        });
+        if (insErr) throw new Error(insErr.message);
+      }
+      return hydrated;
+    }
+
+    const store = readLocalDb();
+    store.aces_company_profile = hydrated;
+    writeLocalDb(store);
+    return hydrated;
+  },
+
+  async updateAcesProfile(
+    patch: Partial<
+      Pick<
+        AcesCompanyProfile,
+        | 'company_name'
+        | 'legal_entity_name'
+        | 'tagline'
+        | 'website'
+        | 'contact_email'
+        | 'hq_location'
+        | 'founded_year'
+        | 'founder_leadership'
+        | 'company_overview'
+        | 'core_pillars'
+        | 'flagship_offers_sla'
+        | 'pricing_and_commercials'
+        | 'security_and_compliance'
+        | 'case_studies_and_proof'
+        | 'legal_and_billing_details'
+      >
+    > & {
+      add_knowledge_entry?: Omit<
+        AcesKnowledgeEntry,
+        'id' | 'created_at' | 'updated_at'
+      > & { id?: string };
+      add_knowledge_entries?: Array<
+        Omit<AcesKnowledgeEntry, 'id' | 'created_at' | 'updated_at'> & { id?: string }
+      >;
+      update_knowledge_entry?: Partial<AcesKnowledgeEntry> & { id: string };
+      delete_knowledge_entry_id?: string;
+      save_document?: Omit<SavedAcesDocument, 'id' | 'created_at' | 'updated_at'> & {
+        id?: string;
+      };
+      delete_document_id?: string;
+    },
+    actor?: { id?: string | null; name?: string }
+  ): Promise<AcesCompanyProfile> {
+    const existing = await this.getAcesProfile();
+    const now = new Date().toISOString();
+    const actorName = actor?.name || 'ACES Team';
+
+    const next: AcesCompanyProfile = {
+      ...existing,
+      ...(patch.company_name !== undefined ? { company_name: patch.company_name } : {}),
+      ...(patch.legal_entity_name !== undefined
+        ? { legal_entity_name: patch.legal_entity_name }
+        : {}),
+      ...(patch.tagline !== undefined ? { tagline: patch.tagline } : {}),
+      ...(patch.website !== undefined ? { website: patch.website } : {}),
+      ...(patch.contact_email !== undefined ? { contact_email: patch.contact_email } : {}),
+      ...(patch.hq_location !== undefined ? { hq_location: patch.hq_location } : {}),
+      ...(patch.founded_year !== undefined ? { founded_year: patch.founded_year } : {}),
+      ...(patch.founder_leadership !== undefined
+        ? { founder_leadership: patch.founder_leadership }
+        : {}),
+      ...(patch.company_overview !== undefined
+        ? { company_overview: patch.company_overview }
+        : {}),
+      ...(patch.core_pillars !== undefined ? { core_pillars: patch.core_pillars } : {}),
+      ...(patch.flagship_offers_sla !== undefined
+        ? { flagship_offers_sla: patch.flagship_offers_sla }
+        : {}),
+      ...(patch.pricing_and_commercials !== undefined
+        ? { pricing_and_commercials: patch.pricing_and_commercials }
+        : {}),
+      ...(patch.security_and_compliance !== undefined
+        ? { security_and_compliance: patch.security_and_compliance }
+        : {}),
+      ...(patch.case_studies_and_proof !== undefined
+        ? { case_studies_and_proof: patch.case_studies_and_proof }
+        : {}),
+      ...(patch.legal_and_billing_details !== undefined
+        ? { legal_and_billing_details: patch.legal_and_billing_details }
+        : {}),
+    };
+
+    let knowledge = [...existing.knowledge_entries];
+    const incomingEntries = [
+      ...(patch.add_knowledge_entry ? [patch.add_knowledge_entry] : []),
+      ...(Array.isArray(patch.add_knowledge_entries) ? patch.add_knowledge_entries : []),
+    ];
+    if (incomingEntries.length > 0) {
+      const built = incomingEntries
+        .filter((e) => e && (e.title?.trim() || e.content?.trim()))
+        .map(
+          (e): AcesKnowledgeEntry => ({
+            id: e.id || genId(),
+            title: (e.title || 'Untitled Info').trim(),
+            category: e.category || 'general',
+            content: (e.content || '').trim(),
+            tags: Array.isArray(e.tags)
+              ? e.tags.map((t) => String(t).trim()).filter(Boolean)
+              : [],
+            source: e.source || 'manual',
+            filename: e.filename?.trim() || undefined,
+            updated_by: e.updated_by || actorName,
+            created_at: now,
+            updated_at: now,
+          })
+        );
+      knowledge = [...built, ...knowledge];
+    }
+
+    if (patch.update_knowledge_entry?.id) {
+      const upd = patch.update_knowledge_entry;
+      knowledge = knowledge.map((k) =>
+        k.id === upd.id
+          ? {
+              ...k,
+              ...(upd.title !== undefined ? { title: upd.title.trim() } : {}),
+              ...(upd.category !== undefined ? { category: upd.category } : {}),
+              ...(upd.content !== undefined ? { content: upd.content.trim() } : {}),
+              ...(upd.tags !== undefined
+                ? { tags: upd.tags.map((t) => String(t).trim()).filter(Boolean) }
+                : {}),
+              updated_by: actorName,
+              updated_at: now,
+            }
+          : k
+      );
+    }
+
+    if (patch.delete_knowledge_entry_id) {
+      knowledge = knowledge.filter((k) => k.id !== patch.delete_knowledge_entry_id);
+    }
+    next.knowledge_entries = knowledge;
+
+    let docs = [...existing.saved_documents];
+    if (patch.save_document) {
+      const docIn = patch.save_document;
+      const existingDoc = docIn.id ? docs.find((d) => d.id === docIn.id) : undefined;
+      const savedDoc: SavedAcesDocument = {
+        id: docIn.id || genId(),
+        title: (docIn.title || 'ACES Document').trim(),
+        document_type: docIn.document_type || 'custom',
+        prompt: docIn.prompt || '',
+        company_id: docIn.company_id ?? null,
+        company_name: docIn.company_name || '',
+        executive_summary: docIn.executive_summary || '',
+        document_markdown: docIn.document_markdown || '',
+        sources_used: Array.isArray(docIn.sources_used) ? docIn.sources_used : [],
+        model: docIn.model || 'gemini-4-hydrogen',
+        created_by: existingDoc?.created_by ?? docIn.created_by ?? actor?.id ?? null,
+        created_by_name:
+          existingDoc?.created_by_name || docIn.created_by_name || actorName,
+        created_at: existingDoc?.created_at || now,
+        updated_at: now,
+      };
+      docs = [savedDoc, ...docs.filter((d) => d.id !== savedDoc.id)].slice(0, 50);
+    }
+
+    if (patch.delete_document_id) {
+      docs = docs.filter((d) => d.id !== patch.delete_document_id);
+    }
+    next.saved_documents = docs;
+
+    return this.saveAcesProfile(next, actor);
   },
 
   // ---------------- SHARED INBOUND EMAILS (Cloudflare Email Routing) ----------------

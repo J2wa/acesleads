@@ -1,0 +1,183 @@
+import { NextRequest } from 'next/server';
+import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
+import { normalizeEmail } from '@/lib/constants';
+import { db } from '@/lib/db';
+import {
+  type EmployeeCsvRowInput,
+  normalizeAvailability,
+  parseExperienceYears,
+  parseSkillsList,
+} from '@/lib/employee-csv';
+
+export async function POST(req: NextRequest) {
+  const { user, errorResponse } = await requireUser();
+  if (errorResponse) return errorResponse;
+
+  try {
+    const body = (await req.json()) as {
+      filename?: string;
+      rows?: EmployeeCsvRowInput[];
+      duplicateStrategy?: 'skip' | 'merge';
+    };
+
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    if (rows.length === 0) {
+      return jsonError('No employee rows supplied for import.', 400);
+    }
+    if (rows.length > 1000) {
+      return jsonError('Please import up to 1,000 employees per batch.', 400);
+    }
+
+    const strategy = body.duplicateStrategy === 'merge' ? 'merge' : 'skip';
+    const existing = await db.listEmployees();
+
+    const byEmail = new Map(
+      existing
+        .filter((e) => e.email)
+        .map((e) => [normalizeEmail(e.email), e])
+    );
+    const byNameDomain = new Map(
+      existing.map((e) => [
+        `${e.full_name.trim().toLowerCase()}::${e.domain.trim().toLowerCase()}`,
+        e,
+      ])
+    );
+
+    let createdCount = 0;
+    let mergedCount = 0;
+    let duplicateCount = 0;
+    let errorCount = 0;
+    const duplicates: Array<{ row: number; name: string; reason: string }> = [];
+
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const fullName = (row.full_name || '').trim();
+      const email = normalizeEmail(row.email);
+      const domain = (row.domain || '').trim();
+
+      if (!fullName && !email) {
+        errorCount++;
+        continue;
+      }
+
+      const effectiveName = fullName || email.split('@')[0];
+      const nameDomainKey = `${effectiveName.toLowerCase()}::${domain.toLowerCase()}`;
+      const match = (email ? byEmail.get(email) : undefined) || byNameDomain.get(nameDomainKey);
+
+      const incomingSkills = parseSkillsList(row.skills);
+      const incomingYears = parseExperienceYears(row.experience_years);
+
+      if (match) {
+        duplicateCount++;
+        duplicates.push({
+          row: i + 1,
+          name: effectiveName,
+          reason: email
+            ? `Email ${email} already exists (${match.full_name})`
+            : `Employee "${effectiveName}" in domain "${domain || 'Unassigned'}" already exists`,
+        });
+
+        if (strategy === 'merge') {
+          try {
+            const mergedSkills = Array.from(
+              new Set([...(match.skills || []), ...incomingSkills])
+            );
+            const updated = await db.updateEmployee(match.id, {
+              full_name: effectiveName || match.full_name,
+              email: email || match.email,
+              domain: domain || match.domain,
+              role_title: (row.role_title || '').trim() || match.role_title,
+              skills: mergedSkills,
+              credentials: (row.credentials || '').trim() || match.credentials,
+              experience_years: incomingYears ?? match.experience_years,
+              location: (row.location || '').trim() || match.location,
+              availability: row.availability?.trim()
+                ? normalizeAvailability(row.availability)
+                : match.availability,
+              hourly_rate: (row.hourly_rate || '').trim() || match.hourly_rate,
+              phone: (row.phone || '').trim() || match.phone,
+              linkedin_url: (row.linkedin_url || '').trim() || match.linkedin_url,
+              portfolio_url: (row.portfolio_url || '').trim() || match.portfolio_url,
+              resume_url: (row.resume_url || '').trim() || match.resume_url,
+              resume_text: (row.resume_text || '').trim() || match.resume_text,
+              notes: row.notes?.trim()
+                ? [match.notes, row.notes.trim()].filter(Boolean).join('\n')
+                : match.notes,
+            });
+            if (updated.email) byEmail.set(normalizeEmail(updated.email), updated);
+            byNameDomain.set(
+              `${updated.full_name.toLowerCase()}::${updated.domain.toLowerCase()}`,
+              updated
+            );
+            mergedCount++;
+          } catch {
+            errorCount++;
+          }
+        }
+        continue;
+      }
+
+      try {
+        const created = await db.createEmployee({
+          full_name: effectiveName,
+          email,
+          domain,
+          role_title: (row.role_title || '').trim(),
+          skills: incomingSkills,
+          credentials: (row.credentials || '').trim(),
+          experience_years: incomingYears,
+          location: (row.location || '').trim(),
+          availability: normalizeAvailability(row.availability),
+          hourly_rate: (row.hourly_rate || '').trim(),
+          phone: (row.phone || '').trim(),
+          linkedin_url: (row.linkedin_url || '').trim(),
+          portfolio_url: (row.portfolio_url || '').trim(),
+          resume_text: (row.resume_text || '').trim(),
+          resume_filename: '',
+          resume_url: (row.resume_url || '').trim(),
+          tailored_resumes: [],
+          notes: (row.notes || '').trim(),
+          created_by: user.id,
+        });
+        if (created.email) byEmail.set(normalizeEmail(created.email), created);
+        byNameDomain.set(
+          `${created.full_name.toLowerCase()}::${created.domain.toLowerCase()}`,
+          created
+        );
+        createdCount++;
+      } catch {
+        errorCount++;
+      }
+    }
+
+    const importRecord = await db.createCsvImportRecord({
+      filename: (body.filename || 'employees-mass-import.csv').trim(),
+      imported_by: user.id,
+      total_rows: rows.length,
+      created_count: createdCount,
+      duplicate_count: duplicateCount,
+      error_count: errorCount,
+      summary: {
+        entity: 'employees',
+        strategy,
+        mergedCount,
+        duplicateSamples: duplicates.slice(0, 20),
+      },
+    });
+
+    return jsonOk(
+      {
+        importRecord,
+        createdCount,
+        mergedCount,
+        duplicateCount,
+        errorCount,
+        duplicates,
+      },
+      201
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Employee mass import failed.';
+    return jsonError(message, 500);
+  }
+}

@@ -3,7 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  Award,
   BarChart3,
+  Briefcase,
   Building2,
   CheckSquare,
   FileSearch,
@@ -37,10 +39,14 @@ import {
   isPartnerPastOrArchived,
 } from '@/lib/workflow';
 import type {
+  AcesCompanyProfile,
   Company,
   CompanyDrawerToolTab,
   CompanyIntelProfile,
   Contact,
+  EmployeeAvailability,
+  EmployeeDrawerTab,
+  EmployeeRecord,
   InboundEmail,
   Opportunity,
   PartnerRecord,
@@ -50,6 +56,7 @@ import type {
   WorkspacePayload,
 } from '@/lib/types';
 import AcesLoader, { InteractiveAcesLogo } from './AcesLoader';
+import AcesProfileView from './AcesProfileView';
 import CommandPalette from './CommandPalette';
 import CompaniesView from './CompaniesView';
 import CompanyDrawer from './CompanyDrawer';
@@ -57,6 +64,8 @@ import CompanyProfileView from './CompanyProfileView';
 import ContactsView from './ContactsView';
 import DashboardView from './DashboardView';
 import DiscoveryView from './DiscoveryView';
+import EmployeeDrawer from './EmployeeDrawer';
+import EmployeesView from './EmployeesView';
 import InboxView from './InboxView';
 import MyWorkView from './MyWorkView';
 import OutreachComposerModal from './OutreachComposerModal';
@@ -76,6 +85,8 @@ type NavTab =
   | 'inbox'
   | 'outreach'
   | 'partners'
+  | 'employees'
+  | 'aces-profile'
   | 'discovery'
   | 'templates'
   | 'settings';
@@ -90,6 +101,8 @@ const TAB_TITLES: Record<NavTab, string> = {
   inbox: 'Shared Inbox',
   outreach: 'Outreach History',
   partners: 'Partners & Contracts',
+  employees: 'Employees & Talent Bench',
+  'aces-profile': 'ACES Company Profile & AI Docs',
   discovery: 'AI Lead Hunter & Discovery',
   templates: 'Templates & Insights',
   settings: 'Team & Settings',
@@ -102,6 +115,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [drawerCompanyId, setDrawerCompanyId] = useState<string | null>(null);
+  const [drawerEmployeeId, setDrawerEmployeeId] = useState<string | null>(null);
+  const [employeeDrawerTab, setEmployeeDrawerTab] = useState<EmployeeDrawerTab>('profile');
   const [profileCompanyId, setProfileCompanyId] = useState<string>(
     initialData.companies[0]?.id || ''
   );
@@ -135,8 +150,15 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   }, []);
 
   const openCompanyDrawer = useCallback((companyId: string, toolTab?: CompanyDrawerToolTab) => {
+    setDrawerEmployeeId(null);
     setDrawerToolTab(toolTab || 'scorer');
     setDrawerCompanyId(companyId);
+  }, []);
+
+  const openEmployeeDrawer = useCallback((employeeId: string, tab?: EmployeeDrawerTab) => {
+    setDrawerCompanyId(null);
+    setEmployeeDrawerTab(tab || 'profile');
+    setDrawerEmployeeId(employeeId);
   }, []);
 
   const showToast = useCallback((msg: string, isError = false) => {
@@ -298,6 +320,11 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   const drawerCompany = useMemo(
     () => data.companies.find((c) => c.id === drawerCompanyId) || null,
     [data.companies, drawerCompanyId]
+  );
+
+  const drawerEmployee = useMemo(
+    () => (data.employees || []).find((e) => e.id === drawerEmployeeId) || null,
+    [data.employees, drawerEmployeeId]
   );
 
   const profileCompany = useMemo(
@@ -541,10 +568,36 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
               {activePartnerCount}
             </span>
           </button>
+
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'employees' ? 'active' : ''}`}
+            onClick={() => navTo('employees')}
+          >
+            <span className="nav-item-left">
+              <Briefcase size={16} /> Employees
+            </span>
+            <span className="nav-count" title="Employees & talent bench">
+              {(data.employees || []).length}
+            </span>
+          </button>
         </nav>
 
         <div className="nav-group-label">Intelligence &amp; Ops</div>
         <nav className="nav-list" aria-label="Intelligence navigation">
+          <button
+            type="button"
+            className={`nav-item ${activeTab === 'aces-profile' ? 'active' : ''}`}
+            onClick={() => navTo('aces-profile')}
+          >
+            <span className="nav-item-left">
+              <Award size={16} /> ACES Profile
+            </span>
+            <span className="nav-count" title="ACES profile knowledge entries">
+              {(data.acesProfile?.knowledge_entries || []).length}
+            </span>
+          </button>
+
           <button
             type="button"
             className={`nav-item ${activeTab === 'discovery' ? 'active' : ''}`}
@@ -1047,6 +1100,86 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             />
           )}
 
+          {activeTab === 'employees' && (
+            <EmployeesView
+              employees={data.employees || []}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onOpenEmployee={openEmployeeDrawer}
+              onCreateEmployee={async (payload) => {
+                const res = await apiMutate<{ employee: EmployeeRecord }>(
+                  '/api/employees',
+                  'POST',
+                  payload
+                );
+                showToast(`Added ${res.employee.full_name} to talent bench.`);
+                return res.employee;
+              }}
+              onDeleteEmployee={async (id: string) => {
+                await apiMutate(`/api/employees/${id}`, 'DELETE');
+                if (drawerEmployeeId === id) setDrawerEmployeeId(null);
+                showToast('Employee deleted.');
+              }}
+              onBatchDeleteEmployees={async (ids: string[]) => {
+                const res = await apiMutate<{ deletedCount: number }>(
+                  '/api/employees/batch',
+                  'POST',
+                  { action: 'delete', ids }
+                );
+                if (drawerEmployeeId && ids.includes(drawerEmployeeId)) {
+                  setDrawerEmployeeId(null);
+                }
+                showToast(
+                  `Deleted ${res.deletedCount} employee${res.deletedCount === 1 ? '' : 's'}.`
+                );
+              }}
+              onBatchUpdateEmployees={async (payload: {
+                action: 'update_status' | 'update_domain';
+                ids: string[];
+                availability?: EmployeeAvailability;
+                domain?: string;
+              }) => {
+                const res = await apiMutate<{ updatedCount: number }>(
+                  '/api/employees/batch',
+                  'POST',
+                  payload
+                );
+                showToast(
+                  `Updated ${res.updatedCount} employee${res.updatedCount === 1 ? '' : 's'}.`
+                );
+              }}
+              onImportEmployees={async (payload) => {
+                return apiMutate<{
+                  createdCount: number;
+                  mergedCount: number;
+                  duplicateCount: number;
+                  errorCount: number;
+                }>('/api/employees/import', 'POST', payload);
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'aces-profile' && (
+            <AcesProfileView
+              acesProfile={data.acesProfile}
+              currentUser={data.currentUser}
+              companies={data.companies}
+              partners={data.partners}
+              employees={data.employees || []}
+              hasGeminiKey={data.settings.has_gemini_key}
+              onUpdateAcesProfile={async (patch) => {
+                const res = await apiMutate<{ profile: AcesCompanyProfile }>(
+                  '/api/aces-profile',
+                  'PATCH',
+                  patch
+                );
+                return res.profile;
+              }}
+              onRefreshWorkspace={refreshWorkspace}
+              onToast={showToast}
+            />
+          )}
+
           {activeTab === 'discovery' && (
             <DiscoveryView
               currentUser={data.currentUser}
@@ -1161,6 +1294,31 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         onToast={showToast}
       />
 
+      {/* Employee Detail & AI Resume Tailor Slide-Over Drawer */}
+      <EmployeeDrawer
+        key={`${drawerEmployee?.id || 'closed'}-${employeeDrawerTab}`}
+        employee={drawerEmployee}
+        initialTab={employeeDrawerTab}
+        onClose={() => setDrawerEmployeeId(null)}
+        companies={data.companies}
+        partners={data.partners}
+        hasGeminiKey={data.settings.has_gemini_key}
+        onUpdateEmployee={async (id: string, patch: Record<string, unknown>) => {
+          const res = await apiMutate<{ employee: EmployeeRecord }>(
+            `/api/employees/${id}`,
+            'PATCH',
+            patch
+          );
+          showToast('Saved employee record.');
+          return res.employee;
+        }}
+        onDeleteEmployee={async (id: string) => {
+          await apiMutate(`/api/employees/${id}`, 'DELETE');
+          showToast('Employee deleted.');
+        }}
+        onToast={showToast}
+      />
+
       {/* Global Command Palette & Tools Launcher (Cmd/Ctrl+K) */}
       <CommandPalette
         key={paletteOpen ? 'palette-open' : 'palette-closed'}
@@ -1169,7 +1327,9 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         companies={data.companies}
         contacts={data.contacts}
         opportunities={data.opportunities}
+        employees={data.employees || []}
         onOpenCompany={openCompanyDrawer}
+        onOpenEmployee={openEmployeeDrawer}
         onOpenComposer={openComposer}
         onNavigateTab={navTo}
       />
@@ -1268,6 +1428,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           type="button"
           className={`mobile-bottom-item ${
             mobileMenuOpen ||
+            activeTab === 'employees' ||
+            activeTab === 'aces-profile' ||
             activeTab === 'inbox' ||
             activeTab === 'company-profile' ||
             activeTab === 'contacts' ||

@@ -2,6 +2,8 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
+  Briefcase,
   Building2,
   CalendarClock,
   FileSearch,
@@ -12,6 +14,7 @@ import {
   Radar,
   Search,
   Send,
+  Sparkles,
   User,
   Wrench,
   X,
@@ -21,16 +24,18 @@ import type {
   Company,
   CompanyDrawerToolTab,
   Contact,
+  EmployeeDrawerTab,
+  EmployeeRecord,
   Opportunity,
 } from '@/lib/types';
 
 export interface CommandPaletteAction {
   id: string;
-  group: 'Tools' | 'Companies' | 'Contacts' | 'Opportunities';
+  group: 'Tools' | 'Companies' | 'Employees' | 'Contacts' | 'Opportunities';
   title: string;
   subtitle: string;
   badge?: string;
-  icon: 'tool' | 'company' | 'contact' | 'opp' | 'scorer' | 'coach' | 'research' | 'reply' | 'sequence' | 'email' | 'radar';
+  icon: 'tool' | 'company' | 'employee' | 'contact' | 'opp' | 'scorer' | 'coach' | 'research' | 'reply' | 'sequence' | 'email' | 'radar' | 'sparkles' | 'award';
   run: () => void;
 }
 
@@ -40,13 +45,17 @@ interface CommandPaletteProps {
   companies: Company[];
   contacts: Contact[];
   opportunities: Opportunity[];
+  employees?: EmployeeRecord[];
   onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
+  onOpenEmployee?: (employeeId: string, tab?: EmployeeDrawerTab) => void;
   onOpenComposer: (companyId?: string, opportunityId?: string) => void;
-  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'company-profile' | 'contacts' | 'inbox' | 'outreach' | 'partners' | 'discovery' | 'templates' | 'settings') => void;
+  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'company-profile' | 'contacts' | 'inbox' | 'outreach' | 'partners' | 'employees' | 'aces-profile' | 'discovery' | 'templates' | 'settings') => void;
 }
 
 function renderIcon(icon: CommandPaletteAction['icon']) {
   switch (icon) {
+    case 'award':
+      return <Award size={14} />;
     case 'scorer':
       return <Gauge size={14} />;
     case 'coach':
@@ -61,8 +70,12 @@ function renderIcon(icon: CommandPaletteAction['icon']) {
       return <Send size={14} />;
     case 'radar':
       return <Radar size={14} />;
+    case 'sparkles':
+      return <Sparkles size={14} />;
     case 'company':
       return <Building2 size={14} />;
+    case 'employee':
+      return <Briefcase size={14} />;
     case 'contact':
       return <User size={14} />;
     case 'opp':
@@ -78,7 +91,9 @@ export default function CommandPalette({
   companies,
   contacts,
   opportunities,
+  employees = [],
   onOpenCompany,
+  onOpenEmployee,
   onOpenComposer,
   onNavigateTab,
 }: CommandPaletteProps) {
@@ -154,7 +169,46 @@ export default function CommandPalette({
         icon: 'radar',
         run: () => onNavigateTab('discovery'),
       },
+      {
+        id: 'tool-employees-bench',
+        group: 'Tools',
+        title: 'Employees & Talent Bench (Mass Import & Drawer)',
+        subtitle: 'Manage employee emails, domains, and master resumes or mass import/delete',
+        badge: 'Talent',
+        icon: 'employee',
+        run: () => onNavigateTab('employees'),
+      },
+      {
+        id: 'tool-aces-profile',
+        group: 'Tools',
+        title: 'ACES Company Profile & Knowledge Base',
+        subtitle: 'Maintain ACES company profile, custom knowledge entries, and official doc uploads',
+        badge: 'ACES',
+        icon: 'award',
+        run: () => onNavigateTab('aces-profile'),
+      },
+      {
+        id: 'tool-aces-ai-docs',
+        group: 'Tools',
+        title: 'Tool: AI Document Generator & Missing-Info Form',
+        subtitle: 'Generate ACES proposals, COI/vendor briefs, or answer AI missing-details forms',
+        badge: 'AI Tool',
+        icon: 'sparkles',
+        run: () => onNavigateTab('aces-profile'),
+      },
     ];
+
+    if (employees.length > 0 && onOpenEmployee) {
+      toolActions.push({
+        id: 'tool-resume-tailor',
+        group: 'Tools',
+        title: `Tool: AI Resume Tailor for ${employees[0].full_name}`,
+        subtitle: 'Edit employee resume with Gemini for a specific job description & omit unrelated roles',
+        badge: 'AI Tool',
+        icon: 'sparkles',
+        run: () => onOpenEmployee(employees[0].id, 'tailor'),
+      });
+    }
 
     if (firstCompany) {
       toolActions.push(
@@ -227,6 +281,43 @@ export default function CommandPalette({
         return [base];
       });
 
+    const matchedEmployees: CommandPaletteAction[] = onOpenEmployee
+      ? employees
+          .filter((emp) => {
+            if (!q) return false;
+            return `${emp.full_name} ${emp.email} ${emp.domain} ${emp.role_title} ${emp.credentials} ${emp.skills.join(' ')}`
+              .toLowerCase()
+              .includes(q);
+          })
+          .slice(0, 6)
+          .flatMap((emp) => {
+            const base: CommandPaletteAction = {
+              id: `emp-${emp.id}`,
+              group: 'Employees',
+              title: emp.full_name,
+              subtitle: `${emp.domain || 'Employee'}${emp.email ? ` · ${emp.email}` : ''}${emp.role_title ? ` · ${emp.role_title}` : ''}`,
+              badge: 'Employee Drawer',
+              icon: 'employee',
+              run: () => onOpenEmployee(emp.id, 'profile'),
+            };
+            if (q && emp.full_name.toLowerCase().includes(q)) {
+              return [
+                base,
+                {
+                  id: `emp-tailor-${emp.id}`,
+                  group: 'Tools',
+                  title: `Tailor Resume: ${emp.full_name}`,
+                  subtitle: `Open Gemini AI Resume Tailor for ${emp.full_name}`,
+                  badge: 'AI Tool',
+                  icon: 'sparkles',
+                  run: () => onOpenEmployee(emp.id, 'tailor'),
+                },
+              ];
+            }
+            return [base];
+          })
+      : [];
+
     const matchedContacts: CommandPaletteAction[] = contacts
       .filter((ct) => {
         if (!q) return false;
@@ -271,8 +362,25 @@ export default function CommandPalette({
         };
       });
 
-    return [...matchedTools, ...matchedCompanies, ...matchedContacts, ...matchedOpps];
-  }, [query, companies, contacts, opportunities, companyMap, onOpenCompany, onOpenComposer, onNavigateTab]);
+    return [
+      ...matchedTools,
+      ...matchedCompanies,
+      ...matchedEmployees,
+      ...matchedContacts,
+      ...matchedOpps,
+    ];
+  }, [
+    query,
+    companies,
+    contacts,
+    opportunities,
+    employees,
+    companyMap,
+    onOpenCompany,
+    onOpenEmployee,
+    onOpenComposer,
+    onNavigateTab,
+  ]);
 
   if (!open) return null;
 
@@ -307,7 +415,7 @@ export default function CommandPalette({
           <input
             ref={inputRef}
             className="cmd-input"
-            placeholder="Search tools, companies, contacts, or opportunities… (e.g. score, coach, research)"
+            placeholder="Search tools, companies, employees, contacts, or opps… (e.g. resume, score, coach)"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -322,10 +430,10 @@ export default function CommandPalette({
         <div className="cmd-list">
           {allItems.length === 0 ? (
             <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
-              No matching tools, companies, contacts, or opportunities.
+              No matching tools, companies, employees, contacts, or opportunities.
             </div>
           ) : (
-            (['Tools', 'Companies', 'Contacts', 'Opportunities'] as const).map((group) => {
+            (['Tools', 'Companies', 'Employees', 'Contacts', 'Opportunities'] as const).map((group) => {
               const groupItems = allItems
                 .map((item, idx) => ({ item, idx }))
                 .filter(({ item }) => item.group === group);

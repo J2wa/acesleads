@@ -284,6 +284,8 @@ export interface WorkspacePayload {
   partners: PartnerRecord[];
   inboundEmails: InboundEmail[];
   companyIntel: Record<string, CompanyIntelProfile>;
+  employees: EmployeeRecord[];
+  acesProfile: AcesCompanyProfile;
   templates: OutreachTemplate[];
   discoveryAlerts: DiscoveryAlert[];
   discoveryMatches: DiscoveryMatch[];
@@ -852,6 +854,180 @@ export interface CompanyIntelProfile {
   reply_analyses?: SavedReplyAnalysisEntry[];
   outreach_draft?: SavedOutreachDraftIntel | null;
   research_status?: 'draft' | 'in_progress' | 'ready';
+  updated_at: string;
+}
+
+export type EmployeeAvailability = 'available' | 'assigned' | 'on_project' | 'inactive';
+
+export type ResumeTailoringMode = 'focused' | 'strict_ats' | 'executive_bio';
+
+export type EmployeeDrawerTab = 'profile' | 'tailor' | 'versions';
+
+export interface OmittedExperienceItem {
+  item: string;
+  reason: string;
+}
+
+export interface TailoredResumeResult {
+  tailored_headline: string;
+  tailored_summary: string;
+  tailored_resume_markdown: string;
+  match_score: number;
+  why_best_hire: string[];
+  key_changes: string[];
+  omitted_experiences: OmittedExperienceItem[];
+  highlighted_skills: string[];
+  missing_or_watchout_gaps: string[];
+  model: string;
+}
+
+export interface TailoredResumeVersion {
+  id: string;
+  project_title: string;
+  company_id?: string | null;
+  company_name?: string;
+  job_description: string;
+  custom_prompt: string;
+  tailoring_mode: ResumeTailoringMode;
+  result: TailoredResumeResult;
+  created_by?: string | null;
+  created_by_name?: string;
+  created_at: string;
+}
+
+export interface EmployeeRecord {
+  id: string;
+  full_name: string;
+  email: string;
+  domain: string;
+  role_title: string;
+  skills: string[];
+  credentials: string;
+  experience_years: number | null;
+  location: string;
+  availability: EmployeeAvailability;
+  hourly_rate: string;
+  phone: string;
+  linkedin_url: string;
+  portfolio_url: string;
+  resume_text: string;
+  resume_filename: string;
+  resume_url: string;
+  tailored_resumes: TailoredResumeVersion[];
+  notes: string;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AcesKnowledgeCategory =
+  | 'company_profile'
+  | 'capabilities'
+  | 'pricing_commercial'
+  | 'security_compliance'
+  | 'case_studies'
+  | 'legal_corporate'
+  | 'faq_answers'
+  | 'general';
+
+export interface AcesKnowledgeEntry {
+  id: string;
+  title: string;
+  category: AcesKnowledgeCategory;
+  content: string;
+  tags: string[];
+  source: 'manual' | 'uploaded_file' | 'ai_form_answer';
+  filename?: string;
+  updated_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AcesDocType =
+  | 'capability_statement'
+  | 'pilot_proposal'
+  | 'rfp_questionnaire'
+  | 'company_one_pager'
+  | 'security_compliance_brief'
+  | 'sow_scope'
+  | 'custom';
+
+export type AcesMissingFormFieldType =
+  | 'text'
+  | 'textarea'
+  | 'select'
+  | 'number'
+  | 'date'
+  | 'boolean';
+
+export interface AcesMissingFormField {
+  id: string;
+  label: string;
+  field_type: AcesMissingFormFieldType;
+  placeholder: string;
+  help_text: string;
+  options: string[];
+  required: boolean;
+  suggested_category: AcesKnowledgeCategory | 'project_specific';
+  save_to_profile_default: boolean;
+}
+
+export interface AcesMissingInfoForm {
+  title: string;
+  intro: string;
+  fields: AcesMissingFormField[];
+}
+
+export interface AcesDocumentGenerationResult {
+  status: 'complete' | 'needs_info' | 'partial_with_questions';
+  document_title: string;
+  document_type: AcesDocType;
+  executive_summary: string;
+  document_markdown: string;
+  sources_used: string[];
+  assumptions_or_notes: string[];
+  missing_info_form: AcesMissingInfoForm | null;
+  model: string;
+}
+
+export interface SavedAcesDocument {
+  id: string;
+  title: string;
+  document_type: AcesDocType;
+  prompt: string;
+  company_id?: string | null;
+  company_name?: string;
+  executive_summary: string;
+  document_markdown: string;
+  sources_used: string[];
+  model: string;
+  created_by?: string | null;
+  created_by_name?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AcesCompanyProfile {
+  id: number;
+  company_name: string;
+  legal_entity_name: string;
+  tagline: string;
+  website: string;
+  contact_email: string;
+  hq_location: string;
+  founded_year: string;
+  founder_leadership: string;
+  company_overview: string;
+  core_pillars: string;
+  flagship_offers_sla: string;
+  pricing_and_commercials: string;
+  security_and_compliance: string;
+  case_studies_and_proof: string;
+  legal_and_billing_details: string;
+  knowledge_entries: AcesKnowledgeEntry[];
+  saved_documents: SavedAcesDocument[];
+  updated_by?: string | null;
+  updated_by_name?: string;
   updated_at: string;
 }
 

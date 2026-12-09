@@ -1,11 +1,13 @@
 import { addDaysIsoDate, todayIsoDate } from './constants';
 import type {
+  AcesCompanyProfile,
   Company,
   CompanyIntelProfile,
   Contact,
   CsvImportRecord,
   DiscoveryAlert,
   DiscoveryMatch,
+  EmployeeRecord,
   InboundEmail,
   Opportunity,
   OutreachLog,
@@ -25,10 +27,70 @@ export interface LocalDbSchema {
   partners?: PartnerRecord[];
   inbound_emails?: InboundEmail[];
   company_intel?: Record<string, CompanyIntelProfile>;
+  employees?: EmployeeRecord[];
+  aces_company_profile?: AcesCompanyProfile;
   discovery_alerts: DiscoveryAlert[];
   discovery_matches: DiscoveryMatch[];
   csv_imports: CsvImportRecord[];
   workspace_settings: WorkspaceSettings;
+}
+
+export function createDefaultAcesCompanyProfile(): AcesCompanyProfile {
+  const now = new Date().toISOString();
+  return {
+    id: 1,
+    company_name: 'ACES Intelligence',
+    legal_entity_name: '',
+    tagline: 'Outcome-Driven AI Data Collection, Gold Datasets & Managed Model Evaluation (<24h Manila Overnight SLA)',
+    website: 'https://acesintelligence.xyz',
+    contact_email: 'founders@acesintelligence.xyz',
+    hq_location: 'Manila, Philippines (Global Delivery · US/EU Overnight Turnaround)',
+    founded_year: '',
+    founder_leadership: 'Joshua Dela Cruz (Founder)',
+    company_overview:
+      'ACES Intelligence is an AI-native data engineering, model evaluation, and domain-expert adjudication partner headquartered in Manila, Philippines. Instead of selling raw hourly annotators or generic crowdsourcing, ACES delivers finished, high-agreement AI outcomes built through a hybrid workflow: AI-pre-labeled first passes combined with structured human disagreement adjudication (>98% IAA) and <24h Manila overnight turnaround for US and European AI teams.',
+    core_pillars: `1. Data Collection (Multimodal & VLA): 30fps egocentric video & manipulation demos, verified GUI/computer-use agent trajectories, Taglish/SEA & multilingual speech capture, and acoustic noise recordings.
+2. Annotation & Gold Datasets: AI-pre-labeled + structured disagreement adjudication (>98% IAA) for chart/OCR series-swap grounding, ASR transcription/diarization, temporal video action tags, and SFT Gold Dataset Packs.
+3. Managed Model Evaluation: MOS/CMOS perceptual voice evals, regional accents/code-switching & turn-taking latency QA, hallucination & citation grounding audits, VLM reasoning benchmarks, and pre-release regression suites.
+4. Domain Expert Pods: Dedicated PRC-licensed MD/RN/PT clinicians (SOAP note & clinical safety audits, medical VLM reasoning), Bar-admitted attorneys (citation grounding, contract redlining evals, regulatory red-teaming), and senior STEM specialists.`,
+    flagship_offers_sla: `• 50-Sample Proof Before Scale: Delivered in 3 business days so client ML/safety teams can grade rubric alignment and IAA directly before any multi-month commitment.
+• Managed Pre-Release Eval Retainer (<24h Manila Overnight SLA): US/EU engineering teams ship model builds before EOD and wake up to adjudicated scorecards, timestamped failure taxonomies, and regression deltas.
+• Gold Dataset Packs & Dedicated Specialist Pods: Turnkey SFT/eval packs or embedded PRC-licensed clinician / Bar-admitted attorney pods.`,
+    pricing_and_commercials: '',
+    security_and_compliance: '',
+    case_studies_and_proof: '',
+    legal_and_billing_details: '',
+    knowledge_entries: [
+      {
+        id: 'aces-kb-workflow',
+        title: 'Hybrid AI-Pre-Labeling + Disagreement Adjudication Workflow',
+        category: 'capabilities',
+        content:
+          'Every ACES Intelligence deliverable runs through a two-stage pipeline: (1) calibrated model-assisted first-pass pre-labeling/triage, followed by (2) independent multi-reviewer evaluation with structured disagreement adjudication led by senior domain leads. Outputs are delivered as clean JSONL, rubric scorecards, and error taxonomy summaries achieving >98% inter-annotator agreement (IAA).',
+        tags: ['workflow', 'iaa', 'adjudication', 'jsonl'],
+        source: 'manual',
+        updated_by: 'ACES Team',
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        id: 'aces-kb-overnight-sla',
+        title: 'Manila Overnight SLA & 50-Sample Proof Operating Model',
+        category: 'company_profile',
+        content:
+          'Because ACES Intelligence operates specialized pods out of Manila (UTC+8), our turnaround window aligns naturally with US Pacific/Eastern and EU EOD engineering cycles. Teams submit 50-sample benchmarks or pre-release model batches by evening US time and receive adjudicated evaluation reports within 24 hours. New clients start with a 3-business-day 50-Sample Proof Before Scale.',
+        tags: ['sla', 'manila', '50-sample-proof', 'overnight'],
+        source: 'manual',
+        updated_by: 'ACES Team',
+        created_at: now,
+        updated_at: now,
+      },
+    ],
+    saved_documents: [],
+    updated_by: 'tm-admin-1',
+    updated_by_name: 'ACES Team',
+    updated_at: now,
+  };
 }
 
 export function createSeedData(): LocalDbSchema {
@@ -784,6 +846,223 @@ export function createSeedData(): LocalDbSchema {
     },
   ];
 
+  const employees: EmployeeRecord[] = [
+    {
+      id: 'emp-1',
+      full_name: 'Dr. Clarisse Mendoza, MD',
+      email: 'clarisse.mendoza@acesintelligence.xyz',
+      domain: 'Clinical & Healthcare AI',
+      role_title: 'Senior Clinical AI Safety Reviewer',
+      skills: [
+        'SOAP Note QA',
+        'Clinical Hallucination Audits',
+        'Medical VLM Reasoning',
+        'ICD-10 / CPT Coding',
+        'RLHF Clinical Rubrics',
+        'Disagreement Adjudication',
+      ],
+      credentials: 'PRC-Licensed Physician (MD), Internal Medicine Residency',
+      experience_years: 7,
+      location: 'Manila, PH (US/EU Overnight SLA)',
+      availability: 'available',
+      hourly_rate: '$42/hr (Pod Allocation)',
+      phone: '+63 917 555 0142',
+      linkedin_url: 'https://linkedin.com/in/dr-clarisse-mendoza-md',
+      portfolio_url: '',
+      resume_filename: 'clarisse-mendoza-md-master.md',
+      resume_url: '',
+      resume_text: `# Dr. Clarisse Mendoza, MD
+Clinical AI Safety Reviewer & Internal Medicine Physician · Manila, Philippines
+
+## Summary
+PRC-licensed physician with 5+ years of hospital internal medicine practice and 2+ years evaluating clinical LLMs, ambient medical scribes, and diagnostic vision-language models. Experienced in structured disagreement adjudication (>98% IAA) and FDA-aligned clinical risk taxonomies.
+
+## Experience
+### Senior Clinical AI Safety Reviewer — ACES Intelligence (2024 – Present)
+- Lead medical safety audits for ambient AI scribe startups across 4,500+ SOAP notes, catching medication dosing omissions and fabricated allergy alerts before model release.
+- Designed step-level clinical reasoning rubrics and adjudicated inter-clinician disagreements on chest X-ray and dermatology VLM evaluations under <24h Manila overnight turnaround.
+- Built gold-standard clinical triage SFT datasets across primary care, urgent care, and cardiology scenarios.
+
+### Resident Physician, Internal Medicine — St. Luke's Medical Center (2019 – 2024)
+- Managed 35+ daily inpatient and outpatient cases, authored structured EHR SOAP documentation, and mentored 12 junior medical clerks on diagnostic differential workflows.
+- Co-authored hospital quality improvement audit reducing discharge prescription discrepancies by 31%.
+
+### Part-Time Barista & Café Shift Lead — Bean & Leaf Coffee Co. (2015 – 2017)
+- Operated espresso machines, managed morning inventory restocking, balanced cash registers, and trained 4 part-time counter staff during pre-med college summers.
+
+### Freelance Event Usher & Registration Staff — Metro Expo Events (2014 – 2015)
+- Checked in attendees at weekend trade fairs, handed out event lanyards, and directed foot traffic at convention booths.
+
+## Education & Credentials
+- Doctor of Medicine (MD), University of the Philippines Manila
+- PRC Physician License #0148821 (Active, Good Standing)
+- Good Clinical Practice (GCP) & HIPAA Privacy Training Certified`,
+      tailored_resumes: [],
+      notes: 'Lead clinician for MedSight & ambient clinical scribe 50-sample proof pods.',
+      created_by: 'tm-admin-1',
+      created_at: daysAgoIso(18),
+      updated_at: daysAgoIso(2),
+    },
+    {
+      id: 'emp-2',
+      full_name: 'Atty. Rafael Navarro, JD',
+      email: 'rafael.navarro@acesintelligence.xyz',
+      domain: 'Legal & Compliance AI',
+      role_title: 'Lead Legal AI & Citation Grounding Specialist',
+      skills: [
+        'Contract Redlining Evals',
+        'Citation Grounding Audits',
+        'Regulatory Red-Teaming',
+        'MSA / NDA Clause Taxonomy',
+        'GDPR / HIPAA Compliance QA',
+        'Legal RAG Benchmarking',
+      ],
+      credentials: 'Integrated Bar of the Philippines (IBP) Attorney, CIPP/US',
+      experience_years: 6,
+      location: 'Makati, Manila, PH',
+      availability: 'available',
+      hourly_rate: '$45/hr (Pod Allocation)',
+      phone: '+63 917 555 0198',
+      linkedin_url: 'https://linkedin.com/in/atty-rafael-navarro',
+      portfolio_url: '',
+      resume_filename: 'rafael-navarro-jd-master.md',
+      resume_url: '',
+      resume_text: `# Atty. Rafael Navarro, JD
+Bar-Admitted Corporate Attorney & Legal AI Evaluation Specialist · Makati, PH
+
+## Summary
+Bar-admitted corporate & technology attorney specializing in commercial contract redlining, statutory citation verification, and LLM/RAG hallucination audits for LegalTech copilots.
+
+## Experience
+### Legal AI Evaluation Lead — ACES Intelligence (2024 – Present)
+- Audited 3,200+ AI-generated M&A due diligence memos and commercial MSA redlines for hallucinated case citations, misquoted statutory clauses, and omitted indemnity carve-outs.
+- Authored adversarial legal red-teaming prompts and structured error taxonomies for SEC, GDPR, and cross-border vendor compliance copilots.
+- Managed 4-attorney adjudication pods delivering <24h Manila overnight regression suites.
+
+### Senior Corporate & Tech Counsel — Cruz & Partners Law Offices (2020 – 2024)
+- Negotiated 180+ SaaS MSAs, DPAs, IP licensing agreements, and Series A/B investment term sheets for US, UK, and APAC software clients.
+- Led regulatory gap assessments across data privacy and fintech licensing frameworks.
+
+### Retail Sales Associate — Urban Footwear Outlet (2016 – 2017)
+- Assisted mall customers with shoe sizing, organized stockroom shelves, and processed POS returns during law school evening breaks.
+
+## Education & Credentials
+- Juris Doctor (JD), Ateneo de Manila School of Law (Second Honors)
+- Admitted to the Philippine Bar (2020) · CIPP/US Privacy Credential`,
+      tailored_resumes: [],
+      notes: 'Ready for LexBridge legal citation grounding and contract redlining pods.',
+      created_by: 'tm-manager-1',
+      created_at: daysAgoIso(14),
+      updated_at: daysAgoIso(1),
+    },
+    {
+      id: 'emp-3',
+      full_name: 'Camille Bautista',
+      email: 'camille.bautista@acesintelligence.xyz',
+      domain: 'Voice & Speech AI',
+      role_title: 'Speech QA & Multilingual Audio Eval Lead',
+      skills: [
+        'MOS / CMOS Perceptual Evals',
+        'Taglish & SEA Code-Switching',
+        'Turn-Taking Latency QA',
+        'ASR Diarization & Timestamps',
+        'Acoustic Noise Testing',
+        'Praat & Audacity',
+      ],
+      credentials: 'BA Linguistics (Cum Laude), Bilingual EN/TL/Cebuano',
+      experience_years: 5,
+      location: 'Quezon City, PH',
+      availability: 'on_project',
+      hourly_rate: '$28/hr (Pod Allocation)',
+      phone: '+63 918 555 0211',
+      linkedin_url: 'https://linkedin.com/in/camille-bautista-speech',
+      portfolio_url: '',
+      resume_filename: 'camille-bautista-speech-master.md',
+      resume_url: '',
+      resume_text: `# Camille Bautista
+Speech QA & Multilingual Voice AI Evaluation Lead · Quezon City, PH
+
+## Summary
+Linguist and speech data evaluation lead with 5 years of experience scoring real-time voice agents, TTS prosody (MOS/CMOS), turn-taking barge-in latency, and Taglish/Southeast Asian code-switching ASR models.
+
+## Experience
+### Speech QA & Audio Eval Lead — ACES Intelligence (2023 – Present)
+- Directed 50-sample overnight MOS/CMOS benchmarking and barge-in/endpointing latency audits for Series A/B voice agent labs.
+- Curated 120+ hours of multi-speaker acoustic noise and Taglish/English code-switching speech corpora with phoneme-level and speaker-diarization timestamps (>98.4% IAA).
+- Built QA calibration guides for accented English, Tagalog, Cebuano, and Bahasa Indonesia customer support voice bots.
+
+### Computational Linguist — Pacific Voice Tech (2021 – 2023)
+- Annotated prosody breaks, disfluencies, and entity normalization rules for neural TTS voices across call-center IVR deployments.
+
+### Customer Service Representative (Travel Account) — Horizon BPO (2019 – 2020)
+- Handled inbound hotel booking cancellations, luggage inquiries, and airline seat rebookings over phone queues.
+
+### Campus Library Desk Assistant — UP Diliman (2018 – 2019)
+- Shelved returned periodicals, issued library cards, and maintained quiet-zone sign-in logs.
+
+## Education
+- BA Linguistics (Cum Laude), University of the Philippines Diliman`,
+      tailored_resumes: [],
+      notes: 'Currently supporting VoxSEA Labs voice regression sprint; available for secondary audit review.',
+      created_by: 'tm-manager-1',
+      created_at: daysAgoIso(12),
+      updated_at: daysAgoIso(3),
+    },
+    {
+      id: 'emp-4',
+      full_name: 'Marco Villanueva',
+      email: 'marco.villanueva@acesintelligence.xyz',
+      domain: 'Multimodal VLM & Robotics',
+      role_title: 'Multimodal Data Ops & GUI Trajectory Engineer',
+      skills: [
+        '30fps Egocentric Video QA',
+        'GUI Agent Trajectories',
+        'Chart & OCR Series-Swap Grounding',
+        'Python / JSONL Pipelines',
+        'Temporal Action Tagging',
+        'VLM Regression Evals',
+      ],
+      credentials: 'BS Computer Engineering, Python & CVAT Automation',
+      experience_years: 4,
+      location: 'Cebu City, PH',
+      availability: 'available',
+      hourly_rate: '$32/hr (Pod Allocation)',
+      phone: '+63 917 555 0377',
+      linkedin_url: 'https://linkedin.com/in/marco-villanueva-vlm',
+      portfolio_url: 'https://github.com/marcov-dataops',
+      resume_filename: 'marco-villanueva-vlm-master.md',
+      resume_url: '',
+      resume_text: `# Marco Villanueva
+Multimodal VLM Data Operations & GUI Trajectory Engineer · Cebu City, PH
+
+## Summary
+Computer Engineering graduate with 4 years designing AI-pre-labeled multimodal annotation pipelines, 30fps robotics/egocentric manipulation QA, computer-use GUI trajectory verification, and chart/OCR series-swap grounding datasets.
+
+## Experience
+### Multimodal Data Ops & Trajectory Engineer — ACES Intelligence (2024 – Present)
+- Built Python validation checks and disagreement-adjudication workflows for 30fps egocentric video manipulation clips and multi-step browser/OS GUI agent trajectories.
+- Caught and resolved chart legend/series-swap hallucinations and dense table OCR alignment failures across 18,000+ document VLM gold samples (>98.6% IAA).
+- Automated JSONL schema verification, bounding-box sanity checks, and overnight client delivery packaging.
+
+### Computer Vision QA Specialist — Visaya AI Labs (2022 – 2024)
+- Audited temporal action segmentation, 3D cuboid tracking, and warehouse robotics teleoperation datasets.
+
+### Freelance Wedding & Lifestyle Photographer — Studio Cebu (2019 – 2021)
+- Shot weekend wedding receptions, edited Lightroom color presets for portrait albums, and managed client print deliveries.
+
+### Dormitory IT Helpdesk Student Aide — USC Cebu (2018 – 2019)
+- Reset Wi-Fi passwords, replaced Ethernet cables, and refilled dorm laser printers.
+
+## Education
+- BS Computer Engineering, University of San Carlos`,
+      tailored_resumes: [],
+      notes: 'Strong fit for robotics/VLA manipulation demos and document/chart VLM gold packs.',
+      created_by: 'tm-admin-1',
+      created_at: daysAgoIso(10),
+      updated_at: daysAgoIso(1),
+    },
+  ];
+
   const workspace_settings: WorkspaceSettings = {
     id: 1,
     gemini_api_key: '',
@@ -801,6 +1080,8 @@ export function createSeedData(): LocalDbSchema {
     opportunities,
     outreach_logs,
     outreach_templates: templates,
+    employees,
+    aces_company_profile: createDefaultAcesCompanyProfile(),
     discovery_alerts,
     discovery_matches,
     csv_imports,
