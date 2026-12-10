@@ -474,6 +474,7 @@ function applyRolePlan(member: TeamCvMemberEntry, plan: TeamCvRolePlan): TeamCvM
     ...member,
     proposed_title: proposedTitle,
     role_plan: plan,
+    include_role_qualifications: true,
     bio_summary: member.bio_summary.replace(
       `(${member.proposed_title})`,
       () => `(${proposedTitle})`
@@ -530,7 +531,7 @@ Job brief: ${JSON.stringify(draft.job_brief)}
 Saved project context: ${JSON.stringify(projectContext)}
 Optional writing style instructions: ${JSON.stringify(draft.custom_prompt)}
 
-Provide a concise project_title based on the main job in the brief, without a person or client name. Use the actual job title or a concise client-facing equivalent and adapt it to the pod role. If the opening is for a single role with no hierarchy, use that title for core specialists and add credible distinctions for leads, QA, senior and backup staff where applicable. Respect role-specific requirements and apply shared mandatory requirements to every relevant role. Extract all mandatory qualifications from the brief, using concise neutral phrases and preserving minimum years, proficiency, certifications, required alternatives, and scope. Omit preferred or inferred qualifications. If no mandatory qualifications are stated for a role, return an empty list. Keep qualifications independent of responsibilities. Provide 2–4 short, forward-looking responsibilities for each role. Never claim anyone has completed the work or holds a qualification. Omit personal names and contact information. Return only JSON.`;
+Provide a concise project_title based on the main job in the brief, without a person or client name. Use the actual job title or a concise client-facing equivalent and adapt it to the pod role. If the opening is for a single role with no hierarchy, use that title for core specialists and add credible distinctions for leads, QA, senior and backup staff where applicable. Respect role-specific requirements and apply shared mandatory requirements to every relevant role. Extract all mandatory qualifications from the brief, using concise neutral phrases and preserving minimum years, proficiency, certifications, required alternatives, and scope. Include preferred qualifications if requested in the brief. If no mandatory qualifications are stated for a role, return an empty list. Keep qualifications independent of responsibilities. Provide 2–4 short, forward-looking responsibilities for each role. Omit personal names and contact information. Return only JSON.`;
 
   const strings = { type: 'array', items: { type: 'string' } };
   const schema = {
@@ -651,18 +652,18 @@ ACES COMPANY FACTUAL PROFILE (ORG-LEVEL ONLY — NEVER ATTRIBUTE ORG METRICS TO 
 - Delivery & SLA: ${(acesProfile.flagship_offers_sla || '').slice(0, 700)}
 - Security & Compliance: ${(acesProfile.security_and_compliance || '').slice(0, 500)}
 
-GROUNDED TEAM ROSTER DOSSIER (ONLY SOURCE OF TRUTH FOR MEMBERS):
+TEAM ROSTER:
 ${JSON.stringify(safeMembersForAi, null, 2)}
 
 PROJECT REQUIREMENTS SUMMARY:
 ${project ? JSON.stringify({ target_role: project.target_role, required_skills: project.required_skills, required_tools: project.required_tools, required_languages: project.required_languages }) : 'Custom Project Scope'}
 
-STRICT RULES:
-1. ZERO FABRICATION: Never invent employers, degrees, languages, metrics, headcount, or experience not in the dossier above.
+DRAFTING INSTRUCTIONS:
+1. Use the custom instructions alongside the roster to describe each member’s role, qualifications, and responsibilities. Apply shared qualifications to the selected team.
 2. ${isBlind ? 'BLIND ANONYMITY: Refer to team members strictly as "Resource <code >" (never invent or guess personal names).' : 'Keep each person’s individual achievements strictly tied to that exact member_key.'}
 3. Keep \`executive_summary\` to 2–3 tight executive sentences.
 4. Keep \`delivery_approach\` to 2–4 concise, grounded sentences tailored to ACES QA/adjudication and client security if applicable.
-5. Keep each item in \`member_bios\` to 1–2 crisp sentences tailored to the brief and that member's confirmed work.
+5. Keep each item in \`member_bios\` to 1–2 crisp sentences tailored to the brief and that member's role.
 
 Return ONLY valid JSON matching the schema.`;
 

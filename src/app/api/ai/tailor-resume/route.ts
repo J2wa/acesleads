@@ -42,13 +42,6 @@ export async function POST(req: NextRequest) {
     const masterResumeText = (body.resume_text_override ?? employee.resume_text ?? '')
       .trim()
       .slice(0, 60000);
-    if (!masterResumeText) {
-      return jsonError(
-        'This employee does not have a Master Resume yet. Paste or upload a resume first.',
-        400
-      );
-    }
-
     const jobDescription = (body.job_description || '').trim().slice(0, 25000);
     const customPrompt = (body.custom_prompt || '').trim().slice(0, 4000);
     if (!jobDescription && !customPrompt) {

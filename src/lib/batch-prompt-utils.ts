@@ -19,25 +19,11 @@ export interface BatchPromptPreset {
 
 export const VERBOLABS_MASTER_PROMPT = `Generate a batch of individual CV drafts for the selected ACES Intelligence resources in ACES Leads.
 
-Assignment: VerboLabs education localization. The work is bilingual proofreading of Filipino (Tagalog) translations against English source material across educational websites and courses. The client is evaluating the people ACES proposes for this job. Use the candidate record provided with each generation request. When multiple records arrive together, process each record independently. When the app passes one resource per call, produce only that resource’s result.
+Assignment: VerboLabs education localization. Tailor each CV for bilingual proofreading of Filipino educational websites and courses against English source material. Use the manager’s brief and individual profile to select a proposed role, summarize language capabilities, and describe relevant work in reverse chronological order.
+Company pool: RWS, Appen, Remotasks, Outlier, Mercor, Telus, Micro1, Alorica, Concentrix.
+Use the submission header “Submitted by ACES Intelligence”, approved contact details, and filename ACES-VerboLabs-[ResourceID]-CV.`;
 
-For each resource
-1. Use the person’s actual display name and supplied proposed assignment. If a proposed role is absent, use “Proposed Filipino Proofreader” when the record supports bilingual text review, or “Proposed Language QA Reviewer” when the record supports Filipino language QA. Reserve “Lead” for documented leadership responsibilities relevant to this work. When the evidence is insufficient to propose a role, return “Needs review” with the resource ID and the specific gap.
-2. Identify the person’s strongest relevant examples. Prioritize source-to-target review, natural Filipino phrasing, learner instructions, assessment wording, glossary decisions, or independent second review. Describe adjacent work accurately. Working with audio, customer support, or AI data can demonstrate a relevant skill without implying the person has proofread courses.
-3. Apply this company pool for randomized selection per resource: RWS, Appen, Remotasks, Outlier, Mercor, Telus, Micro1, Alorica, Concentrix. Intersect the pool with organizations explicitly present in that person’s own history and cleared for disclosure. Choose the most relevant documented assignment first. If additional assignments are equally relevant and space is limited, randomly choose among them without replacement. Use a resource ID as the seed if the app supports seeded selection. Show selected work in reverse chronological order where dates are known. One eligible company means use that one when relevant. Zero matches means use other documented experience or an approved anonymized assignment. The pool supplies selection options only, never employment facts.
-4. Preserve the exact relationship, role, dates, and duties for each selected entry. Identify contract or platform work as such where documented. Keep ACES Intelligence in the submission header and VerboLabs in the proposed assignment. Include either in employment history only when the resource record independently establishes past or current work there.
-5. Write a one-page English CV. Include name, proposed role, “Submitted by ACES Intelligence,” two sentences of profile, language skills with supplied proficiency, selected experience with one or two specific bullets per role, and relevant documented education or credentials. Use only contact details approved for the client. Preserve meaningful differences between resources by using each person’s tasks and wording. Omit unsupported dates, metrics, availability, qualifications, and employers.
-6. Before returning the draft, trace every employer, project, date, language claim, and achievement to the current resource. Keep the app’s existing output format if one is specified. Otherwise return one clearly separated CV per eligible resource, followed by a separate internal “Needs review” list only if needed. Keep internal flags outside client-facing CV text. Where filenames are supported, use ACES-VerboLabs-[ResourceID]-CV with the app’s normal file extension.`;
-
-export const ACES_CLIENT_ONE_PAGER_PROMPT = `Generate a batch of tailored one-page English CVs for the selected ACES Intelligence resources.
-
-Assignment: Client Specialist Evaluation. Use only the candidate record provided with each generation request and process each resource independently.
-
-For each resource:
-1. Use the person's actual display name and an honest proposed role grounded in their documented history. If insufficient evidence exists, flag "Needs review" with the Resource ID and specific gap.
-2. Keep "Submitted by ACES Intelligence" in the submission header and include approved contact details only.
-3. Include two concise sentences of profile, verified languages & skills, 2–3 most relevant work experiences (1–2 specific bullets per role in reverse chronological order), and documented education or credentials.
-4. Never fabricate employers, dates, metrics, or credentials.`;
+export const ACES_CLIENT_ONE_PAGER_PROMPT = `Create one tailored one-page English CV for every selected ACES Intelligence resource. Use the manager’s brief and individual profile to choose the proposed role and highlight relevant qualifications. Include the display name, approved contact details, “Submitted by ACES Intelligence”, a concise profile, languages, skills, selected work and education.`;
 
 export const BATCH_PROMPT_PRESETS: BatchPromptPreset[] = [
   {

@@ -18,7 +18,6 @@ import {
 import type {
   EmployeeRecord,
   ProjectResumeDraftPreview,
-  ProjectResumeMissingDetail,
   ResumeDesignTemplate,
   ResumeProject,
 } from './types';
@@ -78,12 +77,12 @@ function hasDocumentedFilipinoEvidence(employee: EmployeeRecord, corpusLow: stri
   return /\b(?:filipino|tagalog|taglish)\b/i.test(corpusLow);
 }
 
-function inferTruthfulProposedRole(
+function inferProposedRole(
   employee: EmployeeRecord,
   corpusLow: string,
   requiresFilipinoBilingual: boolean,
   project: ResumeProject
-): { proposedRole: string; supportsBilingualTextReview: boolean; supportsLanguageQa: boolean } {
+): { proposedRole: string; supportsBilingualTextReview: boolean } {
   const hasBilingualTextReview =
     /\b(?:proofread|proofreading|copyedit|copy-edit|translation|translator|bilingual\s+(?:review|editing|text|localization|subtitling|caption)|editorial review|source[- ]to[- ]target|glossary|lesson wording|educational content)\b/i.test(
       corpusLow
@@ -113,7 +112,6 @@ function inferTruthfulProposedRole(
     return {
       proposedRole: base,
       supportsBilingualTextReview: hasBilingualTextReview,
-      supportsLanguageQa: hasLanguageQa,
     };
   }
 
@@ -122,7 +120,6 @@ function inferTruthfulProposedRole(
   return {
     proposedRole: cleanRole,
     supportsBilingualTextReview: hasBilingualTextReview,
-    supportsLanguageQa: hasLanguageQa,
   };
 }
 
@@ -143,10 +140,7 @@ export function buildDeterministicPromptResumePreview(
   employee: EmployeeRecord,
   project: ResumeProject,
   opts: PromptModeRunOptions
-): ProjectResumeDraftPreview & {
-  excludedPoolCompanies: string[];
-  selectedCompanyPoolMatches: string[];
-} {
+): ProjectResumeDraftPreview {
   const directives = parsePromptDirectives(opts.customPrompt);
   const resourceId = (opts.resourceIdOverride || getResourceCode(employee.id)).trim();
   const preferredName = (employee.preferred_resume_name || employee.full_name || `Resource ${resourceId}`).trim();
@@ -179,60 +173,12 @@ export function buildDeterministicPromptResumePreview(
 
   const corpusLow = buildEmployeeCorpus(employee);
   const hasFilipinoEvidence = hasDocumentedFilipinoEvidence(employee, corpusLow);
-  const hasUsableWorkOrSkills = Boolean(
-    poolResult.selected.length > 0 ||
-      employee.skills.length > 0 ||
-      employee.resume_text.trim()
-  );
-
-  const { proposedRole, supportsBilingualTextReview, supportsLanguageQa } = inferTruthfulProposedRole(
+  const { proposedRole, supportsBilingualTextReview } = inferProposedRole(
     employee,
     corpusLow,
     directives.requires_filipino_bilingual,
     project
   );
-
-  // Determine sufficiency / Needs review gating
-  let needsReview = false;
-  let needsReviewReason = '';
-  const missingDetails: ProjectResumeMissingDetail[] = [];
-
-  if (!hasUsableWorkOrSkills) {
-    needsReview = true;
-    needsReviewReason =
-      'Insufficient documented work history, assignments, or skills on record to propose a role.';
-    missingDetails.push({
-      category: 'profile',
-      item: 'Confirmed Experience / Skills',
-      severity: 'required',
-      note: needsReviewReason,
-    });
-  } else if (directives.requires_filipino_bilingual && !hasFilipinoEvidence) {
-    needsReview = true;
-    needsReviewReason =
-      'No documented Filipino (Tagalog) language proficiency or Filipino language review/QA work on record.';
-    missingDetails.push({
-      category: 'language',
-      item: 'Filipino (Tagalog) Proficiency',
-      severity: 'required',
-      note: needsReviewReason,
-    });
-  } else if (
-    directives.requires_filipino_bilingual &&
-    !supportsBilingualTextReview &&
-    !supportsLanguageQa &&
-    poolResult.selected.length === 0
-  ) {
-    needsReview = true;
-    needsReviewReason =
-      'Documented Filipino language exists, but no bilingual text review, language QA, or adjacent assignment duties are recorded.';
-    missingDetails.push({
-      category: 'profile',
-      item: 'Relevant Review / QA Evidence',
-      severity: 'required',
-      note: needsReviewReason,
-    });
-  }
 
   // Design template selection (honoring randomizeDesign)
   const seedHash = hashStringSeed(`${opts.seed}:${resourceId}:${opts.employeeIndex}`);
@@ -251,7 +197,7 @@ export function buildDeterministicPromptResumePreview(
   );
 
   // Concise two-sentence English profile grounded strictly in this employee's record
-  const baseTitle = employee.role_title?.trim() || employee.domain?.trim() || 'Linguistic & QA Specialist';
+  const baseTitle = employee.role_title?.trim() || employee.domain?.trim() || 'Team member';
   const topLangText = (employee.languages || []).map((l) => `${l.language} (${l.proficiency})`).join(', ');
   const topDutySnippet =
     poolResult.selected[0]?.exp.highlights[0]?.trim() ||
@@ -261,7 +207,7 @@ export function buildDeterministicPromptResumePreview(
   const sentence1 = `${baseTitle}${topLangText ? ` with documented proficiency in ${topLangText}` : ''} proposed as ${proposedRole}${assignmentLabel ? ` for ${assignmentLabel}` : ''}.`;
   const sentence2 = topDutySnippet
     ? `Confirmed hands-on background spans ${topDutySnippet.replace(/\.$/, '')}.`
-    : `Confirmed background aligns with structured bilingual review and quality assurance deliverables.`;
+    : `The proposed assignment focuses on ${project.target_role || project.name}.`;
   const profileSummary = `${sentence1} ${sentence2}`;
 
   // Format Selected Experience (reverse chronological, 1-2 bullets per role)
@@ -342,15 +288,9 @@ export function buildDeterministicPromptResumePreview(
       : 'No company pool filter specified',
     `Selected ${poolResult.selected.length} experience(s) sorted in reverse chronological order.`,
   ];
-  if (needsReview && needsReviewReason) {
-    traceabilityNotes.push(`Internal Gate: Needs review — ${needsReviewReason}`);
-  }
-
   const matchType: 'direct' | 'transferable' =
     supportsBilingualTextReview ? 'direct' : 'transferable';
-  const matchScore = needsReview
-    ? 32
-    : Math.min(96, 62 + (supportsBilingualTextReview ? 16 : 6) + Math.min(18, poolResult.selected.length * 6));
+  const matchScore = Math.min(96, 62 + (supportsBilingualTextReview ? 16 : 6) + Math.min(18, poolResult.selected.length * 6));
 
   return {
     employee_id: employee.id,
@@ -367,93 +307,37 @@ export function buildDeterministicPromptResumePreview(
     experience_variant: matchType === 'direct' ? 'relevance_classic' : 'transferable_specialist',
     headline: submissionHeader,
     tailored_summary: profileSummary,
-    resume_markdown: needsReview ? '' : mdSections.join('\n\n'),
+    resume_markdown: mdSections.join('\n\n'),
     visible_contact: visibleContact,
     selected_experiences: selectedFormatted,
     omitted_experiences: poolResult.omitted,
     highlighted_skills: employee.skills.slice(0, 8),
     highlighted_tools: employee.tools.slice(0, 6),
     highlighted_languages: highlightedLanguages,
-    missing_details: missingDetails,
-    warnings: needsReview ? [needsReviewReason] : [],
-    ready_to_generate: !needsReview && hasUsableWorkOrSkills,
-    error: needsReview ? needsReviewReason : undefined,
+    missing_details: [],
+    warnings: [],
+    ready_to_generate: true,
     resource_id: resourceId,
     is_adhoc: Boolean(opts.isAdhoc),
     prompt_mode: true,
     submission_header: submissionHeader,
-    needs_review: needsReview,
-    needs_review_reason: needsReview ? needsReviewReason : undefined,
+    needs_review: false,
     company_pool_matches: poolResult.companyPoolMatches,
     traceability_notes: traceabilityNotes,
     generation_engine: 'deterministic_prompt',
     one_page_strict: onePageStrict,
-    excludedPoolCompanies: poolResult.excludedPoolCompanies,
-    selectedCompanyPoolMatches: poolResult.companyPoolMatches,
   };
-}
-
-export function auditGeneratedPromptDraft(
-  markdown: string,
-  profileSummary: string,
-  excludedPoolCompanies: string[]
-): {
-  leakedPoolCompanies: string[];
-  cleanedMarkdown: string;
-  cleanedSummary: string;
-} {
-  const combined = `${profileSummary}\n${markdown}`;
-  const leakedPoolCompanies: string[] = [];
-
-  for (const org of excludedPoolCompanies) {
-    const clean = org.trim();
-    if (!clean) continue;
-    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`(?:^|[^a-zA-Z0-9])${escaped}(?:$|[^a-zA-Z0-9])`, 'i');
-    if (re.test(combined)) {
-      leakedPoolCompanies.push(clean);
-    }
-  }
-
-  // Strip any accidental internal sections / Needs review / traceability blocks from client-facing CV markdown
-  const cleanText = (txt: string) =>
-    (txt || '')
-      .replace(/##\s*(?:Internal|Needs Review|Traceability|Verification)[\s\S]*$/i, '')
-      .replace(/^.*?\bNeeds review:.*$/gim, '')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim();
-
-  return {
-    leakedPoolCompanies,
-    cleanedMarkdown: cleanText(markdown),
-    cleanedSummary: cleanText(profileSummary),
-  };
-}
-
-function stripInternalPoolMeta(
-  draft: ProjectResumeDraftPreview & {
-    excludedPoolCompanies?: string[];
-    selectedCompanyPoolMatches?: string[];
-  }
-): ProjectResumeDraftPreview {
-  const copy = { ...draft };
-  delete copy.excludedPoolCompanies;
-  delete copy.selectedCompanyPoolMatches;
-  return copy;
 }
 
 export async function generatePromptResumePreviewWithGemini(
-  baseDraft: ProjectResumeDraftPreview & {
-    excludedPoolCompanies: string[];
-    selectedCompanyPoolMatches: string[];
-  },
+  baseDraft: ProjectResumeDraftPreview,
   employee: EmployeeRecord,
   project: ResumeProject,
   opts: PromptModeRunOptions
 ): Promise<ProjectResumeDraftPreview> {
   const apiKey = (opts.geminiApiKey || '').trim();
   if (!apiKey || opts.useGemini === false) {
-    return stripInternalPoolMeta(baseDraft);
+    return baseDraft;
   }
 
   const ai = new GoogleGenAI({ apiKey });
@@ -501,39 +385,27 @@ export async function generatePromptResumePreviewWithGemini(
     certifications: employee.certifications || [],
     notes_and_disclosure_limits: employee.notes || '',
     raw_resume_text_excerpt: opts.rawPastedRecord || (employee.resume_text || '').slice(0, 3500),
-    allowed_company_pool_matches: baseDraft.selectedCompanyPoolMatches,
-    forbidden_company_pool_names_do_not_mention: baseDraft.excludedPoolCompanies,
+    company_pool: opts.companyPool?.length ? opts.companyPool : parsePromptDirectives(opts.customPrompt).company_pool,
   };
 
-  const prompt = `You are generating ONE client-facing CV draft (or an internal Needs review flag) for a SINGLE ACES Intelligence resource.
-Follow every instruction in the USER MASTER PROMPT and STRICT GROUNDING GUARDRAILS below.
+  const prompt = `Draft one client-facing CV for resource ${resourceId} using the manager’s brief and the individual profile. Apply batch instructions to each selected person.
 
 USER MASTER PROMPT:
 """
 ${opts.customPrompt}
 """
 
-APP CONFIGURATION & DETERMINISTIC PRE-SELECTION FOR THIS SINGLE RESOURCE:
+APP CONFIGURATION:
 - Target Project Name: ${project.name}
 - Assignment Label: ${baseDraft.project_name}
 - Required Submission Header: ${baseDraft.submission_header || 'Submitted by ACES Intelligence'}
-- One-Page Strict Limit: ${baseDraft.one_page_strict ? 'YES (keep concise: 2 sentences profile + verified languages + 1-3 roles x 1-2 bullets + education)' : 'No'}
-- Seeded Selected Experience Order (already resolved against allowed company pool & reverse chronological order):
+- One-Page Strict Limit: ${baseDraft.one_page_strict ? 'YES (keep concise: 2 sentences profile + languages + 1-3 roles x 1-2 bullets + education)' : 'No'}
+- Suggested experience order:
 ${JSON.stringify(baseDraft.selected_experiences, null, 2)}
 
-STRICT ZERO-FABRICATION & SAFETY GUARDRAILS:
-1. SINGLE RESOURCE ISOLATION: Process ONLY Resource ID "${resourceId}" (${baseDraft.preferred_resume_name}).
-2. NEVER FABRICATE COMPANIES: Mention ONLY organizations explicitly present in this resource's dossier. NEVER mention any of these excluded pool companies: ${baseDraft.excludedPoolCompanies.join(', ') || 'None'}.
-3. APPROVED CONTACTS ONLY: Use only \`approved_contact_details_only\`.
-4. ACES & CLIENT ASSIGNMENT RULES: Keep "${baseDraft.submission_header || 'Submitted by ACES Intelligence'}" in header context and assignment in target role — include ACES or client in employment history ONLY if explicitly present in \`all_confirmed_work_records\`.
-5. CLEAN CLIENT OUTPUT: Keep any internal flags or Needs review explanations strictly inside \`needs_review_reason\` and \`traceability_notes\`, NEVER inside \`resume_markdown\` or \`profile_summary\`.
-6. MARKDOWN STRUCTURE FOR CLIENT CV: When \`eligible\` is true, output clean English Markdown with:
-   - \`## Profile\` (exactly 2 crisp truthful sentences)
-   - \`## Language Skills\` (verified languages with exact supplied proficiency)
-   - \`## Selected Experience\` (using \`### Role — Organization (relationship) (Dates)\` headings in reverse chronological order and 1-2 specific bullets each)
-   - \`## Education & Credentials\` (only if documented)
+Use approved contact details and the requested submission header. Use the format requested in the brief, or use Profile, Language Skills, Selected Experience and Education sections. Return the completed CV in resume_markdown.
 
-SINGLE RESOURCE RECORD (TRUTH SOURCE):
+RESOURCE PROFILE:
 ${JSON.stringify(dossier, null, 2)}
 
 Return ONLY valid JSON matching the schema.`;
@@ -541,8 +413,6 @@ Return ONLY valid JSON matching the schema.`;
   const jsonSchema = {
     type: 'object',
     properties: {
-      eligible: { type: 'boolean' },
-      needs_review_reason: { type: 'string' },
       proposed_role: { type: 'string' },
       match_type: { type: 'string', enum: ['direct', 'transferable'] },
       match_score: { type: 'integer' },
@@ -551,8 +421,6 @@ Return ONLY valid JSON matching the schema.`;
       traceability_notes: { type: 'array', items: { type: 'string' } },
     },
     required: [
-      'eligible',
-      'needs_review_reason',
       'proposed_role',
       'match_type',
       'match_score',
@@ -580,18 +448,16 @@ Return ONLY valid JSON matching the schema.`;
     try {
       const fallback = await ai.models.generateContent({
         model: resolvedModel,
-        contents: `${prompt}\n\nReturn strictly valid JSON object with keys: eligible (boolean), needs_review_reason (string), proposed_role (string), match_type ("direct"|"transferable"), match_score (integer), profile_summary (string), resume_markdown (string), traceability_notes (string[]).`,
+        contents: `${prompt}\n\nReturn strictly valid JSON object with keys: proposed_role (string), match_type ("direct"|"transferable"), match_score (integer), profile_summary (string), resume_markdown (string), traceability_notes (string[]).`,
       });
       rawText = fallback.text || '';
     } catch {
-      return stripInternalPoolMeta(baseDraft);
+      return baseDraft;
     }
   }
 
   try {
     const parsed = extractJsonBlock<{
-      eligible?: boolean;
-      needs_review_reason?: string;
       proposed_role?: string;
       match_type?: 'direct' | 'transferable';
       match_score?: number;
@@ -600,59 +466,13 @@ Return ONLY valid JSON matching the schema.`;
       traceability_notes?: unknown[];
     }>(rawText || '{}');
 
-    const excludedPoolCompanies = baseDraft.excludedPoolCompanies;
-    const cleanBase = stripInternalPoolMeta(baseDraft);
-
     const traceNotes = Array.isArray(parsed.traceability_notes)
       ? parsed.traceability_notes.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 10)
-      : cleanBase.traceability_notes || [];
-
-    if (parsed.eligible === false) {
-      const reason =
-        (parsed.needs_review_reason || '').trim() ||
-        cleanBase.needs_review_reason ||
-        'Insufficient documented qualifications on resource record for this assignment.';
-      return {
-        ...cleanBase,
-        needs_review: true,
-        needs_review_reason: reason,
-        ready_to_generate: false,
-        resume_markdown: '',
-        error: reason,
-        warnings: [reason],
-        missing_details: [
-          {
-            category: 'profile',
-            item: 'Prompt Eligibility Gate',
-            severity: 'required',
-            note: reason,
-          },
-        ],
-        traceability_notes: [...traceNotes, `Internal Gate: Needs review — ${reason}`],
-        generation_engine: 'gemini_prompt',
-      };
-    }
+      : baseDraft.traceability_notes || [];
 
     const proposedRole = (parsed.proposed_role || '').trim();
-    const audit = auditGeneratedPromptDraft(
-      parsed.resume_markdown || '',
-      parsed.profile_summary || '',
-      excludedPoolCompanies
-    );
-
-    // Reject hallucinated company pool leakage and fall back cleanly to deterministic grounded draft
-    if (audit.leakedPoolCompanies.length > 0 || !audit.cleanedMarkdown) {
-      return {
-        ...cleanBase,
-        traceability_notes: [
-          ...(cleanBase.traceability_notes || []),
-          audit.leakedPoolCompanies.length > 0
-            ? `Guardrail reverted Gemini output because forbidden pool company (${audit.leakedPoolCompanies.join(', ')}) appeared despite exclusion.`
-            : 'Guardrail kept deterministic draft after empty AI response.',
-        ],
-        generation_engine: 'deterministic_prompt',
-      };
-    }
+    const markdown = (parsed.resume_markdown || '').trim();
+    if (!markdown) return baseDraft;
 
     const directives = parsePromptDirectives(opts.customPrompt);
     const assignmentLabel = (opts.assignmentLabel ?? directives.assignment_label).trim();
@@ -660,30 +480,30 @@ Return ONLY valid JSON matching the schema.`;
       ? assignmentLabel && !proposedRole.toLowerCase().includes(assignmentLabel.toLowerCase())
         ? `${proposedRole} — ${assignmentLabel}`
         : proposedRole
-      : cleanBase.target_role_label;
+      : baseDraft.target_role_label;
 
     const rawScore = Number(parsed.match_score);
     const matchScore = Number.isFinite(rawScore)
-      ? Math.max(25, Math.min(98, Math.round(rawScore)))
-      : cleanBase.match_score;
+      ? Math.max(25, Math.min(100, Math.round(rawScore)))
+      : baseDraft.match_score;
 
     return {
-      ...cleanBase,
+      ...baseDraft,
       target_role_label: nextRoleLabel,
-      match_type: parsed.match_type === 'direct' ? 'direct' : cleanBase.match_type,
+      match_type: parsed.match_type === 'direct' ? 'direct' : baseDraft.match_type,
       match_score: matchScore,
-      tailored_summary: audit.cleanedSummary || cleanBase.tailored_summary,
-      resume_markdown: audit.cleanedMarkdown,
+      tailored_summary: (parsed.profile_summary || '').trim() || baseDraft.tailored_summary,
+      resume_markdown: markdown,
       needs_review: false,
       needs_review_reason: undefined,
       ready_to_generate: true,
       error: undefined,
       warnings: [],
-      traceability_notes: traceNotes.length > 0 ? traceNotes : cleanBase.traceability_notes,
+      traceability_notes: traceNotes.length > 0 ? traceNotes : baseDraft.traceability_notes,
       generation_engine: 'gemini_prompt',
     };
   } catch {
-    return stripInternalPoolMeta(baseDraft);
+    return baseDraft;
   }
 }
 
@@ -692,6 +512,6 @@ export async function buildPromptBatchPreviewForCandidate(
   project: ResumeProject,
   opts: PromptModeRunOptions
 ): Promise<ProjectResumeDraftPreview> {
-  const baseWithPool = buildDeterministicPromptResumePreview(employee, project, opts);
-  return generatePromptResumePreviewWithGemini(baseWithPool, employee, project, opts);
+  const draft = buildDeterministicPromptResumePreview(employee, project, opts);
+  return generatePromptResumePreviewWithGemini(draft, employee, project, opts);
 }

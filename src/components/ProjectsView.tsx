@@ -1762,7 +1762,7 @@ export default function ProjectsView({
                         <div>
                           <span className="kicker">PROMPT MODE MASTER BRIEF</span>
                           <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 2 }}>
-                            Processes each resource independently (one resource per AI request), intersects any company pool strictly against confirmed employee history, and keeps internal Needs Review flags outside client CV text.
+                            Generate one CV per selected resource. Use the master prompt for shared qualifications, project roles, and company experience.
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -1836,7 +1836,7 @@ export default function ProjectsView({
                         </div>
                         <div className="field" style={{ margin: 0 }}>
                           <label className="label" style={{ fontSize: 11.5 }}>
-                            Company Pool (comma-separated, intersected strictly per candidate)
+                            Company Pool (comma-separated)
                           </label>
                           <input
                             className="input"
@@ -1864,7 +1864,7 @@ export default function ProjectsView({
                               onChange={(e) => setPromptUseGemini(e.target.checked)}
                             />
                             <span>
-                              <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> <strong>Use Gemini AI</strong> (1 resource per call, zero fabrication guard)
+                              <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> <strong>Use Gemini AI</strong> (1 resource per call)
                             </span>
                           </label>
                         )}
@@ -1948,7 +1948,6 @@ export default function ProjectsView({
                               ? 'Seeded Pool Selection & Role Ordering'
                               : 'Randomize Experience Ordering & Framing'}
                           </strong>{' '}
-                          (strictly grounded)
                         </span>
                       </label>
                       <div className="field" style={{ margin: 0 }}>
@@ -1975,7 +1974,7 @@ export default function ProjectsView({
                           onChange={(e) => setUseAiPolish(e.target.checked)}
                         />
                         <span>
-                          <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> Optional Gemini AI wording polish (zero fabrication enforced)
+                          <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> Tailor CV wording with Gemini AI
                         </span>
                       </label>
                     )}

@@ -1030,14 +1030,6 @@ export function buildGroundedProjectResumePreview(
       ? employee.work_experiences.filter((w) => w.confirmed !== false)
       : parseLegacyResumeExperiences(employee);
 
-  const hasAnyUsableContent = Boolean(
-    preferredName &&
-      (confirmedWork.length > 0 ||
-        employee.skills.length > 0 ||
-        employee.tools.length > 0 ||
-        employee.resume_text.trim())
-  );
-
   const reqTokens = buildRequirementTokens(project);
   const scoredWork = confirmedWork.map((exp) => {
     const scored = scoreWorkExperience(exp, project, reqTokens);
@@ -1338,10 +1330,7 @@ export function buildGroundedProjectResumePreview(
     highlighted_languages: highlightedLanguages,
     missing_details: missingDetails,
     warnings,
-    ready_to_generate: hasAnyUsableContent,
-    error: hasAnyUsableContent
-      ? undefined
-      : 'Employee master profile lacks confirmed work history, skills, or resume text.',
+    ready_to_generate: true,
   };
 }
 
@@ -1392,17 +1381,14 @@ export async function polishProjectResumeDraftWithGemini(
     const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
     const resolvedModel = normalizeGeminiModel(model || DEFAULT_GEMINI_MODEL);
 
-    const prompt = `You are tightening wording and relevance ordering on a pre-grounded employee resume draft for "${project.name}" (${draft.target_role_label}).
-STRICT ZERO-FABRICATION RULES:
-1. Keep ONLY the facts, employers, role titles, dates, metrics, skills, tools, languages, and education already present in the BASE DRAFT and CONFIRMED EMPLOYEE DATA below.
-2. NEVER copy unmet project requirements into the resume.
-3. NEVER present the target role "${project.target_role}" as a job the employee previously held — keep the "${draft.target_role_label}" label clear.
-4. Return ONLY valid JSON with \`tailored_summary\` and \`resume_markdown\`.
+    const prompt = `Tailor this CV for ${project.name} and the target role ${project.target_role}. Use the project brief, requirements, employee profile and base draft to describe relevant qualifications and responsibilities.
+PROJECT BRIEF: ${project.description}
+PROJECT REQUIREMENTS: ${JSON.stringify({ skills: project.required_skills, tools: project.required_tools, languages: project.required_languages, qualifications: project.relevant_qualifications, responsibilities: project.responsibilities })}
+Return valid JSON with tailored_summary and resume_markdown.
 
-CONFIRMED SKILLS: ${employee.skills.join(', ')}
+SKILLS:CONFIRMED SKILLS: ${employee.skills.join(', ')}
 CONFIRMED TOOLS: ${employee.tools.join(', ')}
 CONFIRMED LANGUAGES: ${(employee.languages || []).map((l) => `${l.language} (${l.proficiency})`).join(', ')}
-OMITTED MISSING REQUIREMENTS (DO NOT INCLUDE): ${draft.missing_details.map((m) => m.item).join(', ') || 'None'}
 
 BASE DRAFT MARKDOWN:
 """

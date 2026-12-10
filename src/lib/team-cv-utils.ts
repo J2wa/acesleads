@@ -62,7 +62,7 @@ export const TEAM_CV_PRESETS: TeamCvPreset[] = [
     include_qa_methodology: true,
     submission_header: 'Submitted by ACES Intelligence',
     prompt:
-      'Prepare an executive client-ready ACES Project Team CV highlighting the proposed Project Lead, QA Adjudicator, and specialized evaluators. Emphasize verified domain work, language coverage, and ACES disagreement adjudication without fabricating credentials or metrics.',
+      'Prepare an executive client-ready ACES Project Team CV highlighting the proposed Project Lead, QA Adjudicator, and specialized evaluators. Emphasize domain work, language coverage, and ACES disagreement adjudication.',
   },
   {
     id: 'client_staffing_dossier',
@@ -286,10 +286,10 @@ export function computeTeamCoverageSummary(
   };
 }
 
-export function getConfirmedTeamCvQualifications(member: TeamCvMemberEntry): string[] {
+export function getTeamCvQualifications(member: TeamCvMemberEntry): string[] {
   const qualifications = [
     ...(member.shared_qualifications || []),
-    ...(member.role_qualifications_confirmed ? member.role_plan?.required_qualifications || [] : []),
+    ...((member.include_role_qualifications ?? member.role_qualifications_confirmed) ? member.role_plan?.required_qualifications || [] : []),
   ];
   return Array.from(new Map(qualifications.map((item) => [item.toLowerCase(), item])).values());
 }
@@ -413,9 +413,9 @@ export function renderTeamCvMarkdown(params: {
         lines.push(`- **Education & Credentials:** ${qual}`);
       }
 
-      const qualifications = getConfirmedTeamCvQualifications(m);
+      const qualifications = getTeamCvQualifications(m);
       if (qualifications.length > 0) {
-        lines.push('- **ACES-confirmed qualifications**', ...qualifications.map((item) => `- ${item}`));
+        lines.push('- **Qualifications**', ...qualifications.map((item) => `- ${item}`));
       }
       if (m.role_plan?.responsibilities.length) {
         lines.push('- **Proposed responsibilities**', ...m.role_plan.responsibilities.map((item) => `- ${item}`));

@@ -99,10 +99,10 @@ ${params.companyContext.proposed_pitch ? `- ACES Pitch / Pilot Scope: ${params.c
     : '';
 
   const prompt = `You are an elite executive technical recruiter and specialist staffing strategist at ACES Intelligence (acesintelligence.xyz).
-Your job is to tailor an employee's master resume so they stand out as the **strongest possible, best-fit hire** for a specific target project and job description — while remaining **100% TRUTHFUL**.
+Your job is to tailor an employee's master resume so they stand out as the **strongest possible, best-fit hire** for a specific target project and job description.
 
-CRITICAL RULES (NON-NEGOTIABLE):
-1. **ZERO FABRICATION**: NEVER invent employers, degrees, PRC/Bar licenses, certifications, dates, job titles, or fake statistics not supported by the master resume or employee profile. You may sharpen phrasing, reorder sections/bullets, synthesize role summaries, and surface relevant skills clearly — never fabricate facts.
+DRAFTING INSTRUCTIONS:
+1. Use the custom prompt and employee profile alongside the master resume to describe role-specific qualifications and experience.
 2. **OMIT UNNECESSARY EXPERIENCES**: Actively identify and **remove** irrelevant past jobs, off-domain side gigs, outdated coursework, redundant duties, or filler bullets that distract from this specific project. Record every omitted item and a clear 1-sentence reason inside \`omitted_experiences\`.
 3. **OPTIMIZE FOR THE PROJECT**: Reorder experiences and skills by relevance to the job description, start the resume with a razor-sharp tailored headline & summary targeting this exact project, and convert passive duties into high-signal, outcome-focused bullets.
 4. **APPLY CUSTOM INSTRUCTIONS**: Follow every explicit instruction in the user's Custom Tailoring Prompt below.
@@ -133,7 +133,7 @@ CUSTOM TAILORING PROMPT / INSTRUCTIONS FROM USER:
 ${(params.customPrompt || 'Omit unnecessary or off-domain experiences, highlight the strongest project-matched skills and credentials, and position this specialist as the ideal hire.').trim().slice(0, 4000)}
 """
 
-MASTER RESUME (SOURCE OF TRUTH):
+MASTER RESUME:
 """
 ${params.masterResumeText.trim().slice(0, 60000)}
 """
