@@ -4,6 +4,11 @@ import { canManageProjects } from '@/lib/auth';
 import { normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
 import {
+  looksLikeRawEmailHandle,
+  parseEmailProfileInput,
+} from '@/lib/email-profile';
+import { resolveEmailProfilesBatch } from '@/lib/email-profile-server';
+import {
   type EmployeeCsvRowInput,
   normalizeAvailability,
   parseExperienceYears,
@@ -32,6 +37,26 @@ export async function POST(req: NextRequest) {
       return jsonError('Please import up to 1,000 employees per batch.', 400);
     }
 
+    // Batch-resolve email-only rows (RFC display name, workspace mail/contacts, Gravatar, AI handle split)
+    const emailInputsToResolve: string[] = [];
+    for (const r of rows) {
+      const rawName = (r.full_name || '').trim();
+      const rawEm = (r.email || (rawName.includes('@') ? rawName : '')).trim();
+      if (!rawEm) continue;
+      if (
+        !rawName ||
+        rawName.includes('@') ||
+        rawEm.includes('<') ||
+        looksLikeRawEmailHandle(rawName, rawEm)
+      ) {
+        emailInputsToResolve.push(rawEm);
+      }
+    }
+    const resolvedByEmail =
+      emailInputsToResolve.length > 0
+        ? await resolveEmailProfilesBatch(emailInputsToResolve, { useAi: true })
+        : new Map();
+
     const strategy = body.duplicateStrategy === 'merge' ? 'merge' : 'skip';
     const existing = await db.listEmployees();
 
@@ -55,16 +80,32 @@ export async function POST(req: NextRequest) {
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      const fullName = (row.full_name || '').trim();
-      const email = normalizeEmail(row.email);
+      const rawFullName = (row.full_name || '').trim();
+      const rawEmailInput = (
+        row.email || (rawFullName.includes('@') ? rawFullName : '')
+      ).trim();
+      const parsedEmail = rawEmailInput ? parseEmailProfileInput(rawEmailInput) : null;
+      const email = parsedEmail?.email || normalizeEmail(row.email);
       const domain = (row.domain || '').trim();
 
-      if (!fullName && !email) {
+      if (!rawFullName && !email) {
         errorCount++;
         continue;
       }
 
-      const effectiveName = fullName || email.split('@')[0];
+      const resolved = email ? resolvedByEmail.get(email) : undefined;
+      const cleanName =
+        rawFullName && !rawFullName.includes('@') && !looksLikeRawEmailHandle(rawFullName, email)
+          ? rawFullName
+          : '';
+      const effectiveName =
+        cleanName ||
+        parsedEmail?.explicitDisplayName ||
+        resolved?.full_name ||
+        parsedEmail?.derivedName ||
+        rawFullName ||
+        email.split('@')[0];
+
       const nameDomainKey = `${effectiveName.toLowerCase()}::${domain.toLowerCase()}`;
       const match = (email ? byEmail.get(email) : undefined) || byNameDomain.get(nameDomainKey);
 
@@ -86,22 +127,32 @@ export async function POST(req: NextRequest) {
             const mergedSkills = Array.from(
               new Set([...(match.skills || []), ...incomingSkills])
             );
+            const updatedName =
+              looksLikeRawEmailHandle(match.full_name, match.email) && effectiveName
+                ? effectiveName
+                : match.full_name;
             const updated = await db.updateEmployee(match.id, {
-              full_name: effectiveName || match.full_name,
+              full_name: updatedName,
+              preferred_resume_name:
+                looksLikeRawEmailHandle(match.preferred_resume_name || '', match.email) && effectiveName
+                  ? effectiveName
+                  : match.preferred_resume_name || updatedName,
               email: email || match.email,
               domain: domain || match.domain,
-              role_title: (row.role_title || '').trim() || match.role_title,
+              role_title: (row.role_title || '').trim() || match.role_title || resolved?.role_title || '',
               skills: mergedSkills,
               credentials: (row.credentials || '').trim() || match.credentials,
               experience_years: incomingYears ?? match.experience_years,
-              location: (row.location || '').trim() || match.location,
+              location: (row.location || '').trim() || match.location || resolved?.location || '',
               availability: row.availability?.trim()
                 ? normalizeAvailability(row.availability)
                 : match.availability,
               hourly_rate: (row.hourly_rate || '').trim() || match.hourly_rate,
-              phone: (row.phone || '').trim() || match.phone,
-              linkedin_url: (row.linkedin_url || '').trim() || match.linkedin_url,
-              portfolio_url: (row.portfolio_url || '').trim() || match.portfolio_url,
+              phone: (row.phone || '').trim() || match.phone || resolved?.phone || '',
+              linkedin_url:
+                (row.linkedin_url || '').trim() || match.linkedin_url || resolved?.linkedin_url || '',
+              portfolio_url:
+                (row.portfolio_url || '').trim() || match.portfolio_url || resolved?.portfolio_url || '',
               resume_url: (row.resume_url || '').trim() || match.resume_url,
               resume_text: (row.resume_text || '').trim() || match.resume_text,
               notes: row.notes?.trim()
@@ -124,20 +175,20 @@ export async function POST(req: NextRequest) {
       try {
         const created = await db.createEmployee({
           full_name: effectiveName,
-          preferred_resume_name: effectiveName,
+          preferred_resume_name: resolved?.preferred_resume_name || effectiveName,
           team_member_id: null,
           email,
           domain,
-          role_title: (row.role_title || '').trim(),
+          role_title: (row.role_title || resolved?.role_title || '').trim(),
           skills: incomingSkills,
           credentials: (row.credentials || '').trim(),
           experience_years: incomingYears,
-          location: (row.location || '').trim(),
+          location: (row.location || resolved?.location || '').trim(),
           availability: normalizeAvailability(row.availability),
           hourly_rate: (row.hourly_rate || '').trim(),
-          phone: (row.phone || '').trim(),
-          linkedin_url: (row.linkedin_url || '').trim(),
-          portfolio_url: (row.portfolio_url || '').trim(),
+          phone: (row.phone || resolved?.phone || '').trim(),
+          linkedin_url: (row.linkedin_url || resolved?.linkedin_url || '').trim(),
+          portfolio_url: (row.portfolio_url || resolved?.portfolio_url || '').trim(),
           contact_visibility: {
             show_email: true,
             show_phone: false,

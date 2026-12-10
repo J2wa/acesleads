@@ -1,4 +1,5 @@
 import { normalizeEmail, parseCsv } from './constants';
+import { parseEmailProfileInput } from './email-profile';
 import type { EmployeeAvailability } from './types';
 
 export const EMPLOYEE_DOMAIN_PRESETS: string[] = [
@@ -290,9 +291,12 @@ export function parsePastedEmployeeTable(rawText: string): {
     if (allRows.length === 0) return { headers: [], rows: [] };
     if (looksLikeDataRowNotHeader(allRows[0])) {
       const colCount = Math.max(...allRows.map((r) => r.length));
-      const headers = Array.from({ length: colCount }, (_, i) =>
-        DEFAULT_POSITIONAL_HEADERS[i] || `Column_${i + 1}`
-      );
+      const isEmailOnlyList = colCount === 1 && allRows.some((r) => (r[0] || '').includes('@'));
+      const headers = isEmailOnlyList
+        ? ['Email']
+        : Array.from({ length: colCount }, (_, i) =>
+            DEFAULT_POSITIONAL_HEADERS[i] || `Column_${i + 1}`
+          );
       return { headers, rows: allRows };
     }
     const [headers, ...rows] = allRows;
@@ -304,9 +308,12 @@ export function parsePastedEmployeeTable(rawText: string): {
   if (looksLikeDataRowNotHeader(parsed.headers)) {
     const allRows = [parsed.headers, ...parsed.rows];
     const colCount = Math.max(...allRows.map((r) => r.length));
-    const headers = Array.from({ length: colCount }, (_, i) =>
-      DEFAULT_POSITIONAL_HEADERS[i] || `Column_${i + 1}`
-    );
+    const isEmailOnlyList = colCount === 1 && allRows.some((r) => (r[0] || '').includes('@'));
+    const headers = isEmailOnlyList
+      ? ['Email']
+      : Array.from({ length: colCount }, (_, i) =>
+          DEFAULT_POSITIONAL_HEADERS[i] || `Column_${i + 1}`
+        );
     return { headers, rows: allRows };
   }
   return parsed;
@@ -321,11 +328,22 @@ export function buildEmployeeRowsFromParsed(
 
   return rows
     .map((row): EmployeeCsvRowInput | null => {
-      const full_name = get(row, colMap.full_name);
-      const email = normalizeEmail(get(row, colMap.email));
-      if (!full_name && !email) return null;
+      const rawFullName = get(row, colMap.full_name);
+      const rawEmail = get(row, colMap.email);
+      if (!rawFullName && !rawEmail) return null;
+
+      const emailSource = rawEmail || (rawFullName.includes('@') ? rawFullName : '');
+      const parsedEmail = emailSource ? parseEmailProfileInput(emailSource) : null;
+      const email = parsedEmail?.email || normalizeEmail(rawEmail);
+      const cleanName = rawFullName && !rawFullName.includes('@') ? rawFullName : '';
+      const full_name =
+        cleanName ||
+        parsedEmail?.explicitDisplayName ||
+        parsedEmail?.derivedName ||
+        (email ? email.split('@')[0] : '');
+
       return {
-        full_name: full_name || (email ? email.split('@')[0] : ''),
+        full_name,
         email,
         domain: get(row, colMap.domain),
         role_title: get(row, colMap.role_title),

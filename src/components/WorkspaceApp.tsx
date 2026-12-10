@@ -1213,6 +1213,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 }>('/api/employees/import', 'POST', payload);
               }}
               onToast={showToast}
+              onRefreshWorkspace={refreshWorkspace}
             />
           )}
 
@@ -1422,6 +1423,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           await apiMutate(`/api/employees/${id}`, 'DELETE');
           showToast('Employee deleted.');
         }}
+        onRefreshWorkspace={refreshWorkspace}
         onToast={showToast}
       />
 

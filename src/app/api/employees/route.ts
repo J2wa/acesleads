@@ -4,6 +4,11 @@ import { canManageProjects } from '@/lib/auth';
 import { normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
 import {
+  looksLikeRawEmailHandle,
+  parseEmailProfileInput,
+} from '@/lib/email-profile';
+import { resolveEmailProfileServer } from '@/lib/email-profile-server';
+import {
   normalizeAvailability,
   parseExperienceYears,
   parseSkillsList,
@@ -52,12 +57,38 @@ export async function POST(req: NextRequest) {
       contact_visibility?: Partial<ResumeContactVisibility>;
     };
 
-    const fullName = (body.full_name || '').trim();
+    const rawNameInput = (body.full_name || '').trim();
+    const rawEmailInput = (
+      body.email ||
+      (rawNameInput.includes('@') ? rawNameInput : '')
+    ).trim();
+    const parsedInput = rawEmailInput ? parseEmailProfileInput(rawEmailInput) : null;
+    const email = parsedInput?.email || normalizeEmail(body.email);
+
+    const needsEmailResolution =
+      Boolean(rawEmailInput) &&
+      (!rawNameInput ||
+        rawNameInput.includes('@') ||
+        looksLikeRawEmailHandle(rawNameInput, email));
+
+    const resolved = needsEmailResolution
+      ? await resolveEmailProfileServer(rawEmailInput, { useAi: true })
+      : null;
+
+    const cleanExplicitName = rawNameInput && !rawNameInput.includes('@') ? rawNameInput : '';
+    const fullName =
+      (cleanExplicitName && !looksLikeRawEmailHandle(cleanExplicitName, email)
+        ? cleanExplicitName
+        : '') ||
+      parsedInput?.explicitDisplayName ||
+      resolved?.full_name ||
+      parsedInput?.derivedName ||
+      cleanExplicitName;
+
     if (!fullName) {
-      return jsonError('Employee full name is required.', 400);
+      return jsonError('Employee full name or email address is required.', 400);
     }
 
-    const email = normalizeEmail(body.email);
     if (email) {
       const dup = await db.findEmployeeByEmail(email);
       if (dup) {
@@ -71,20 +102,24 @@ export async function POST(req: NextRequest) {
 
     const employee = await db.createEmployee({
       full_name: fullName,
-      preferred_resume_name: (body.preferred_resume_name || fullName).trim(),
+      preferred_resume_name: (
+        body.preferred_resume_name ||
+        resolved?.preferred_resume_name ||
+        fullName
+      ).trim(),
       team_member_id: body.team_member_id ?? null,
       email,
       domain: (body.domain || '').trim(),
-      role_title: (body.role_title || '').trim(),
+      role_title: (body.role_title || resolved?.role_title || '').trim(),
       skills: parseSkillsList(body.skills),
       credentials: (body.credentials || '').trim(),
       experience_years: parseExperienceYears(body.experience_years),
-      location: (body.location || '').trim(),
+      location: (body.location || resolved?.location || '').trim(),
       availability: normalizeAvailability(body.availability),
       hourly_rate: (body.hourly_rate || '').trim(),
-      phone: (body.phone || '').trim(),
-      linkedin_url: (body.linkedin_url || '').trim(),
-      portfolio_url: (body.portfolio_url || '').trim(),
+      phone: (body.phone || resolved?.phone || '').trim(),
+      linkedin_url: (body.linkedin_url || resolved?.linkedin_url || '').trim(),
+      portfolio_url: (body.portfolio_url || resolved?.portfolio_url || '').trim(),
       contact_visibility: {
         show_email: body.contact_visibility?.show_email ?? true,
         show_phone: body.contact_visibility?.show_phone ?? false,
@@ -107,7 +142,7 @@ export async function POST(req: NextRequest) {
       tailored_resumes: Array.isArray(body.tailored_resumes)
         ? (body.tailored_resumes as TailoredResumeVersion[])
         : [],
-      notes: (body.notes || '').trim(),
+      notes: (body.notes || (resolved?.source && resolved.source !== 'email_handle' ? resolved.note : '')).trim(),
       profile_updated_at: new Date().toISOString(),
       created_by: user.id,
     });

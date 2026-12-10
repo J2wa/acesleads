@@ -33,6 +33,10 @@ import {
   parseSkillsList,
 } from '@/lib/employee-csv';
 import {
+  looksLikeRawEmailHandle,
+  parseEmailProfileInput,
+} from '@/lib/email-profile';
+import {
   ACES_PROJECT_CATEGORY_PRESETS,
   ACES_PROJECT_PRESET_MAP,
   COMPANY_EXPERIENCE_TEMPLATES,
@@ -72,6 +76,7 @@ interface EmployeeDrawerProps {
   hasGeminiKey: boolean;
   onUpdateEmployee: (id: string, patch: Record<string, unknown>) => Promise<EmployeeRecord | void>;
   onDeleteEmployee: (id: string) => Promise<void>;
+  onRefreshWorkspace?: () => Promise<void>;
   onToast?: (msg: string, isError?: boolean) => void;
 }
 
@@ -145,6 +150,7 @@ export default function EmployeeDrawer({
   hasGeminiKey,
   onUpdateEmployee,
   onDeleteEmployee,
+  onRefreshWorkspace,
   onToast,
 }: EmployeeDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -200,6 +206,7 @@ export default function EmployeeDrawer({
   const [autoFillFromUpload, setAutoFillFromUpload] = useState(true);
   const [extractingFile, setExtractingFile] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [resolvingEmail, setResolvingEmail] = useState(false);
   const [profileErr, setProfileErr] = useState('');
 
   // Company-Based Related Experience Form State
@@ -341,20 +348,145 @@ export default function EmployeeDrawer({
     onToast?.('Added experience to profile draft. Click "Save Profile & Resume" to persist.');
   }
 
+  function handleEmailFieldChange(val: string) {
+    const parsed = parseEmailProfileInput(val);
+    if (val.includes('<') && parsed.email) {
+      setEmail(parsed.email);
+      if (
+        parsed.explicitDisplayName &&
+        (!fullName.trim() || looksLikeRawEmailHandle(fullName, parsed.email))
+      ) {
+        const prevFull = fullName.trim();
+        setFullName(parsed.explicitDisplayName);
+        if (
+          !preferredResumeName.trim() ||
+          preferredResumeName.trim() === prevFull ||
+          looksLikeRawEmailHandle(preferredResumeName, parsed.email)
+        ) {
+          setPreferredResumeName(parsed.explicitDisplayName);
+        }
+      } else if (!fullName.trim() && parsed.derivedName) {
+        setFullName(parsed.derivedName);
+      }
+      return;
+    }
+    setEmail(val);
+    if (parsed.email && (!fullName.trim() || looksLikeRawEmailHandle(fullName, parsed.email))) {
+      const prevFull = fullName.trim();
+      setFullName(parsed.derivedName);
+      if (
+        !preferredResumeName.trim() ||
+        preferredResumeName.trim() === prevFull ||
+        looksLikeRawEmailHandle(preferredResumeName, parsed.email)
+      ) {
+        setPreferredResumeName(parsed.derivedName);
+      }
+    }
+  }
+
+  async function handleResolveFromEmail(saveImmediately = false) {
+    if (!employee) return;
+    const rawInput = email.trim() || fullName.trim();
+    if (!rawInput || !rawInput.includes('@')) {
+      setProfileErr('Enter an email address first to pull profile info from it.');
+      return;
+    }
+    setProfileErr('');
+    setResolvingEmail(true);
+    try {
+      const res = await fetch('/api/employees/resolve-email-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employee_id: employee.id,
+          email: email.trim() || rawInput,
+          apply: saveImmediately,
+          use_ai: true,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        resolved?: {
+          email: string;
+          full_name: string;
+          location?: string;
+          role_title?: string;
+          linkedin_url?: string;
+          portfolio_url?: string;
+          phone?: string;
+          source: string;
+          source_label: string;
+        };
+        employee?: EmployeeRecord;
+        error?: string;
+      };
+      if (!res.ok || !json.resolved) {
+        setProfileErr(json.error || `Could not resolve profile from email (HTTP ${res.status}).`);
+        return;
+      }
+      const r = json.resolved;
+      const shouldUpdateName =
+        Boolean(r.full_name) &&
+        (!fullName.trim() ||
+          looksLikeRawEmailHandle(fullName, r.email) ||
+          r.source !== 'email_handle');
+
+      if (r.email) setEmail(r.email);
+      if (shouldUpdateName) {
+        const prevFull = fullName.trim();
+        setFullName(r.full_name);
+        if (
+          !preferredResumeName.trim() ||
+          preferredResumeName.trim() === prevFull ||
+          looksLikeRawEmailHandle(preferredResumeName, r.email)
+        ) {
+          setPreferredResumeName(r.full_name);
+        }
+      }
+      if (!location.trim() && r.location) setLocation(r.location);
+      if (!roleTitle.trim() && r.role_title) setRoleTitle(r.role_title);
+      if (!linkedinUrl.trim() && r.linkedin_url) setLinkedinUrl(r.linkedin_url);
+      if (!portfolioUrl.trim() && r.portfolio_url) setPortfolioUrl(r.portfolio_url);
+      if (!phone.trim() && r.phone) setPhone(r.phone);
+
+      if (saveImmediately) {
+        await onRefreshWorkspace?.();
+        onToast?.(`Saved "${r.full_name}" from email (${r.source_label}).`);
+      } else {
+        onToast?.(`Pulled "${r.full_name}" (${r.source_label}). Click Save Profile Changes to keep.`);
+      }
+    } catch (err) {
+      setProfileErr(err instanceof Error ? err.message : 'Email profile lookup failed.');
+    } finally {
+      setResolvingEmail(false);
+    }
+  }
+
   async function handleSaveProfile(e?: React.FormEvent) {
     if (e) e.preventDefault();
     if (!employee) return;
     setProfileErr('');
-    if (!fullName.trim()) {
-      setProfileErr('Full name is required.');
+    const parsedEmail = email.trim() ? parseEmailProfileInput(email) : null;
+    const effectiveEmail = parsedEmail?.email || email.trim();
+    const effectiveName =
+      fullName.trim() ||
+      parsedEmail?.explicitDisplayName ||
+      parsedEmail?.derivedName ||
+      '';
+    if (!effectiveName) {
+      setProfileErr('Enter either a Full Name or an Email address.');
       return;
     }
+    if (effectiveName !== fullName.trim()) setFullName(effectiveName);
+    if (effectiveEmail !== email.trim()) setEmail(effectiveEmail);
+    const effectivePreferredName = preferredResumeName.trim() || effectiveName;
+    if (!preferredResumeName.trim()) setPreferredResumeName(effectivePreferredName);
+
     setSavingProfile(true);
     try {
       await onUpdateEmployee(employee.id, {
-        full_name: fullName.trim(),
-        preferred_resume_name: preferredResumeName.trim() || fullName.trim(),
-        email: email.trim(),
+        full_name: effectiveName,
+        preferred_resume_name: effectivePreferredName,
+        email: effectiveEmail,
         domain: domain.trim(),
         role_title: roleTitle.trim(),
         availability,
@@ -792,7 +924,7 @@ export default function EmployeeDrawer({
               )}
 
               <section className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div>
                     <span className="kicker">CORE PROFILE &amp; DOMAIN</span>
                     <h3 className="card-title" style={{ marginTop: 2 }}>
@@ -801,12 +933,43 @@ export default function EmployeeDrawer({
                   </div>
                 </div>
 
+                {email.trim() && (!fullName.trim() || looksLikeRawEmailHandle(fullName, email)) && (
+                  <div className="banner banner-info" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 260px' }}>
+                      <Mail size={15} style={{ flexShrink: 0 }} />
+                      <span style={{ fontSize: 12.5 }}>
+                        {fullName.trim()
+                          ? 'This profile name looks like a raw email handle. Pull a clean profile name and workspace/Gravatar info from the email?'
+                          : 'Email-only input detected — derive the profile name and available details from this email.'}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={resolvingEmail}
+                        onClick={() => handleResolveFromEmail(false)}
+                      >
+                        <Sparkles size={13} />{' '}
+                        {resolvingEmail ? 'Resolving…' : 'Pull Name from Email'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={resolvingEmail || savingProfile}
+                        onClick={() => handleResolveFromEmail(true)}
+                      >
+                        {resolvingEmail ? 'Saving…' : 'Pull & Save'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="form-grid">
                   <div className="field">
-                    <label>Full Name *</label>
+                    <label>Full Name (auto-derived from Email if blank)</label>
                     <input
                       className="input"
-                      required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="e.g. Dr. Clarisse Mendoza, MD"
@@ -823,13 +986,26 @@ export default function EmployeeDrawer({
                   </div>
                   <div className="field">
                     <label>Email</label>
-                    <input
-                      className="input"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="specialist@acesintelligence.xyz"
-                    />
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        className="input"
+                        type="text"
+                        value={email}
+                        onChange={(e) => handleEmailFieldChange(e.target.value)}
+                        placeholder="specialist@acesintelligence.xyz or Name <email>"
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={resolvingEmail || (!email.trim() && !fullName.trim().includes('@'))}
+                        onClick={() => handleResolveFromEmail(false)}
+                        title="Derive profile name & lookup workspace/Gravatar info from this email"
+                      >
+                        <Sparkles size={13} />{' '}
+                        {resolvingEmail ? 'Pulling…' : 'From Email'}
+                      </button>
+                    </div>
                   </div>
                   <div className="field">
                     <label>Domain / Specialization</label>

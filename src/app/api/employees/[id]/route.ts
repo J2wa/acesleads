@@ -5,6 +5,10 @@ import { canManageProjects } from '@/lib/auth';
 import { normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
 import {
+  looksLikeRawEmailHandle,
+  parseEmailProfileInput,
+} from '@/lib/email-profile';
+import {
   normalizeAvailability,
   parseExperienceYears,
   parseSkillsList,
@@ -86,22 +90,11 @@ export async function PATCH(
     };
 
     const patch: Partial<EmployeeRecord> = {};
-
-    if (body.full_name !== undefined) {
-      const cleanName = body.full_name.trim();
-      if (!cleanName) return jsonError('Employee full name cannot be empty.', 400);
-      patch.full_name = cleanName;
-    }
-
-    if (body.preferred_resume_name !== undefined) {
-      patch.preferred_resume_name = body.preferred_resume_name.trim() || existing.full_name;
-    }
-    if (body.team_member_id !== undefined && canManageProjects(user)) {
-      patch.team_member_id = body.team_member_id;
-    }
+    const parsedEmailInput =
+      body.email !== undefined && body.email.trim() ? parseEmailProfileInput(body.email) : null;
 
     if (body.email !== undefined) {
-      const cleanEmail = normalizeEmail(body.email);
+      const cleanEmail = parsedEmailInput?.email || normalizeEmail(body.email);
       if (cleanEmail && cleanEmail !== normalizeEmail(existing.email)) {
         const dup = await db.findEmployeeByEmail(cleanEmail);
         if (dup && dup.id !== id) {
@@ -112,6 +105,43 @@ export async function PATCH(
         }
       }
       patch.email = cleanEmail;
+    }
+
+    const targetEmail = patch.email !== undefined ? patch.email : existing.email;
+
+    if (body.full_name !== undefined) {
+      const rawName = body.full_name.trim();
+      if (rawName && rawName.includes('@')) {
+        const parsedFromName = parseEmailProfileInput(rawName);
+        patch.full_name = parsedFromName.derivedName || rawName;
+        if (!targetEmail && parsedFromName.email) {
+          patch.email = parsedFromName.email;
+        }
+      } else if (rawName) {
+        patch.full_name = rawName;
+      } else if (targetEmail) {
+        patch.full_name = parseEmailProfileInput(targetEmail).derivedName;
+      } else {
+        return jsonError('Employee full name cannot be empty when no email is set.', 400);
+      }
+    } else if (
+      parsedEmailInput?.explicitDisplayName &&
+      looksLikeRawEmailHandle(existing.full_name, targetEmail)
+    ) {
+      patch.full_name = parsedEmailInput.explicitDisplayName;
+    }
+
+    if (body.preferred_resume_name !== undefined) {
+      patch.preferred_resume_name =
+        body.preferred_resume_name.trim() || patch.full_name || existing.full_name;
+    } else if (
+      patch.full_name &&
+      looksLikeRawEmailHandle(existing.preferred_resume_name || '', targetEmail)
+    ) {
+      patch.preferred_resume_name = patch.full_name;
+    }
+    if (body.team_member_id !== undefined && canManageProjects(user)) {
+      patch.team_member_id = body.team_member_id;
     }
 
     if (body.domain !== undefined) patch.domain = body.domain.trim();

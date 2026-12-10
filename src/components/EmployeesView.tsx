@@ -21,6 +21,10 @@ import {
 import AcesLoader from './AcesLoader';
 import { normalizeEmail, parseCsv, toCsv, todayIsoDate } from '@/lib/constants';
 import {
+  looksLikeRawEmailHandle,
+  parseEmailProfileInput,
+} from '@/lib/email-profile';
+import {
   ACES_EMPLOYEE_TEMPLATE_CSV,
   buildEmployeeRowsFromParsed,
   detectEmployeeCsvColumns,
@@ -59,6 +63,7 @@ interface EmployeesViewProps {
     duplicateCount: number;
     errorCount: number;
   }>;
+  onRefreshWorkspace?: () => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
 
@@ -91,6 +96,7 @@ export default function EmployeesView({
   onBatchDeleteEmployees,
   onBatchUpdateEmployees,
   onImportEmployees,
+  onRefreshWorkspace,
   onToast,
 }: EmployeesViewProps) {
   const addResumeInputRef = useRef<HTMLInputElement | null>(null);
@@ -105,6 +111,7 @@ export default function EmployeesView({
   const [bulkStatus, setBulkStatus] = useState<EmployeeAvailability>('available');
   const [bulkDomain, setBulkDomain] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [resolvingBulkEmail, setResolvingBulkEmail] = useState(false);
 
   // Add Employee Modal
   const [showAddModal, setShowAddModal] = useState(false);
@@ -126,6 +133,7 @@ export default function EmployeesView({
   const [resumeText, setResumeText] = useState('');
   const [notes, setNotes] = useState('');
   const [extractingAddFile, setExtractingAddFile] = useState(false);
+  const [resolvingAddEmail, setResolvingAddEmail] = useState(false);
   const [savingAdd, setSavingAdd] = useState(false);
   const [addErr, setAddErr] = useState('');
 
@@ -196,6 +204,19 @@ export default function EmployeesView({
     [selectedIds, visibleIdSet]
   );
   const allVisibleSelected = filtered.length > 0 && selectedVisibleCount === filtered.length;
+  const emailOnlyIds = useMemo(
+    () =>
+      employees
+        .filter((e) => e.email && looksLikeRawEmailHandle(e.full_name, e.email))
+        .map((e) => e.id),
+    [employees]
+  );
+  const pullTargetIds = useMemo(() => {
+    if (selectedIds.length > 0) {
+      return selectedIds.filter((id) => Boolean(employees.find((e) => e.id === id)?.email));
+    }
+    return emailOnlyIds;
+  }, [selectedIds, employees, emailOnlyIds]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -232,6 +253,116 @@ export default function EmployeesView({
     setResumeText('');
     setNotes('');
     setAddErr('');
+  }
+
+  function handleAddEmailChange(val: string) {
+    if (val.includes('<') && val.includes('@')) {
+      const parsed = parseEmailProfileInput(val);
+      if (parsed.email) {
+        setEmail(parsed.email);
+        if (
+          parsed.explicitDisplayName &&
+          (!fullName.trim() || looksLikeRawEmailHandle(fullName, parsed.email))
+        ) {
+          setFullName(parsed.explicitDisplayName);
+        } else if (!fullName.trim() && parsed.derivedName) {
+          setFullName(parsed.derivedName);
+        }
+        return;
+      }
+    }
+    setEmail(val);
+    const parsed = parseEmailProfileInput(val);
+    if (parsed.email && (!fullName.trim() || looksLikeRawEmailHandle(fullName, parsed.email))) {
+      setFullName(parsed.derivedName);
+    }
+  }
+
+  async function handleResolveAddEmail() {
+    if (!email.trim()) {
+      setAddErr('Enter an email address first to look up profile information.');
+      return;
+    }
+    setAddErr('');
+    setResolvingAddEmail(true);
+    try {
+      const res = await fetch('/api/employees/resolve-email-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), use_ai: true }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        resolved?: {
+          email: string;
+          full_name: string;
+          location?: string;
+          role_title?: string;
+          linkedin_url?: string;
+          portfolio_url?: string;
+          phone?: string;
+          source: string;
+          source_label: string;
+        };
+        error?: string;
+      };
+      if (!res.ok || !json.resolved) {
+        setAddErr(json.error || `Could not resolve profile from email (HTTP ${res.status}).`);
+        return;
+      }
+      const r = json.resolved;
+      if (r.email) setEmail(r.email);
+      if (
+        r.full_name &&
+        (!fullName.trim() ||
+          looksLikeRawEmailHandle(fullName, r.email) ||
+          r.source !== 'email_handle')
+      ) {
+        setFullName(r.full_name);
+      }
+      if (!location.trim() && r.location) setLocation(r.location);
+      if (!roleTitle.trim() && r.role_title) setRoleTitle(r.role_title);
+      if (!linkedinUrl.trim() && r.linkedin_url) setLinkedinUrl(r.linkedin_url);
+      if (!portfolioUrl.trim() && r.portfolio_url) setPortfolioUrl(r.portfolio_url);
+      if (!phone.trim() && r.phone) setPhone(r.phone);
+      onToast(`Pulled "${r.full_name}" (${r.source_label}).`);
+    } catch (err) {
+      setAddErr(err instanceof Error ? err.message : 'Email lookup failed.');
+    } finally {
+      setResolvingAddEmail(false);
+    }
+  }
+
+  async function handleBulkResolveEmails() {
+    if (pullTargetIds.length === 0) return;
+    setResolvingBulkEmail(true);
+    try {
+      const res = await fetch('/api/employees/resolve-email-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employee_ids: pullTargetIds,
+          apply: true,
+          use_ai: true,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        updatedCount?: number;
+        totalChecked?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        onToast(json.error || `Batch email lookup failed (HTTP ${res.status}).`, true);
+        return;
+      }
+      await onRefreshWorkspace?.();
+      onToast(
+        `Updated ${json.updatedCount ?? 0} of ${json.totalChecked ?? pullTargetIds.length} employee profile(s) from email info.`
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to pull names from email.', true);
+    } finally {
+      setResolvingBulkEmail(false);
+    }
   }
 
   async function handleAddResumeUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -313,15 +444,18 @@ export default function EmployeesView({
   async function handleSaveNewEmployee(e: React.FormEvent) {
     e.preventDefault();
     setAddErr('');
-    if (!fullName.trim()) {
-      setAddErr('Full name is required.');
+    const parsedEmail = email.trim() ? parseEmailProfileInput(email) : null;
+    const effectiveEmail = parsedEmail?.email || email.trim();
+    const effectiveName = fullName.trim() || parsedEmail?.derivedName || '';
+    if (!effectiveName) {
+      setAddErr('Provide either a Full Name or an Email address.');
       return;
     }
     setSavingAdd(true);
     try {
       await onCreateEmployee({
-        full_name: fullName.trim(),
-        email: email.trim(),
+        full_name: effectiveName,
+        email: effectiveEmail,
         domain: domain.trim(),
         role_title: roleTitle.trim(),
         availability,
@@ -795,6 +929,21 @@ export default function EmployeesView({
               </>
             )}
 
+            {pullTargetIds.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={bulkBusy || resolvingBulkEmail}
+                onClick={handleBulkResolveEmails}
+                title="Derive readable profile names & lookup public info from email-only entries"
+              >
+                <Sparkles size={13} />{' '}
+                {resolvingBulkEmail
+                  ? 'Pulling Names…'
+                  : `Pull Names from Email (${pullTargetIds.length})`}
+              </button>
+            )}
+
             <button
               type="button"
               className="btn btn-danger btn-sm"
@@ -1108,10 +1257,9 @@ export default function EmployeesView({
 
                 <div className="form-grid">
                   <div className="field">
-                    <label>Full Name *</label>
+                    <label>Full Name (auto-derived from Email if blank)</label>
                     <input
                       className="input"
-                      required
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="e.g. Dr. Maria Santos, MD"
@@ -1119,13 +1267,26 @@ export default function EmployeesView({
                   </div>
                   <div className="field">
                     <label>Email</label>
-                    <input
-                      className="input"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="maria@acesintelligence.xyz"
-                    />
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        className="input"
+                        type="text"
+                        value={email}
+                        onChange={(e) => handleAddEmailChange(e.target.value)}
+                        placeholder="maria@acesintelligence.xyz or Maria Santos <maria@gmail.com>"
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={resolvingAddEmail || !email.trim()}
+                        onClick={handleResolveAddEmail}
+                        title="Pull profile name & available workspace/Gravatar info from email"
+                      >
+                        <Sparkles size={13} />{' '}
+                        {resolvingAddEmail ? 'Looking up…' : 'Lookup'}
+                      </button>
+                    </div>
                   </div>
                   <div className="field">
                     <label>Domain / Specialization</label>
@@ -1386,18 +1547,18 @@ export default function EmployeesView({
               ) : (
                 <div className="field">
                   <label>
-                    Paste rows from Excel, Google Sheets (tab-separated), or CSV (headers optional)
+                    Paste rows from Excel, Google Sheets (tab-separated), CSV, or an email-only list
                   </label>
                   <textarea
                     className="textarea mono"
                     style={{ minHeight: 150, fontSize: 12 }}
                     value={pasteText}
                     onChange={(e) => handlePasteTextChange(e.target.value)}
-                    placeholder={`Full_Name\tEmail\tDomain\tRole_Title\tSkills\tResume_Text\nJane Doe\tjane@acesintelligence.xyz\tVoice & Speech AI\tSpeech QA Lead\tMOS/CMOS; Taglish\t5 yrs speech QA and audio diarization...`}
+                    placeholder={`Full_Name\tEmail\tDomain\tRole_Title\tSkills\tResume_Text\nJane Doe\tjane@acesintelligence.xyz\tVoice & Speech AI\tSpeech QA Lead\tMOS/CMOS; Taglish\t5 yrs speech QA...\n\nOr paste one email per line:\njuan.delacruz@gmail.com\nMaria Santos <maria@acesintelligence.xyz>`}
                   />
                   <span className="hint">
-                    If you omit header row, columns default to: Full_Name, Email, Domain,
-                    Role_Title, Skills, Resume_Text.
+                    Supports email-only lists (auto-derives profile name) or columns: Full_Name,
+                    Email, Domain, Role_Title, Skills, Resume_Text.
                   </span>
                 </div>
               )}
