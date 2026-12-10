@@ -57,6 +57,8 @@ export async function GET(
       resumeMarkdown: resume.resume_markdown,
       designTemplate: resolvedTemplate,
       customFilename: resume.filename,
+      submissionHeader: resume.submission_header,
+      compactOnePage: resume.one_page_strict,
     });
 
     return new Response(Buffer.from(pdfBytes), {

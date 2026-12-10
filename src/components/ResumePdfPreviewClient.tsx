@@ -280,6 +280,8 @@ export default function ResumePdfPreviewClient({
                 resumeMarkdown: resume.resume_markdown,
                 designTemplate: selectedTemplate,
                 customFilename: resume.filename,
+                submissionHeader: resume.submission_header,
+                compactOnePage: resume.one_page_strict,
               })
             }
           >

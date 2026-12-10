@@ -1060,6 +1060,8 @@ export interface ProjectResumeVisibleContact {
   portfolio_url?: string;
 }
 
+export type BatchResumeMode = 'project' | 'prompt';
+
 export interface ProjectResumeDraftPreview {
   employee_id: string;
   employee_name: string;
@@ -1098,6 +1100,16 @@ export interface ProjectResumeDraftPreview {
   warnings: string[];
   ready_to_generate: boolean;
   error?: string;
+  resource_id?: string;
+  is_adhoc?: boolean;
+  prompt_mode?: boolean;
+  submission_header?: string;
+  needs_review?: boolean;
+  needs_review_reason?: string;
+  company_pool_matches?: string[];
+  traceability_notes?: string[];
+  generation_engine?: 'gemini_prompt' | 'deterministic_prompt' | 'project_engine';
+  one_page_strict?: boolean;
 }
 
 export interface ProjectResumeRecord {
@@ -1133,6 +1145,11 @@ export interface ProjectResumeRecord {
   generated_by?: string | null;
   generated_by_name?: string;
   generated_at: string;
+  resource_id?: string;
+  submission_header?: string;
+  prompt_mode?: boolean;
+  prompt_excerpt?: string;
+  one_page_strict?: boolean;
 }
 
 export interface ResumeBatchRunItem {
@@ -1161,6 +1178,14 @@ export interface ResumeBatchRun {
   created_by_name?: string;
   created_at: string;
   updated_at: string;
+  mode?: BatchResumeMode;
+  prompt_excerpt?: string;
+  needs_review_items?: Array<{
+    employee_id: string;
+    resource_id: string;
+    employee_name: string;
+    gap: string;
+  }>;
 }
 
 export interface ResumeFreshnessStatus {

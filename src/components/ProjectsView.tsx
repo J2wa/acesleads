@@ -5,9 +5,11 @@ import {
   AlertTriangle,
   Archive,
   Briefcase,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   Eye,
   FileText,
@@ -26,6 +28,15 @@ import {
 } from 'lucide-react';
 import { formatShortDate } from '@/lib/constants';
 import {
+  BATCH_PROMPT_PRESETS,
+  type BatchPromptPreset,
+  formatNeedsReviewList,
+  formatPromptBatchMarkdown,
+  getResourceCode,
+  parsePastedResourceRecords,
+  parsePromptDirectives,
+} from '@/lib/batch-prompt-utils';
+import {
   ACES_PROJECT_CATEGORY_PRESETS,
   ACES_PROJECT_PRESET_MAP,
   evaluateResumeFreshness,
@@ -36,6 +47,7 @@ import {
 import { openPdfPreviewTab, openPrintableResume } from '@/lib/resume-pdf';
 import type {
   AcesProjectCategory,
+  BatchResumeMode,
   Company,
   EmployeeRecord,
   PartnerRecord,
@@ -130,6 +142,7 @@ export default function ProjectsView({
 
   // Batch Resume Generator Modal State
   const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [batchMode, setBatchMode] = useState<BatchResumeMode>('project');
   const [batchStep, setBatchStep] = useState<'select' | 'preview' | 'results'>('select');
   const [empSearch, setEmpSearch] = useState('');
   const [empDomainFilter, setEmpDomainFilter] = useState('all');
@@ -143,10 +156,42 @@ export default function ProjectsView({
   const [useAiPolish, setUseAiPolish] = useState(false);
   const [previewSeed, setPreviewSeed] = useState<number>(101);
   const [buildingPreview, setBuildingPreview] = useState(false);
+  const [previewProgressText, setPreviewProgressText] = useState('');
   const [previews, setPreviews] = useState<ProjectResumeDraftPreview[]>([]);
   const [editingDraftEmpId, setEditingDraftEmpId] = useState<string | null>(null);
   const [generatingBatch, setGeneratingBatch] = useState(false);
+  const [downloadingDraftZip, setDownloadingDraftZip] = useState(false);
+  const [copiedOutputType, setCopiedOutputType] = useState<'all' | 'review' | null>(null);
   const [latestBatchRun, setLatestBatchRun] = useState<ResumeBatchRun | null>(null);
+
+  // Prompt Mode State (defaulting to VerboLabs Education Localization preset)
+  const [promptPresetId, setPromptPresetId] = useState<BatchPromptPreset['id']>(
+    BATCH_PROMPT_PRESETS[0].id
+  );
+  const [promptText, setPromptText] = useState<string>(BATCH_PROMPT_PRESETS[0].prompt);
+  const [promptAssignmentLabel, setPromptAssignmentLabel] = useState<string>(
+    BATCH_PROMPT_PRESETS[0].assignment_label
+  );
+  const [promptSubmissionHeader, setPromptSubmissionHeader] = useState<string>(
+    BATCH_PROMPT_PRESETS[0].submission_header
+  );
+  const [promptCompanyPoolText, setPromptCompanyPoolText] = useState<string>(
+    BATCH_PROMPT_PRESETS[0].company_pool.join(', ')
+  );
+  const [promptFilenamePattern, setPromptFilenamePattern] = useState<string>(
+    BATCH_PROMPT_PRESETS[0].filename_pattern
+  );
+  const [promptOnePageStrict, setPromptOnePageStrict] = useState<boolean>(
+    BATCH_PROMPT_PRESETS[0].one_page_strict
+  );
+  const [promptUseGemini, setPromptUseGemini] = useState<boolean>(hasGeminiKey);
+  const [showPastedRecords, setShowPastedRecords] = useState<boolean>(false);
+  const [pastedResourcesText, setPastedResourcesText] = useState<string>('');
+
+  const parsedAdhocCount = useMemo(
+    () => parsePastedResourceRecords(pastedResourcesText).length,
+    [pastedResourcesText]
+  );
 
   // History expand state
   const [expandedEmpHistory, setExpandedEmpHistory] = useState<Record<string, boolean>>({});
@@ -395,7 +440,7 @@ export default function ProjectsView({
     }
   }
 
-  function openBatchModal(preselectedIds?: string[]) {
+  function openBatchModal(preselectedIds?: string[], mode: BatchResumeMode = 'project') {
     if (!activeProject) return;
     const initialIds =
       preselectedIds && preselectedIds.length > 0
@@ -403,12 +448,52 @@ export default function ProjectsView({
         : activeProject.assigned_employee_ids.length > 0
           ? activeProject.assigned_employee_ids.filter((id) => empMap.has(id))
           : [];
+    setBatchMode(mode);
     setSelectedEmpIds(initialIds);
     setPreviews([]);
     setLatestBatchRun(null);
     setEditingDraftEmpId(null);
+    setPreviewProgressText('');
+    setCopiedOutputType(null);
     setBatchStep('select');
     setBatchModalOpen(true);
+  }
+
+  function applyPromptPreset(id: BatchPromptPreset['id']) {
+    const preset = BATCH_PROMPT_PRESETS.find((p) => p.id === id) || BATCH_PROMPT_PRESETS[0];
+    setPromptPresetId(preset.id);
+    setPromptText(preset.prompt);
+    setPromptAssignmentLabel(preset.assignment_label);
+    setPromptSubmissionHeader(preset.submission_header);
+    setPromptCompanyPoolText(preset.company_pool.join(', '));
+    setPromptFilenamePattern(preset.filename_pattern);
+    setPromptOnePageStrict(preset.one_page_strict);
+  }
+
+  function handlePromptTextChange(nextPrompt: string) {
+    setPromptText(nextPrompt);
+    const detected = parsePromptDirectives(nextPrompt);
+    if (!promptAssignmentLabel.trim() && detected.assignment_label) {
+      setPromptAssignmentLabel(detected.assignment_label);
+    }
+    if (!promptFilenamePattern.trim() && detected.filename_pattern) {
+      setPromptFilenamePattern(detected.filename_pattern);
+    }
+    if (!promptCompanyPoolText.trim() && detected.company_pool.length > 0) {
+      setPromptCompanyPoolText(detected.company_pool.join(', '));
+    }
+  }
+
+  function handleAutoDetectFromPrompt() {
+    const detected = parsePromptDirectives(promptText);
+    if (detected.assignment_label) setPromptAssignmentLabel(detected.assignment_label);
+    if (detected.submission_header) setPromptSubmissionHeader(detected.submission_header);
+    if (detected.company_pool.length > 0) {
+      setPromptCompanyPoolText(detected.company_pool.join(', '));
+    }
+    if (detected.filename_pattern) setPromptFilenamePattern(detected.filename_pattern);
+    setPromptOnePageStrict(detected.one_page_strict || true);
+    onToast('Auto-detected assignment, company pool, submission header, and filename format.');
   }
 
   function toggleEmpSelection(id: string) {
@@ -424,17 +509,95 @@ export default function ProjectsView({
 
   async function runPreview(customSeed?: number) {
     if (!activeProject) return;
+    const seedToUse = customSeed ?? previewSeed;
+
+    if (batchMode === 'prompt') {
+      if (!promptText.trim()) {
+        onToast('Enter or load a master prompt before running Prompt Mode.', true);
+        return;
+      }
+      const totalTargets = selectedEmpIds.length + parsedAdhocCount;
+      if (totalTargets === 0) {
+        onToast('Select at least one employee or paste verified resource records.', true);
+        return;
+      }
+
+      const companyPool = parseListInput(promptCompanyPoolText);
+      const CHUNK_SIZE = 3;
+      const chunks: string[][] = [];
+      for (let i = 0; i < selectedEmpIds.length; i += CHUNK_SIZE) {
+        chunks.push(selectedEmpIds.slice(i, i + CHUNK_SIZE));
+      }
+      if (chunks.length === 0) {
+        chunks.push([]);
+      }
+
+      setBuildingPreview(true);
+      setPreviewProgressText(`Processing 0 / ${totalTargets} resources independently…`);
+      try {
+        const accumulated: ProjectResumeDraftPreview[] = [];
+        let processedCount = 0;
+
+        for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+          const chunkIds = chunks[cIdx];
+          const res = await fetch(`/api/projects/${activeProject.id}/resumes/preview`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'prompt',
+              employee_ids: chunkIds,
+              custom_prompt: promptText.trim(),
+              assignment_label: promptAssignmentLabel.trim(),
+              submission_header: promptSubmissionHeader.trim() || 'Submitted by ACES Intelligence',
+              company_pool: companyPool,
+              filename_pattern: promptFilenamePattern.trim(),
+              one_page_strict: promptOnePageStrict,
+              pasted_resources_text: cIdx === 0 && pastedResourcesText.trim() ? pastedResourcesText.trim() : undefined,
+              use_gemini: hasGeminiKey && promptUseGemini,
+              randomize_design: randomizeDesign,
+              randomize_experience: randomizeExperience,
+              default_design: defaultDesign,
+              seed: seedToUse + cIdx * 31,
+            }),
+          });
+          const json = (await res.json()) as {
+            previews?: ProjectResumeDraftPreview[];
+            error?: string;
+          };
+          if (!res.ok || !json.previews) {
+            throw new Error(json.error || `Prompt Mode preview failed (HTTP ${res.status})`);
+          }
+          accumulated.push(...json.previews);
+          processedCount += chunkIds.length + (cIdx === 0 ? parsedAdhocCount : 0);
+          setPreviewProgressText(
+            `Processed ${Math.min(processedCount, totalTargets)} / ${totalTargets} resources independently…`
+          );
+        }
+
+        setPreviews(accumulated);
+        setEditingDraftEmpId(null);
+        setCopiedOutputType(null);
+        setBatchStep('preview');
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Prompt Mode preview failed.', true);
+      } finally {
+        setBuildingPreview(false);
+        setPreviewProgressText('');
+      }
+      return;
+    }
+
     if (selectedEmpIds.length === 0) {
       onToast('Select at least one employee first.', true);
       return;
     }
-    const seedToUse = customSeed ?? previewSeed;
     setBuildingPreview(true);
     try {
       const res = await fetch(`/api/projects/${activeProject.id}/resumes/preview`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: 'project',
           employee_ids: selectedEmpIds,
           randomize_design: randomizeDesign,
           randomize_experience: randomizeExperience,
@@ -452,6 +615,7 @@ export default function ProjectsView({
       }
       setPreviews(json.previews);
       setEditingDraftEmpId(null);
+      setCopiedOutputType(null);
       setBatchStep('preview');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Preview generation failed.', true);
@@ -468,6 +632,9 @@ export default function ProjectsView({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: batchMode,
+          prompt_excerpt: batchMode === 'prompt' ? promptText.slice(0, 400) : undefined,
+          one_page_strict: batchMode === 'prompt' ? promptOnePageStrict : false,
           drafts: previews,
           randomize_design: randomizeDesign,
           randomize_experience: randomizeExperience,
@@ -487,13 +654,75 @@ export default function ProjectsView({
       await onRefreshWorkspace();
       onToast(
         `Batch complete: ${json.batchRun.succeeded_count} PDF(s) finalized${
-          json.batchRun.failed_count > 0 ? `, ${json.batchRun.failed_count} failed` : ''
+          json.batchRun.failed_count > 0 ? `, ${json.batchRun.failed_count} failed/flagged` : ''
         }.`
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Batch generation failed.', true);
     } finally {
       setGeneratingBatch(false);
+    }
+  }
+
+  async function handleDownloadInstantZip() {
+    if (!activeProject) return;
+    const eligible = previews.filter((d) => !d.needs_review && d.ready_to_generate && d.resume_markdown.trim());
+    if (eligible.length === 0) {
+      onToast('No eligible CV drafts ready to zip (all items are flagged or empty).', true);
+      return;
+    }
+    setDownloadingDraftZip(true);
+    try {
+      const res = await fetch(`/api/projects/${activeProject.id}/resumes/zip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          drafts: eligible,
+          archive_name: promptAssignmentLabel.trim() || activeProject.name,
+        }),
+      });
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || `ZIP export failed (HTTP ${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const slug = (promptAssignmentLabel.trim() || activeProject.name)
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      a.download = `${slug || 'ACES_Batch'}_CVs.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      onToast(`Downloaded ZIP containing ${eligible.length} eligible CV PDF(s).`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Instant ZIP download failed.', true);
+    } finally {
+      setDownloadingDraftZip(false);
+    }
+  }
+
+  async function handleCopyBatchMarkdown(kind: 'all' | 'review') {
+    const content =
+      kind === 'review' ? formatNeedsReviewList(previews) : formatPromptBatchMarkdown(previews);
+    if (!content.trim()) {
+      onToast('Nothing available to copy.', true);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedOutputType(kind);
+      window.setTimeout(() => setCopiedOutputType(null), 2400);
+      onToast(
+        kind === 'review'
+          ? 'Copied internal Needs Review list to clipboard.'
+          : 'Copied eligible CVs + internal Needs Review list to clipboard.'
+      );
+    } catch {
+      onToast('Clipboard permission denied in this browser.', true);
     }
   }
 
@@ -530,7 +759,22 @@ export default function ProjectsView({
 
   function updateDraftField(
     empId: string,
-    patch: Partial<Pick<ProjectResumeDraftPreview, 'headline' | 'tailored_summary' | 'resume_markdown' | 'design_template' | 'experience_variant'>>
+    patch: Partial<
+      Pick<
+        ProjectResumeDraftPreview,
+        | 'headline'
+        | 'target_role_label'
+        | 'filename'
+        | 'submission_header'
+        | 'tailored_summary'
+        | 'resume_markdown'
+        | 'design_template'
+        | 'experience_variant'
+        | 'needs_review'
+        | 'needs_review_reason'
+        | 'ready_to_generate'
+      >
+    >
   ) {
     setPreviews((prev) =>
       prev.map((d) => (d.employee_id === empId ? { ...d, ...patch } : d))
@@ -573,13 +817,22 @@ export default function ProjectsView({
             <Plus size={14} /> New Project
           </button>
           {activeProject && (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => openBatchModal()}
-            >
-              <Layers size={15} /> Generate Resumes
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => openBatchModal(undefined, 'prompt')}
+              >
+                <Sparkles size={15} /> Prompt Mode Batch
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => openBatchModal(undefined, 'project')}
+              >
+                <Layers size={15} /> Generate Resumes
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -739,8 +992,15 @@ export default function ProjectsView({
                     </button>
                     <button
                       type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => openBatchModal(undefined, 'prompt')}
+                    >
+                      <Sparkles size={14} /> Prompt Mode
+                    </button>
+                    <button
+                      type="button"
                       className="btn btn-primary btn-sm"
-                      onClick={() => openBatchModal()}
+                      onClick={() => openBatchModal(undefined, 'project')}
                     >
                       <Layers size={14} /> Generate Resumes
                     </button>
@@ -1058,11 +1318,21 @@ export default function ProjectsView({
                       }}
                     >
                       <div style={{ fontSize: 12.5 }}>
-                        <strong>{formatShortDate(run.created_at)}</strong> · {run.succeeded_count}/
-                        {run.total_count} succeeded
+                        <strong>{formatShortDate(run.created_at)}</strong>
+                        {run.mode === 'prompt' && (
+                          <span className="pill pill-blue" style={{ marginLeft: 6 }}>
+                            Prompt Mode
+                          </span>
+                        )}
+                        {' '}· {run.succeeded_count}/{run.total_count} succeeded
                         {run.failed_count > 0 && (
                           <span className="pill pill-danger" style={{ marginLeft: 8 }}>
-                            {run.failed_count} failed
+                            {run.failed_count} failed/flagged
+                          </span>
+                        )}
+                        {run.needs_review_items && run.needs_review_items.length > 0 && (
+                          <span className="pill pill-warn" style={{ marginLeft: 6 }}>
+                            {run.needs_review_items.length} Needs Review
                           </span>
                         )}
                         {(run.randomize_design || run.randomize_experience) && (
@@ -1075,6 +1345,14 @@ export default function ProjectsView({
                               .filter(Boolean)
                               .join(' + ')}
                           </span>
+                        )}
+                        {run.needs_review_items && run.needs_review_items.length > 0 && (
+                          <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--warn)' }}>
+                            <strong>Internal Needs Review:</strong>{' '}
+                            {run.needs_review_items
+                              .map((nr) => `${nr.resource_id} (${nr.employee_name}): ${nr.gap}`)
+                              .join(' · ')}
+                          </div>
                         )}
                       </div>
                       <div style={{ display: 'flex', gap: 8 }}>
@@ -1407,6 +1685,9 @@ export default function ProjectsView({
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span className="kicker">BATCH RESUME GENERATOR · {activeProject.name}</span>
+                  <span className={`pill ${batchMode === 'prompt' ? 'pill-blue' : 'pill-muted'}`}>
+                    {batchMode === 'prompt' ? 'Prompt Mode' : 'Standard Mode'}
+                  </span>
                   <div className="chip-group" style={{ gap: 4 }}>
                     <span className={`pill ${batchStep === 'select' ? 'pill-blue' : 'pill-muted'}`}>
                       1. Select
@@ -1420,8 +1701,11 @@ export default function ProjectsView({
                   </div>
                 </div>
                 <h3 style={{ margin: '4px 0 0' }}>
-                  {batchStep === 'select' && 'Step 1: Select Employees & Variation Options'}
-                  {batchStep === 'preview' && `Step 2: Preview & Edit Project Drafts (${previews.length})`}
+                  {batchStep === 'select' &&
+                    (batchMode === 'prompt'
+                      ? 'Step 1: Prompt & Resource Selection (Per-Resource Batch)'
+                      : 'Step 1: Select Employees & Variation Options')}
+                  {batchStep === 'preview' && `Step 2: Preview & Edit CV Drafts (${previews.length})`}
                   {batchStep === 'results' && 'Step 3: Batch Results, Individual PDFs & ZIP Export'}
                 </h3>
               </div>
@@ -1436,15 +1720,198 @@ export default function ProjectsView({
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Step 1: Employee Selector Table & Variation Toggles */}
+              {/* Step 1: Mode Switcher, Prompt Config (if Prompt Mode), Variation Controls & Selector */}
               {batchStep === 'select' && (
                 <>
+                  {/* Mode Switcher */}
+                  <div className="seg" role="tablist" aria-label="Batch Generation Mode" style={{ alignSelf: 'flex-start' }}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={batchMode === 'project'}
+                      className={`seg-btn ${batchMode === 'project' ? 'active' : ''}`}
+                      onClick={() => setBatchMode('project')}
+                    >
+                      <Layers size={13} /> Standard Project Requirements
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={batchMode === 'prompt'}
+                      className={`seg-btn ${batchMode === 'prompt' ? 'active' : ''}`}
+                      onClick={() => setBatchMode('prompt')}
+                    >
+                      <Sparkles size={13} /> Prompt Mode (Custom Prompt Batch)
+                    </button>
+                  </div>
+
+                  {batchMode === 'prompt' && (
+                    <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12, borderColor: 'rgba(21, 72, 237, 0.25)', background: '#f8faff' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                        <div>
+                          <span className="kicker">PROMPT MODE MASTER BRIEF</span>
+                          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 2 }}>
+                            Processes each resource independently (one resource per AI request), intersects any company pool strictly against confirmed employee history, and keeps internal Needs Review flags outside client CV text.
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <select
+                            className="select"
+                            aria-label="Prompt Mode Preset"
+                            style={{ width: 'auto', minWidth: 230, fontSize: 12 }}
+                            value={promptPresetId}
+                            onChange={(e) => applyPromptPreset(e.target.value as BatchPromptPreset['id'])}
+                          >
+                            {BATCH_PROMPT_PRESETS.map((preset) => (
+                              <option key={preset.id} value={preset.id}>
+                                Preset: {preset.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={handleAutoDetectFromPrompt}
+                            title="Re-parse assignment, company pool, submission header & filename pattern from your prompt"
+                          >
+                            Auto-Detect Settings
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="field" style={{ margin: 0 }}>
+                        <label className="label">Master Batch Prompt *</label>
+                        <textarea
+                          className="textarea"
+                          style={{ minHeight: 155, fontSize: 12.5, lineHeight: 1.48 }}
+                          placeholder="Paste your batch CV generation prompt here..."
+                          value={promptText}
+                          onChange={(e) => handlePromptTextChange(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="grid-2" style={{ gap: 10 }}>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label className="label" style={{ fontSize: 11.5 }}>Assignment Label</label>
+                          <input
+                            className="input"
+                            placeholder="e.g. VerboLabs education localization"
+                            value={promptAssignmentLabel}
+                            onChange={(e) => setPromptAssignmentLabel(e.target.value)}
+                          />
+                        </div>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label className="label" style={{ fontSize: 11.5 }}>Submission Header</label>
+                          <input
+                            className="input"
+                            placeholder="e.g. Submitted by ACES Intelligence"
+                            value={promptSubmissionHeader}
+                            onChange={(e) => setPromptSubmissionHeader(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid-2" style={{ gap: 10 }}>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label className="label" style={{ fontSize: 11.5 }}>
+                            Filename Pattern <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(tokens: [ResourceID], [FirstName], [LastName], [FullName])</span>
+                          </label>
+                          <input
+                            className="input mono"
+                            placeholder="e.g. ACES-VerboLabs-[ResourceID]-CV"
+                            value={promptFilenamePattern}
+                            onChange={(e) => setPromptFilenamePattern(e.target.value)}
+                          />
+                        </div>
+                        <div className="field" style={{ margin: 0 }}>
+                          <label className="label" style={{ fontSize: 11.5 }}>
+                            Company Pool (comma-separated, intersected strictly per candidate)
+                          </label>
+                          <input
+                            className="input"
+                            placeholder="RWS, Appen, Remotasks, Outlier, Mercor..."
+                            value={promptCompanyPoolText}
+                            onChange={(e) => setPromptCompanyPoolText(e.target.value)}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5 }}>
+                          <input
+                            type="checkbox"
+                            checked={promptOnePageStrict}
+                            onChange={(e) => setPromptOnePageStrict(e.target.checked)}
+                          />
+                          <span><strong>One-Page English CV</strong> layout</span>
+                        </label>
+                        {hasGeminiKey && (
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5 }}>
+                            <input
+                              type="checkbox"
+                              checked={promptUseGemini}
+                              onChange={(e) => setPromptUseGemini(e.target.checked)}
+                            />
+                            <span>
+                              <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> <strong>Use Gemini AI</strong> (1 resource per call, zero fabrication guard)
+                            </span>
+                          </label>
+                        )}
+                      </div>
+
+                      {/* Optional Pasted Resource Records */}
+                      <div style={{ borderTop: '1px solid var(--line)', paddingTop: 8 }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ padding: '2px 6px' }}
+                          onClick={() => setShowPastedRecords((v) => !v)}
+                        >
+                          {showPastedRecords ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          Paste Verified Resource Records (Optional)
+                          {parsedAdhocCount > 0 && (
+                            <span className="pill pill-blue" style={{ marginLeft: 6 }}>
+                              {parsedAdhocCount} parsed
+                            </span>
+                          )}
+                        </button>
+                        {showPastedRecords && (
+                          <div className="field" style={{ marginTop: 8, marginBottom: 0 }}>
+                            <textarea
+                              className="textarea mono"
+                              style={{ minHeight: 115, fontSize: 11.8 }}
+                              placeholder={`Resource ID: RES-01\nDisplay Name: Maria Santos\nLanguages: Filipino/Tagalog (Native), English (Fluent C2)\nExperience:\n- Bilingual Proofreader — Appen (2023-02 – Present): Proofread Filipino educational modules.\n---\nResource ID: RES-02\n...`}
+                              value={pastedResourcesText}
+                              onChange={(e) => setPastedResourcesText(e.target.value)}
+                            />
+                            <span className="hint">
+                              Separate multiple candidate records with <code>---</code> or repeated <code>Resource ID:</code> blocks. Pasted records can be previewed, copied as Markdown, or exported as an Instant ZIP without saving into the database.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {buildingPreview && previewProgressText && (
+                    <div className="banner banner-info" style={{ padding: '10px 14px', fontSize: 12.5 }}>
+                      <RefreshCw size={14} className="spin" style={{ flexShrink: 0 }} />
+                      <span>{previewProgressText}</span>
+                    </div>
+                  )}
+
                   <div className="ai-form-card" style={{ padding: 14 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
                       <strong style={{ fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 6 }}>
                         <Shuffle size={14} /> Batch Design &amp; Experience Variation Controls
                       </strong>
-                      <span className="pill pill-blue">{selectedEmpIds.length} employee(s) selected</span>
+                      <span className="pill pill-blue">
+                        {selectedEmpIds.length} DB employee(s)
+                        {batchMode === 'prompt' && parsedAdhocCount > 0
+                          ? ` + ${parsedAdhocCount} pasted`
+                          : ''}{' '}
+                        selected
+                      </span>
                     </div>
 
                     <div className="grid-3" style={{ gap: 10 }}>
@@ -1465,7 +1932,12 @@ export default function ProjectsView({
                           onChange={(e) => setRandomizeExperience(e.target.checked)}
                         />
                         <span>
-                          <strong>Randomize Experience Ordering &amp; Framing</strong> (strictly grounded)
+                          <strong>
+                            {batchMode === 'prompt'
+                              ? 'Seeded Pool Selection & Role Ordering'
+                              : 'Randomize Experience Ordering & Framing'}
+                          </strong>{' '}
+                          (strictly grounded)
                         </span>
                       </label>
                       <div className="field" style={{ margin: 0 }}>
@@ -1484,7 +1956,7 @@ export default function ProjectsView({
                       </div>
                     </div>
 
-                    {hasGeminiKey && (
+                    {hasGeminiKey && batchMode === 'project' && (
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12 }}>
                         <input
                           type="checkbox"
@@ -1660,6 +2132,13 @@ export default function ProjectsView({
                                     <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
                                       {emp.role_title || 'Specialist'} · <span className="mono">{emp.email}</span>
                                     </div>
+                                    {batchMode === 'prompt' && (
+                                      <div style={{ marginTop: 3 }}>
+                                        <span className="pill pill-muted mono" style={{ fontSize: 10 }}>
+                                          Resource ID: {getResourceCode(emp.id)}
+                                        </span>
+                                      </div>
+                                    )}
                                   </td>
                                   <td>
                                     <span className="pill pill-muted">{emp.domain || 'General'}</span>
@@ -1709,36 +2188,98 @@ export default function ProjectsView({
               )}
 
               {/* Step 2: Per-Employee Previews & Draft Overrides Table */}
-              {batchStep === 'preview' && (
+              {batchStep === 'preview' && (() => {
+                const eligibleDrafts = previews.filter(
+                  (d) => !d.needs_review && d.ready_to_generate && Boolean(d.resume_markdown.trim())
+                );
+                const needsReviewDrafts = previews.filter((d) => Boolean(d.needs_review));
+                const hasPromptItems = batchMode === 'prompt' || previews.some((d) => Boolean(d.prompt_mode));
+
+                return (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                     <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                      Inspect target roles, confirmed experiences, missing requirement flags, and design/experience
-                      variations before generating PDFs. Draft edits stay strictly isolated to this project version.
+                      {hasPromptItems
+                        ? `Eligible CVs: ${eligibleDrafts.length} · Flagged Needs Review: ${needsReviewDrafts.length}. Internal flags stay strictly outside client-facing CV text and PDF exports.`
+                        : 'Inspect target roles, confirmed experiences, missing requirement flags, and design/experience variations before generating PDFs. Draft edits stay strictly isolated to this project version.'}
                     </div>
-                    {(randomizeDesign || randomizeExperience) && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={buildingPreview}
-                        onClick={() => {
-                          const nextSeed = previewSeed + 17;
-                          setPreviewSeed(nextSeed);
-                          runPreview(nextSeed);
-                        }}
-                      >
-                        <Shuffle size={13} /> Re-roll Randomization
-                      </button>
-                    )}
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      {hasPromptItems && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={downloadingDraftZip || eligibleDrafts.length === 0}
+                            onClick={handleDownloadInstantZip}
+                          >
+                            <Archive size={13} />{' '}
+                            {downloadingDraftZip
+                              ? 'Building ZIP…'
+                              : `Download Eligible ZIP (${eligibleDrafts.length})`}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => handleCopyBatchMarkdown('all')}
+                          >
+                            {copiedOutputType === 'all' ? <Check size={13} /> : <Copy size={13} />}{' '}
+                            {copiedOutputType === 'all' ? 'Copied Markdown' : 'Copy All (.md)'}
+                          </button>
+                        </>
+                      )}
+                      {(randomizeDesign || randomizeExperience) && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={buildingPreview}
+                          onClick={() => {
+                            const nextSeed = previewSeed + 17;
+                            setPreviewSeed(nextSeed);
+                            runPreview(nextSeed);
+                          }}
+                        >
+                          <Shuffle size={13} /> Re-roll Randomization
+                        </button>
+                      )}
+                    </div>
                   </div>
+
+                  {needsReviewDrafts.length > 0 && (
+                    <div className="banner banner-warn" style={{ flexDirection: 'column', gap: 6, alignItems: 'stretch' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+                          <strong>
+                            Internal Only — Needs Review ({needsReviewDrafts.length}) · Kept Outside Client CVs
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => handleCopyBatchMarkdown('review')}
+                        >
+                          {copiedOutputType === 'review' ? <Check size={12} /> : <Copy size={12} />}{' '}
+                          {copiedOutputType === 'review' ? 'Copied' : 'Copy Needs Review List'}
+                        </button>
+                      </div>
+                      <ul style={{ margin: 0, paddingLeft: 20, fontSize: 12 }}>
+                        {needsReviewDrafts.map((nr) => (
+                          <li key={nr.employee_id}>
+                            <strong className="mono">{nr.resource_id || getResourceCode(nr.employee_id)}</strong>{' '}
+                            ({nr.preferred_resume_name}): {nr.needs_review_reason || nr.error || 'Insufficient verified evidence.'}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   <div className="card">
                     <div className="table-wrap" style={{ maxHeight: 440, overflowY: 'auto' }}>
                       <table className="data-table" style={{ fontSize: 12.5 }}>
                         <thead>
                           <tr>
-                            <th>Employee &amp; Target Role</th>
-                            <th>Match &amp; Missing Info</th>
+                            <th>Resource &amp; Proposed Role</th>
+                            <th>Eligibility &amp; Pool Match</th>
                             <th>Selected Experience</th>
                             <th>Design &amp; Framing</th>
                             <th style={{ width: 170 }}>Actions</th>
@@ -1753,28 +2294,56 @@ export default function ProjectsView({
                               .join(', ');
                             return (
                               <React.Fragment key={draft.employee_id}>
-                                <tr className={!draft.ready_to_generate ? 'row-failed' : undefined}>
-                                  <td style={{ minWidth: 210 }}>
-                                    <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>
-                                      {draft.preferred_resume_name}
-                                    </strong>
+                                <tr className={!draft.ready_to_generate || draft.needs_review ? 'row-failed' : undefined}>
+                                  <td style={{ minWidth: 220 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                      <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>
+                                        {draft.preferred_resume_name}
+                                      </strong>
+                                      {draft.resource_id && (
+                                        <span className="pill pill-muted mono" style={{ fontSize: 10 }}>
+                                          {draft.resource_id}
+                                        </span>
+                                      )}
+                                      {draft.is_adhoc && (
+                                        <span className="pill pill-blue" style={{ fontSize: 10 }}>
+                                          Pasted
+                                        </span>
+                                      )}
+                                    </div>
                                     <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--blue)', marginTop: 2 }}>
                                       {draft.target_role_label}
                                     </div>
+                                    {draft.submission_header && (
+                                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 1 }}>
+                                        {draft.submission_header}
+                                      </div>
+                                    )}
                                     <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }}>
                                       {draft.filename}
                                     </div>
                                     <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
-                                      Contacts: {visibleContactNames || 'None'}
+                                      Approved contacts: {visibleContactNames || 'None'}
                                     </div>
                                   </td>
-                                  <td style={{ minWidth: 190 }}>
+                                  <td style={{ minWidth: 200 }}>
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                                      <span className={`pill ${draft.match_type === 'direct' ? 'pill-ok' : 'pill-warn'}`}>
-                                        {draft.match_type === 'direct' ? 'Direct Match' : 'Transferable'} · {draft.match_score}%
-                                      </span>
-                                      {!draft.ready_to_generate && (
+                                      {draft.needs_review ? (
+                                        <span className="pill pill-warn">Needs Review (Excluded)</span>
+                                      ) : (
+                                        <span className={`pill ${draft.match_type === 'direct' ? 'pill-ok' : 'pill-warn'}`}>
+                                          {draft.match_type === 'direct' ? 'Direct Match' : 'Transferable'} · {draft.match_score}%
+                                        </span>
+                                      )}
+                                      {!draft.needs_review && !draft.ready_to_generate && (
                                         <span className="pill pill-danger">Will Fail (Incomplete Profile)</span>
+                                      )}
+                                      {draft.prompt_mode && (
+                                        <span className={`pill ${draft.company_pool_matches?.length ? 'pill-blue' : 'pill-muted'}`} style={{ fontSize: 10.5 }}>
+                                          {draft.company_pool_matches?.length
+                                            ? `Pool Match: ${draft.company_pool_matches.join(', ')}`
+                                            : '0 company pool matches'}
+                                        </span>
                                       )}
                                       {draft.missing_details.length > 0 && (
                                         <div style={{ fontSize: 11, color: 'var(--warn)' }}>
@@ -1782,15 +2351,17 @@ export default function ProjectsView({
                                           {draft.missing_details.map((m) => m.item).join(', ')}
                                         </div>
                                       )}
-                                      {draft.error && (
-                                        <div style={{ fontSize: 11, color: 'var(--danger)' }}>{draft.error}</div>
+                                      {(draft.needs_review_reason || draft.error) && (
+                                        <div style={{ fontSize: 11, color: 'var(--danger)' }}>
+                                          {draft.needs_review_reason || draft.error}
+                                        </div>
                                       )}
                                     </div>
                                   </td>
                                   <td style={{ minWidth: 220 }}>
                                     {draft.selected_experiences.length > 0 ? (
                                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                                        {draft.selected_experiences.slice(0, 2).map((exp) => (
+                                        {draft.selected_experiences.slice(0, 3).map((exp) => (
                                           <div key={exp.id} style={{ fontSize: 11.5 }}>
                                             <strong>{exp.role_title}</strong> — {exp.company_name}
                                             {exp.date_range ? ` (${exp.date_range})` : ''}
@@ -1798,7 +2369,7 @@ export default function ProjectsView({
                                         ))}
                                         {draft.omitted_experiences.length > 0 && (
                                           <div style={{ fontSize: 11, color: 'var(--muted-2)' }}>
-                                            +{draft.omitted_experiences.length} off-domain role(s) omitted
+                                            +{draft.omitted_experiences.length} off-domain/extra role(s) omitted
                                           </div>
                                         )}
                                       </div>
@@ -1845,7 +2416,7 @@ export default function ProjectsView({
                                       <button
                                         type="button"
                                         className="btn btn-secondary btn-sm"
-                                        disabled={!draft.ready_to_generate}
+                                        disabled={!draft.ready_to_generate || Boolean(draft.needs_review) || !draft.resume_markdown.trim()}
                                         onClick={() =>
                                           openPdfPreviewTab({
                                             fullName: draft.preferred_resume_name,
@@ -1860,6 +2431,8 @@ export default function ProjectsView({
                                             resumeMarkdown: draft.resume_markdown,
                                             designTemplate: draft.design_template,
                                             customFilename: draft.filename,
+                                            submissionHeader: draft.submission_header,
+                                            compactOnePage: draft.one_page_strict,
                                           })
                                         }
                                       >
@@ -1880,12 +2453,28 @@ export default function ProjectsView({
                                 {isEditing && (
                                   <tr key={`${draft.employee_id}-editor`}>
                                     <td colSpan={5} style={{ background: '#fafbfe', padding: 14 }}>
-                                      <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--blue)', background: '#fff' }}>
-                                        <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600, marginBottom: 8 }}>
-                                          Draft Override — Changes affect ONLY this project resume version and never alter the employee master profile.
+                                      <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--blue)', background: '#fff', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                          <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600 }}>
+                                            Draft Override — Changes affect ONLY this export/version and never alter the master profile.
+                                          </div>
+                                          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                                            <input
+                                              type="checkbox"
+                                              checked={Boolean(draft.needs_review)}
+                                              onChange={(e) =>
+                                                updateDraftField(draft.employee_id, {
+                                                  needs_review: e.target.checked,
+                                                  ready_to_generate: !e.target.checked && Boolean(draft.resume_markdown.trim()),
+                                                })
+                                              }
+                                            />
+                                            <span>Flag as Needs Review (exclude from client ZIP)</span>
+                                          </label>
                                         </div>
+
                                         {draft.missing_details.length > 0 && (
-                                          <div className="banner banner-warn" style={{ marginBottom: 8, padding: '8px 12px', fontSize: 12 }}>
+                                          <div className="banner banner-warn" style={{ marginBottom: 0, padding: '8px 12px', fontSize: 12 }}>
                                             <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
                                             <div>
                                               <strong>Missing Information (left out of exported resume):</strong>{' '}
@@ -1895,20 +2484,58 @@ export default function ProjectsView({
                                             </div>
                                           </div>
                                         )}
-                                        <div className="field">
-                                          <label className="label">Headline</label>
-                                          <input
-                                            className="input"
-                                            value={draft.headline}
-                                            onChange={(e) =>
-                                              updateDraftField(draft.employee_id, {
-                                                headline: e.target.value,
-                                              })
-                                            }
-                                          />
+
+                                        {draft.traceability_notes && draft.traceability_notes.length > 0 && (
+                                          <div className="banner banner-info" style={{ marginBottom: 0, padding: '8px 12px', fontSize: 11.5 }}>
+                                            <div>
+                                              <strong>Internal Traceability Check (never exported):</strong>{' '}
+                                              {draft.traceability_notes.join(' | ')}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        <div className="grid-3" style={{ gap: 8 }}>
+                                          <div className="field" style={{ margin: 0 }}>
+                                            <label className="label" style={{ fontSize: 11 }}>Proposed Role / Assignment Label</label>
+                                            <input
+                                              className="input"
+                                              value={draft.target_role_label}
+                                              onChange={(e) =>
+                                                updateDraftField(draft.employee_id, {
+                                                  target_role_label: e.target.value,
+                                                })
+                                              }
+                                            />
+                                          </div>
+                                          <div className="field" style={{ margin: 0 }}>
+                                            <label className="label" style={{ fontSize: 11 }}>Submission Header / Headline</label>
+                                            <input
+                                              className="input"
+                                              value={draft.headline}
+                                              onChange={(e) =>
+                                                updateDraftField(draft.employee_id, {
+                                                  headline: e.target.value,
+                                                  submission_header: e.target.value,
+                                                })
+                                              }
+                                            />
+                                          </div>
+                                          <div className="field" style={{ margin: 0 }}>
+                                            <label className="label" style={{ fontSize: 11 }}>Output Filename</label>
+                                            <input
+                                              className="input mono"
+                                              value={draft.filename}
+                                              onChange={(e) =>
+                                                updateDraftField(draft.employee_id, {
+                                                  filename: e.target.value,
+                                                })
+                                              }
+                                            />
+                                          </div>
                                         </div>
-                                        <div className="field" style={{ marginTop: 8 }}>
-                                          <label className="label">Resume Body (Markdown)</label>
+
+                                        <div className="field" style={{ margin: 0 }}>
+                                          <label className="label">CV Body (Client-Facing English Markdown)</label>
                                           <textarea
                                             className="textarea mono"
                                             style={{ minHeight: 200, fontSize: 12 }}
@@ -1916,6 +2543,7 @@ export default function ProjectsView({
                                             onChange={(e) =>
                                               updateDraftField(draft.employee_id, {
                                                 resume_markdown: e.target.value,
+                                                ready_to_generate: !draft.needs_review && Boolean(e.target.value.trim()),
                                               })
                                             }
                                           />
@@ -1932,7 +2560,8 @@ export default function ProjectsView({
                     </div>
                   </div>
                 </>
-              )}
+                );
+              })()}
 
               {/* Step 3: Batch Results & Downloads Table */}
               {batchStep === 'results' && latestBatchRun && (
@@ -1945,15 +2574,31 @@ export default function ProjectsView({
                     )}
                     <div>
                       <strong>
-                        Batch Completed: {latestBatchRun.succeeded_count} Succeeded ·{' '}
-                        {latestBatchRun.failed_count} Failed
+                        {latestBatchRun.mode === 'prompt' ? 'Prompt Mode ' : ''}Batch Completed:{' '}
+                        {latestBatchRun.succeeded_count} Succeeded ·{' '}
+                        {latestBatchRun.failed_count} Failed/Flagged
                       </strong>
                       <div style={{ fontSize: 12 }}>
-                        Each succeeded resume has been saved as a finalized version and is available in
+                        Each succeeded DB resume has been saved as a finalized version and is available in
                         both the project list ZIP and the employee&apos;s &ldquo;My Project Resumes&rdquo; hub.
                       </div>
                     </div>
                   </div>
+
+                  {latestBatchRun.needs_review_items && latestBatchRun.needs_review_items.length > 0 && (
+                    <div className="banner banner-warn" style={{ flexDirection: 'column', gap: 6, alignItems: 'stretch' }}>
+                      <strong>
+                        Internal Needs Review ({latestBatchRun.needs_review_items.length}) — Excluded from Client Delivery
+                      </strong>
+                      <ul style={{ margin: 0, paddingLeft: 20, fontSize: 12 }}>
+                        {latestBatchRun.needs_review_items.map((nr) => (
+                          <li key={nr.employee_id}>
+                            <strong className="mono">{nr.resource_id}</strong> ({nr.employee_name}): {nr.gap}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {latestBatchRun.succeeded_count > 0 && (
@@ -2001,7 +2646,7 @@ export default function ProjectsView({
                               <td>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
                                   <span className={`pill ${item.status === 'succeeded' ? 'pill-ok' : 'pill-danger'}`}>
-                                    {item.status === 'succeeded' ? `Succeeded (v${item.version})` : 'Failed'}
+                                    {item.status === 'succeeded' ? `Succeeded (v${item.version})` : 'Flagged / Failed'}
                                   </span>
                                   {item.error && (
                                     <span style={{ fontSize: 11.5, color: 'var(--danger)' }}>
@@ -2043,7 +2688,7 @@ export default function ProjectsView({
                                         <Download size={13} /> Download PDF
                                       </a>
                                     </>
-                                  ) : (
+                                  ) : !item.employee_id.startsWith('adhoc-') ? (
                                     <button
                                       type="button"
                                       className="btn btn-secondary btn-sm"
@@ -2051,6 +2696,10 @@ export default function ProjectsView({
                                     >
                                       Fix Profile
                                     </button>
+                                  ) : (
+                                    <span style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                                      Pasted Record
+                                    </span>
                                   )}
                                 </div>
                               </td>
@@ -2065,10 +2714,13 @@ export default function ProjectsView({
             </div>
 
             <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
-              {batchStep === 'select' && (
+              {batchStep === 'select' && (() => {
+                const targetCount = batchMode === 'prompt' ? selectedEmpIds.length + parsedAdhocCount : selectedEmpIds.length;
+                const canRun = batchMode === 'prompt' ? targetCount > 0 && Boolean(promptText.trim()) : targetCount > 0;
+                return (
                 <>
                   <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-                    {selectedEmpIds.length} employee(s) selected for {activeProject.name}
+                    {targetCount} resource(s) ready for {batchMode === 'prompt' ? (promptAssignmentLabel.trim() || activeProject.name) : activeProject.name}
                   </span>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
@@ -2081,31 +2733,59 @@ export default function ProjectsView({
                     <button
                       type="button"
                       className="btn btn-primary"
-                      disabled={buildingPreview || selectedEmpIds.length === 0}
+                      disabled={buildingPreview || !canRun}
                       onClick={() => runPreview()}
                     >
                       {buildingPreview ? (
                         <>
-                          <RefreshCw size={14} className="spin" /> Building Previews...
+                          <RefreshCw size={14} className="spin" />{' '}
+                          {batchMode === 'prompt' ? 'Generating Drafts…' : 'Building Previews...'}
                         </>
                       ) : (
-                        <>Preview Selected ({selectedEmpIds.length}) →</>
+                        <>
+                          {batchMode === 'prompt'
+                            ? `Generate Prompt Drafts (${targetCount}) →`
+                            : `Preview Selected (${targetCount}) →`}
+                        </>
                       )}
                     </button>
                   </div>
                 </>
-              )}
+                );
+              })()}
 
-              {batchStep === 'preview' && (
+              {batchStep === 'preview' && (() => {
+                const eligibleDbCount = previews.filter(
+                  (d) => !d.needs_review && !d.is_adhoc && d.ready_to_generate && Boolean(d.resume_markdown.trim())
+                ).length;
+                const eligibleTotalCount = previews.filter(
+                  (d) => !d.needs_review && d.ready_to_generate && Boolean(d.resume_markdown.trim())
+                ).length;
+                const hasDbTargets = previews.some((d) => !d.is_adhoc);
+
+                return (
                 <>
                   <button
                     type="button"
                     className="btn btn-secondary"
                     onClick={() => setBatchStep('select')}
                   >
-                    ← Back to Employee Selection
+                    ← Back to Selection
                   </button>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {(batchMode === 'prompt' || previews.some((d) => Boolean(d.prompt_mode))) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={downloadingDraftZip || eligibleTotalCount === 0}
+                        onClick={handleDownloadInstantZip}
+                      >
+                        <Archive size={13} />{' '}
+                        {downloadingDraftZip
+                          ? 'Zipping…'
+                          : `Download Eligible ZIP (${eligibleTotalCount})`}
+                      </button>
+                    )}
                     {(randomizeDesign || randomizeExperience) && (
                       <button
                         type="button"
@@ -2120,25 +2800,29 @@ export default function ProjectsView({
                         <Shuffle size={13} /> Re-roll Randomization
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={generatingBatch}
-                      onClick={handleGenerateBatch}
-                    >
-                      {generatingBatch ? (
-                        <>
-                          <RefreshCw size={14} className="spin" /> Generating PDFs...
-                        </>
-                      ) : (
-                        <>
-                          <FileText size={14} /> Finalize &amp; Generate {previews.length} Resume(s)
-                        </>
-                      )}
-                    </button>
+                    {hasDbTargets && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={generatingBatch}
+                        onClick={handleGenerateBatch}
+                      >
+                        {generatingBatch ? (
+                          <>
+                            <RefreshCw size={14} className="spin" /> Generating PDFs...
+                          </>
+                        ) : (
+                          <>
+                            <FileText size={14} /> Finalize &amp; Save{' '}
+                            {eligibleDbCount > 0 ? `${eligibleDbCount} DB PDF(s)` : 'Batch Log'}
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
                 </>
-              )}
+                );
+              })()}
 
               {batchStep === 'results' && latestBatchRun && (
                 <>

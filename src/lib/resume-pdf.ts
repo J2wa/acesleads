@@ -14,6 +14,8 @@ export interface ResumePdfExportPayload {
   resumeMarkdown: string;
   designTemplate?: ResumeDesignTemplate;
   customFilename?: string;
+  submissionHeader?: string;
+  compactOnePage?: boolean;
   footerNote?: string;
 }
 
@@ -172,12 +174,14 @@ class ResumePdfDoc {
   private readonly pageWidth = 612; // US Letter 8.5 in
   private readonly pageHeight = 792; // US Letter 11 in
   private readonly marginX: number;
-  private readonly bottomMargin = 54;
+  private readonly bottomMargin: number;
   private readonly fullName: string;
   private readonly headline: string;
   private readonly targetRoleLabel: string;
   private readonly contactLine: string;
   private readonly projectLabel: string;
+  private readonly submissionHeader: string;
+  private readonly compactOnePage: boolean;
   private readonly footerNote: string;
   private readonly template: ResumeDesignTemplate;
   private readonly theme: ThemeColors;
@@ -193,6 +197,8 @@ class ResumePdfDoc {
     targetRoleLabel: string;
     contactLine: string;
     projectLabel: string;
+    submissionHeader?: string;
+    compactOnePage?: boolean;
     footerNote: string;
     template: ResumeDesignTemplate;
   }) {
@@ -201,14 +207,17 @@ class ResumePdfDoc {
     this.targetRoleLabel = payload.targetRoleLabel;
     this.contactLine = payload.contactLine;
     this.projectLabel = payload.projectLabel;
+    this.submissionHeader = (payload.submissionHeader || '').trim();
+    this.compactOnePage = Boolean(payload.compactOnePage);
     this.footerNote = payload.footerNote;
     this.template = payload.template;
     this.theme = PDF_THEMES[payload.template] || PDF_THEMES.cobalt_executive;
     this.bodyFont = this.theme.serif ? '/F3' : '/F1';
     this.boldFont = this.theme.serif ? '/F4' : '/F2';
-    this.marginX = this.theme.leftSidebar ? 58 : this.theme.compact ? 42 : 48;
-    this.bodyLineHeight = this.theme.compact ? 12.2 : 13.5;
-    this.wrapWidth = this.theme.compact ? 98 : this.theme.leftSidebar ? 86 : 90;
+    this.marginX = this.theme.leftSidebar ? 58 : this.theme.compact || this.compactOnePage ? 42 : 48;
+    this.bottomMargin = this.compactOnePage ? 42 : 54;
+    this.bodyLineHeight = this.compactOnePage ? 11.4 : this.theme.compact ? 12.2 : 13.5;
+    this.wrapWidth = this.compactOnePage ? 96 : this.theme.compact ? 98 : this.theme.leftSidebar ? 86 : 90;
     this.startNewPage(true);
   }
 
@@ -382,8 +391,8 @@ class ResumePdfDoc {
   }
 
   addSectionHeading(title: string) {
-    this.ensureSpace(32);
-    this.cursorY -= this.theme.compact ? 6 : 8;
+    this.ensureSpace(this.compactOnePage ? 26 : 32);
+    this.cursorY -= this.compactOnePage ? 4 : this.theme.compact ? 6 : 8;
     if (this.template === 'cobalt_executive' || this.template === 'emerald_modern') {
       this.currentPage.push(this.theme.accentBar);
       this.currentPage.push(`${this.marginX} ${this.cursorY - 2} 3 12 re f`);
@@ -394,28 +403,28 @@ class ResumePdfDoc {
         : this.marginX;
     this.currentPage.push(this.theme.sectionText);
     this.currentPage.push(
-      `BT ${this.boldFont} ${this.theme.compact ? 10.5 : 11} Tf ${textX} ${this.cursorY} Td (${pdfEscape(title.toUpperCase())}) Tj ET`
+      `BT ${this.boldFont} ${this.theme.compact || this.compactOnePage ? 10 : 11} Tf ${textX} ${this.cursorY} Td (${pdfEscape(title.toUpperCase())}) Tj ET`
     );
-    this.cursorY -= 7;
+    this.cursorY -= this.compactOnePage ? 5.5 : 7;
     this.currentPage.push(`${this.theme.ruleStroke} 0.6 w`);
     this.currentPage.push(
       `${this.marginX} ${this.cursorY} m ${this.pageWidth - this.marginX} ${this.cursorY} l S`
     );
-    this.cursorY -= this.theme.compact ? 12 : 14;
+    this.cursorY -= this.compactOnePage ? 10.5 : this.theme.compact ? 12 : 14;
   }
 
   addRoleSubheading(title: string) {
     const lines = wrapText(stripInlineMarkdown(title), 78);
-    this.ensureSpace(lines.length * 14 + 6);
-    this.cursorY -= 4;
+    this.ensureSpace(lines.length * (this.compactOnePage ? 12 : 14) + 5);
+    this.cursorY -= this.compactOnePage ? 2 : 4;
     for (const line of lines) {
       this.currentPage.push(this.theme.sectionText);
       this.currentPage.push(
-        `BT ${this.boldFont} 10 Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
+        `BT ${this.boldFont} ${this.compactOnePage ? 9.5 : 10} Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
       );
-      this.cursorY -= 13.5;
+      this.cursorY -= this.compactOnePage ? 12 : 13.5;
     }
-    this.cursorY -= 2;
+    this.cursorY -= this.compactOnePage ? 1 : 2;
   }
 
   addBullet(text: string) {
@@ -428,11 +437,11 @@ class ResumePdfDoc {
       this.currentPage.push(this.theme.bodyText);
       const prefix = i === 0 ? '* ' : '  ';
       this.currentPage.push(
-        `BT ${this.bodyFont} ${this.theme.compact ? 9.1 : 9.5} Tf ${this.marginX + 8} ${this.cursorY} Td (${pdfEscape(prefix + lines[i])}) Tj ET`
+        `BT ${this.bodyFont} ${this.compactOnePage || this.theme.compact ? 9.0 : 9.5} Tf ${this.marginX + 8} ${this.cursorY} Td (${pdfEscape(prefix + lines[i])}) Tj ET`
       );
       this.cursorY -= lineHeight;
     }
-    this.cursorY -= 2;
+    this.cursorY -= this.compactOnePage ? 1.2 : 2;
   }
 
   addParagraph(text: string, bold = false) {
@@ -443,21 +452,21 @@ class ResumePdfDoc {
     const font = bold ? this.boldFont : this.bodyFont;
     for (const line of lines) {
       if (!line) {
-        this.cursorY -= 6;
+        this.cursorY -= this.compactOnePage ? 4 : 6;
         continue;
       }
       this.ensureSpace(lineHeight + 2);
       this.currentPage.push(this.theme.bodyText);
       this.currentPage.push(
-        `BT ${font} ${this.theme.compact ? 9.1 : 9.5} Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
+        `BT ${font} ${this.compactOnePage || this.theme.compact ? 9.0 : 9.5} Tf ${this.marginX} ${this.cursorY} Td (${pdfEscape(line)}) Tj ET`
       );
       this.cursorY -= lineHeight;
     }
-    this.cursorY -= 3.5;
+    this.cursorY -= this.compactOnePage ? 2 : 3.5;
   }
 
   addSpacer(px = 6) {
-    this.cursorY -= px;
+    this.cursorY -= this.compactOnePage ? Math.min(px, 2.5) : px;
   }
 
   buildBytes(): Uint8Array {
@@ -467,13 +476,16 @@ class ResumePdfDoc {
       ops.push(`${this.theme.ruleStroke} 0.5 w`);
       ops.push(`${this.marginX} 38 m ${this.pageWidth - this.marginX} 38 l S`);
       ops.push(this.theme.mutedText);
-      const footerLeft =
-        this.footerNote ||
-        (this.projectLabel
-          ? `ACES Intelligence  |  ${this.projectLabel}`
-          : 'ACES Intelligence  |  Specialist Profile');
+      const defaultFooter =
+        this.submissionHeader && this.projectLabel
+          ? `${this.submissionHeader}  |  ${this.projectLabel}`
+          : this.submissionHeader ||
+            (this.projectLabel
+              ? `ACES Intelligence  |  ${this.projectLabel}`
+              : 'ACES Intelligence  |  Specialist Profile');
+      const footerLeft = this.footerNote || defaultFooter;
       ops.push(
-        `BT ${this.bodyFont} 8 Tf ${this.marginX} 24 Td (${pdfEscape(footerLeft.slice(0, 78))}) Tj ET`
+        `BT ${this.bodyFont} 8 Tf ${this.marginX} 24 Td (${pdfEscape(footerLeft.slice(0, 82))}) Tj ET`
       );
       ops.push(
         `BT ${this.bodyFont} 8 Tf ${this.pageWidth - 96} 24 Td (Page ${i + 1} of ${totalPages}) Tj ET`
@@ -537,12 +549,22 @@ export function buildResumePdfBytes(payload: ResumePdfExportPayload): Uint8Array
     .map((x) => (x || '').trim())
     .filter(Boolean);
 
+  const subHeader = (payload.submissionHeader || '').trim();
+  const baseHeadline = (payload.headline || payload.domain || '').trim();
+  const resolvedHeadline = subHeader
+    ? baseHeadline && baseHeadline.toLowerCase() !== subHeader.toLowerCase()
+      ? `${subHeader}  |  ${baseHeadline}`
+      : subHeader
+    : baseHeadline;
+
   const doc = new ResumePdfDoc({
     fullName: payload.fullName,
-    headline: payload.headline || payload.domain || '',
+    headline: resolvedHeadline,
     targetRoleLabel: (payload.targetRoleLabel || '').trim(),
     contactLine: contactParts.join('  |  '),
     projectLabel: payload.projectLabel || '',
+    submissionHeader: subHeader,
+    compactOnePage: Boolean(payload.compactOnePage),
     footerNote: payload.footerNote || '',
     template: payload.designTemplate || 'cobalt_executive',
   });
@@ -769,7 +791,16 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
   </div>
   <div class="banner">
     <h1>${escapeHtml(payload.fullName)}</h1>
-    ${payload.headline ? `<div class="headline">${escapeHtml(payload.headline)}</div>` : ''}
+    ${(() => {
+      const sub = (payload.submissionHeader || '').trim();
+      const head = (payload.headline || '').trim();
+      const line = sub
+        ? head && head.toLowerCase() !== sub.toLowerCase()
+          ? `${sub}  ·  ${head}`
+          : sub
+        : head;
+      return line ? `<div class="headline">${escapeHtml(line)}</div>` : '';
+    })()}
     ${payload.targetRoleLabel ? `<div class="target-role">${escapeHtml(payload.targetRoleLabel)}</div>` : ''}
     ${contactBits.length > 0 ? `<div class="contact">${escapeHtml(contactBits.join('  ·  '))}</div>` : ''}
   </div>
