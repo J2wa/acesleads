@@ -73,6 +73,7 @@ interface ProjectsViewProps {
   onUpdateProject: (id: string, patch: Record<string, unknown>) => Promise<ResumeProject>;
   onDeleteProject: (id: string) => Promise<void>;
   onOpenEmployee: (employeeId: string) => void;
+  onCreateTeamCv?: (projectId: string) => void;
   onRefreshWorkspace: () => Promise<void>;
   onToast: (msg: string, isError?: boolean) => void;
 }
@@ -112,6 +113,7 @@ export default function ProjectsView({
   onUpdateProject,
   onDeleteProject,
   onOpenEmployee,
+  onCreateTeamCv,
   onRefreshWorkspace,
   onToast,
 }: ProjectsViewProps) {
@@ -997,6 +999,15 @@ export default function ProjectsView({
                     >
                       <Sparkles size={14} /> Prompt Mode
                     </button>
+                    {onCreateTeamCv && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onCreateTeamCv(activeProject.id)}
+                      >
+                        <Users size={14} /> Team CV
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"

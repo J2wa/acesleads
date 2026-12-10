@@ -28,6 +28,7 @@ export default async function HomePage() {
     resumeProjects,
     allProjectResumes,
     allBatchRuns,
+    allTeamCvs,
     templates,
     discoveryAlerts,
     discoveryMatches,
@@ -47,6 +48,7 @@ export default async function HomePage() {
     db.listResumeProjects(),
     db.listProjectResumes(),
     db.listResumeBatchRuns(),
+    db.listTeamCvs(),
     db.listTemplates(),
     db.listDiscoveryAlerts(),
     db.listDiscoveryMatches(),
@@ -70,6 +72,7 @@ export default async function HomePage() {
         )
       : [];
   const resumeBatchRuns = isPrivileged ? allBatchRuns : [];
+  const teamCvs = isPrivileged ? allTeamCvs : [];
 
   const initialData: WorkspacePayload = {
     currentUser: user,
@@ -88,6 +91,7 @@ export default async function HomePage() {
     resumeProjects,
     projectResumes,
     resumeBatchRuns,
+    teamCvs,
     templates,
     discoveryAlerts,
     discoveryMatches,

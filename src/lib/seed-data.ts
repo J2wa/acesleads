@@ -16,6 +16,7 @@ import type {
   ProjectResumeRecord,
   ResumeBatchRun,
   ResumeProject,
+  TeamCvRecord,
   TeamMember,
   WorkspaceSettings,
 } from './types';
@@ -35,6 +36,7 @@ export interface LocalDbSchema {
   resume_projects?: ResumeProject[];
   project_resumes?: ProjectResumeRecord[];
   resume_batch_runs?: ResumeBatchRun[];
+  team_cvs?: TeamCvRecord[];
   discovery_alerts: DiscoveryAlert[];
   discovery_matches: DiscoveryMatch[];
   csv_imports: CsvImportRecord[];

@@ -289,6 +289,7 @@ export interface WorkspacePayload {
   resumeProjects: ResumeProject[];
   projectResumes: ProjectResumeRecord[];
   resumeBatchRuns: ResumeBatchRun[];
+  teamCvs?: TeamCvRecord[];
   templates: OutreachTemplate[];
   discoveryAlerts: DiscoveryAlert[];
   discoveryMatches: DiscoveryMatch[];
@@ -1306,6 +1307,78 @@ export interface AcesCompanyProfile {
   updated_at: string;
 }
 
+export type TeamCvFormat = 'executive_pod' | 'full_dossier' | 'blind_roster';
 
+export type TeamCvPodRole =
+  | 'Project Lead'
+  | 'QA Adjudicator'
+  | 'Senior Specialist'
+  | 'Core Specialist'
+  | 'Backup / Surge';
 
+export interface TeamCvMemberEntry {
+  member_key: string;
+  source: 'employee' | 'team_member';
+  employee_id?: string;
+  team_member_id?: string;
+  resource_code: string;
+  display_name: string;
+  pod_role: TeamCvPodRole;
+  proposed_title: string;
+  allocation?: string;
+  bio_summary: string;
+  languages: EmployeeLanguage[];
+  skills: string[];
+  tools: string[];
+  credentials: string;
+  education_summary: string;
+  selected_highlights: Array<{
+    role_title: string;
+    company_name: string;
+    date_range: string;
+    bullets: string[];
+  }>;
+  visible_contact: ProjectResumeVisibleContact;
+}
 
+export interface TeamCvCoverageSummary {
+  total_members: number;
+  lead_count: number;
+  specialist_count: number;
+  language_coverage: Array<{
+    language: string;
+    member_count: number;
+    highest_proficiency: string;
+  }>;
+  top_skills: string[];
+  top_tools: string[];
+  coverage_gaps: string[];
+}
+
+export interface TeamCvRecord {
+  id: string;
+  title: string;
+  project_id?: string | null;
+  project_name: string;
+  client_company_id?: string | null;
+  client_name?: string;
+  submission_header: string;
+  format: TeamCvFormat;
+  design_template: ResumeDesignTemplate;
+  anonymized: boolean;
+  include_aces_overview: boolean;
+  include_qa_methodology: boolean;
+  include_contact_details: boolean;
+  custom_prompt: string;
+  executive_summary: string;
+  delivery_approach: string;
+  team_cv_markdown: string;
+  members: TeamCvMemberEntry[];
+  coverage_summary: TeamCvCoverageSummary;
+  filename: string;
+  version: number;
+  generated_by?: string | null;
+  generated_by_name?: string;
+  created_at: string;
+  updated_at: string;
+}

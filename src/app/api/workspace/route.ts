@@ -24,6 +24,7 @@ export async function GET() {
       resumeProjects,
       allProjectResumes,
       allBatchRuns,
+      allTeamCvs,
       templates,
       discoveryAlerts,
       discoveryMatches,
@@ -43,6 +44,7 @@ export async function GET() {
       db.listResumeProjects(),
       db.listProjectResumes(),
       db.listResumeBatchRuns(),
+      db.listTeamCvs(),
       db.listTemplates(),
       db.listDiscoveryAlerts(),
       db.listDiscoveryMatches(),
@@ -66,6 +68,7 @@ export async function GET() {
           )
         : [];
     const resumeBatchRuns = isPrivileged ? allBatchRuns : [];
+    const teamCvs = isPrivileged ? allTeamCvs : [];
 
     const payload: WorkspacePayload = {
       currentUser: user,
@@ -84,6 +87,7 @@ export async function GET() {
       resumeProjects,
       projectResumes,
       resumeBatchRuns,
+      teamCvs,
       templates,
       discoveryAlerts,
       discoveryMatches,

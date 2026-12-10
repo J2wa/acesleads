@@ -78,6 +78,7 @@ import PartnersView from './PartnersView';
 import PipelineView from './PipelineView';
 import ProjectsView from './ProjectsView';
 import SettingsView from './SettingsView';
+import TeamCvView from './TeamCvView';
 import TemplatesView from './TemplatesView';
 
 type NavTab =
@@ -92,6 +93,7 @@ type NavTab =
   | 'partners'
   | 'employees'
   | 'projects'
+  | 'team-cv'
   | 'my-resumes'
   | 'aces-profile'
   | 'discovery'
@@ -110,6 +112,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   partners: 'Partners & Contracts',
   employees: 'Employees & Talent Bench',
   projects: 'Projects & Batch Resumes',
+  'team-cv': 'Team / Project CV Creator',
   'my-resumes': 'My Project Resumes',
   'aces-profile': 'ACES Company Profile & AI Docs',
   discovery: 'AI Lead Hunter & Discovery',
@@ -126,6 +129,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
   const [drawerCompanyId, setDrawerCompanyId] = useState<string | null>(null);
   const [drawerEmployeeId, setDrawerEmployeeId] = useState<string | null>(null);
   const [employeeDrawerTab, setEmployeeDrawerTab] = useState<EmployeeDrawerTab>('profile');
+  const [teamCvInitialProjectId, setTeamCvInitialProjectId] = useState<string | undefined>(undefined);
   const [profileCompanyId, setProfileCompanyId] = useState<string>(
     initialData.companies[0]?.id || ''
   );
@@ -611,18 +615,36 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           </button>
 
           {isAdminOrManager && (
-            <button
-              type="button"
-              className={`nav-item ${activeTab === 'projects' ? 'active' : ''}`}
-              onClick={() => navTo('projects')}
-            >
-              <span className="nav-item-left">
-                <FolderKanban size={16} /> Projects &amp; Resumes
-              </span>
-              <span className="nav-count" title="ACES staffing & batch resume projects">
-                {(data.resumeProjects || []).length}
-              </span>
-            </button>
+            <>
+              <button
+                type="button"
+                className={`nav-item ${activeTab === 'projects' ? 'active' : ''}`}
+                onClick={() => navTo('projects')}
+              >
+                <span className="nav-item-left">
+                  <FolderKanban size={16} /> Projects &amp; Resumes
+                </span>
+                <span className="nav-count" title="ACES staffing & batch resume projects">
+                  {(data.resumeProjects || []).length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`nav-item ${activeTab === 'team-cv' ? 'active' : ''}`}
+                onClick={() => {
+                  setTeamCvInitialProjectId(undefined);
+                  navTo('team-cv');
+                }}
+              >
+                <span className="nav-item-left">
+                  <Users size={16} /> Team / Project CV
+                </span>
+                <span className="nav-count" title="Saved ACES Team / Project CV packets">
+                  {(data.teamCvs || []).length}
+                </span>
+              </button>
+            </>
           )}
 
           <button
@@ -1246,7 +1268,28 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
                 await apiMutate(`/api/projects/${id}`, 'DELETE');
               }}
               onOpenEmployee={(empId) => openEmployeeDrawer(empId, 'profile')}
+              onCreateTeamCv={(projId) => {
+                setTeamCvInitialProjectId(projId);
+                navTo('team-cv');
+              }}
               onRefreshWorkspace={refreshWorkspace}
+              onToast={showToast}
+            />
+          )}
+
+          {activeTab === 'team-cv' && isAdminOrManager && (
+            <TeamCvView
+              key={teamCvInitialProjectId || 'default-team-cv'}
+              teamCvs={data.teamCvs || []}
+              projects={data.resumeProjects || []}
+              employees={data.employees || []}
+              team={data.team || []}
+              companies={data.companies}
+              acesProfile={data.acesProfile}
+              hasGeminiKey={data.settings.has_gemini_key}
+              initialProjectId={teamCvInitialProjectId}
+              onRefreshWorkspace={refreshWorkspace}
+              onOpenEmployee={(empId) => openEmployeeDrawer(empId, 'profile')}
               onToast={showToast}
             />
           )}

@@ -58,6 +58,7 @@ import type {
   SavedAcesDocument,
   SavedOutreachDraftIntel,
   TailoredResumeVersion,
+  TeamCvRecord,
   TeamMember,
   WorkspaceSettings,
 } from './types';
@@ -1541,6 +1542,7 @@ export const db = {
       '__aces_projects_seeded__',
       '__aces_project_resume__',
       '__aces_resume_batch_run__',
+      '__aces_team_cv__',
     ];
     const sb = getSupabaseAdmin();
     if (sb) {
@@ -2859,6 +2861,133 @@ export const db = {
     store.resume_batch_runs = list;
     writeLocalDb(store);
     return next;
+  },
+
+  // ---------------- TEAM / ACES PROJECT CV PACKETS ----------------
+  async listTeamCvs(): Promise<TeamCvRecord[]> {
+    const sb = getSupabaseAdmin();
+    let rows: TeamCvRecord[] = [];
+    if (sb) {
+      const fb = await sb
+        .from('csv_imports')
+        .select('*')
+        .eq('filename', '__aces_team_cv__')
+        .order('created_at', { ascending: false });
+      if (fb.error) throw new Error(fb.error.message);
+      rows = (fb.data || [])
+        .map((r) => {
+          const row = r as { id: string; created_at: string; summary?: Partial<TeamCvRecord> };
+          const d = row.summary;
+          if (!d || !d.title) return null;
+          return {
+            ...(d as TeamCvRecord),
+            id: row.id,
+            created_at: d.created_at || row.created_at || new Date().toISOString(),
+            updated_at: d.updated_at || d.created_at || row.created_at || new Date().toISOString(),
+          };
+        })
+        .filter((x): x is TeamCvRecord => Boolean(x));
+    } else {
+      rows = [...(readLocalDb().team_cvs || [])];
+    }
+    rows.sort((a, b) => (b.updated_at || b.created_at).localeCompare(a.updated_at || a.created_at));
+    return rows;
+  },
+
+  async findTeamCvById(id: string): Promise<TeamCvRecord | null> {
+    const all = await this.listTeamCvs();
+    return all.find((t) => t.id === id) || null;
+  },
+
+  async createTeamCv(
+    input: Omit<TeamCvRecord, 'id' | 'created_at' | 'updated_at'>
+  ): Promise<TeamCvRecord> {
+    const now = new Date().toISOString();
+    const recordWithoutId: Omit<TeamCvRecord, 'id'> = {
+      ...input,
+      created_at: now,
+      updated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const sbSafeGenBy = toUuidOrNull(recordWithoutId.generated_by);
+      const sbPayload = { ...recordWithoutId, generated_by: sbSafeGenBy };
+      const fb = await sb
+        .from('csv_imports')
+        .insert({
+          filename: '__aces_team_cv__',
+          imported_by: sbSafeGenBy,
+          total_rows: sbPayload.members?.length || 0,
+          created_count: sbPayload.version || 1,
+          duplicate_count: 0,
+          error_count: 0,
+          summary: sbPayload,
+        })
+        .select('id')
+        .single();
+      if (fb.error) throw new Error(fb.error.message);
+      return { ...sbPayload, id: (fb.data as { id: string }).id };
+    }
+
+    const store = readLocalDb();
+    const created: TeamCvRecord = { ...recordWithoutId, id: genId() };
+    store.team_cvs = [created, ...(store.team_cvs || [])];
+    writeLocalDb(store);
+    return created;
+  },
+
+  async updateTeamCv(id: string, patch: Partial<TeamCvRecord>): Promise<TeamCvRecord> {
+    const existing = await this.findTeamCvById(id);
+    if (!existing) throw new Error('Team CV packet not found.');
+    const now = new Date().toISOString();
+    const next: TeamCvRecord = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      created_at: existing.created_at,
+      updated_at: now,
+    };
+
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb
+        .from('csv_imports')
+        .update({
+          total_rows: next.members?.length || 0,
+          created_count: next.version || 1,
+          summary: next,
+        })
+        .eq('id', id)
+        .eq('filename', '__aces_team_cv__');
+      if (error) throw new Error(error.message);
+      return next;
+    }
+
+    const store = readLocalDb();
+    const list = store.team_cvs || [];
+    const idx = list.findIndex((t) => t.id === id);
+    if (idx < 0) throw new Error('Team CV packet not found.');
+    list[idx] = next;
+    store.team_cvs = list;
+    writeLocalDb(store);
+    return next;
+  },
+
+  async deleteTeamCv(id: string): Promise<void> {
+    const sb = getSupabaseAdmin();
+    if (sb) {
+      const { error } = await sb
+        .from('csv_imports')
+        .delete()
+        .eq('id', id)
+        .eq('filename', '__aces_team_cv__');
+      if (error) throw new Error(error.message);
+      return;
+    }
+    const store = readLocalDb();
+    store.team_cvs = (store.team_cvs || []).filter((t) => t.id !== id);
+    writeLocalDb(store);
   },
 
   // ---------------- ACES OWN COMPANY PROFILE & KNOWLEDGE BASE ----------------
