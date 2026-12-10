@@ -69,6 +69,15 @@ function genId(): string {
   return crypto.randomUUID();
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function toUuidOrNull(value?: string | null): string | null {
+  const trimmed = (value || '').trim();
+  return UUID_RE.test(trimmed) ? trimmed : null;
+}
+
+let seedingProjectsPromise: Promise<ResumeProject[]> | null = null;
+
 const DEFAULT_CONTACT_VISIBILITY: ResumeContactVisibility = {
   show_email: true,
   show_phone: false,
@@ -1882,7 +1891,14 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
-      const primary = await sb.from('employees').insert(normalized).select('*').single();
+      const sbSafeCreatedBy = toUuidOrNull(normalized.created_by);
+      const sbSafeTeamMemberId = toUuidOrNull(normalized.team_member_id);
+      const sbPayload = {
+        ...normalized,
+        team_member_id: sbSafeTeamMemberId,
+        created_by: sbSafeCreatedBy,
+      };
+      const primary = await sb.from('employees').insert(sbPayload).select('*').single();
       if (!primary.error) {
         return hydrateEmployeeRecord(primary.data as Partial<EmployeeRecord> & { id: string });
       }
@@ -1908,7 +1924,7 @@ export const db = {
           resume_url: normalized.resume_url,
           tailored_resumes: normalized.tailored_resumes,
           notes: normalized.notes,
-          created_by: normalized.created_by,
+          created_by: sbSafeCreatedBy,
         };
         const retry = await sb.from('employees').insert(basePayload).select('*').single();
         if (!retry.error && retry.data) {
@@ -1916,7 +1932,7 @@ export const db = {
           const extPayload = {
             employee_id: empId,
             preferred_resume_name: normalized.preferred_resume_name,
-            team_member_id: normalized.team_member_id,
+            team_member_id: sbSafeTeamMemberId,
             contact_visibility: normalized.contact_visibility,
             work_experiences: normalized.work_experiences,
             education: normalized.education,
@@ -1927,7 +1943,7 @@ export const db = {
           };
           await sb.from('csv_imports').insert({
             filename: '__aces_employee_profile_ext__',
-            imported_by: normalized.created_by || null,
+            imported_by: sbSafeCreatedBy,
             total_rows: 1,
             created_count: 1,
             duplicate_count: 0,
@@ -1939,7 +1955,7 @@ export const db = {
       }
 
       const summaryPayload = {
-        ...normalized,
+        ...sbPayload,
         created_at: now,
         updated_at: now,
       };
@@ -1947,7 +1963,7 @@ export const db = {
         .from('csv_imports')
         .insert({
           filename: '__aces_employee_record__',
-          imported_by: normalized.created_by || null,
+          imported_by: sbSafeCreatedBy,
           total_rows: normalized.tailored_resumes.length,
           created_count: 1,
           duplicate_count: 0,
@@ -2033,6 +2049,9 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
+      if (cleanPatch.team_member_id !== undefined) {
+        cleanPatch.team_member_id = toUuidOrNull(cleanPatch.team_member_id);
+      }
       const primary = await sb
         .from('employees')
         .update(cleanPatch)
@@ -2332,26 +2351,47 @@ export const db = {
           .limit(1)
           .maybeSingle();
         if (!seedMark) {
-          const defaults = createDefaultResumeProjects();
-          const created: ResumeProject[] = [];
-          for (const d of defaults) {
-            created.push(
-              await this.createResumeProject({
-                ...d,
-                assigned_employee_ids: [],
-              })
-            );
+          if (!seedingProjectsPromise) {
+            seedingProjectsPromise = (async () => {
+              const { data: recheck } = await sb
+                .from('csv_imports')
+                .select('id')
+                .eq('filename', '__aces_projects_seeded__')
+                .limit(1)
+                .maybeSingle();
+              if (recheck) return [];
+
+              const defaults = createDefaultResumeProjects();
+              const created: ResumeProject[] = [];
+              for (const d of defaults) {
+                created.push(
+                  await this.createResumeProject({
+                    ...d,
+                    created_by: null,
+                    assigned_employee_ids: [],
+                  })
+                );
+              }
+              await sb.from('csv_imports').insert({
+                filename: '__aces_projects_seeded__',
+                imported_by: null,
+                total_rows: created.length,
+                created_count: created.length,
+                duplicate_count: 0,
+                error_count: 0,
+                summary: { seeded_at: new Date().toISOString() },
+              });
+              return created;
+            })().finally(() => {
+              seedingProjectsPromise = null;
+            });
           }
-          await sb.from('csv_imports').insert({
-            filename: '__aces_projects_seeded__',
-            imported_by: null,
-            total_rows: created.length,
-            created_count: created.length,
-            duplicate_count: 0,
-            error_count: 0,
-            summary: { seeded_at: new Date().toISOString() },
-          });
-          return created;
+          try {
+            const seeded = await seedingProjectsPromise;
+            if (seeded.length > 0) return seeded;
+          } catch (seedErr) {
+            console.error('Resume project auto-seeding warning:', seedErr);
+          }
         }
       }
       return rows;
@@ -2405,37 +2445,39 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
+      const sbSafeCreatedBy = toUuidOrNull(normalized.created_by);
+      const sbNormalized = { ...normalized, created_by: sbSafeCreatedBy };
       const primary = await sb
         .from('resume_projects')
         .insert({
-          name: normalized.name,
-          project_category: normalized.project_category,
-          status: normalized.status,
-          data: normalized,
-          created_by: normalized.created_by,
+          name: sbNormalized.name,
+          project_category: sbNormalized.project_category,
+          status: sbNormalized.status,
+          data: sbNormalized,
+          created_by: sbSafeCreatedBy,
           created_at: now,
           updated_at: now,
         })
         .select('id')
         .single();
       if (!primary.error && primary.data) {
-        return { ...normalized, id: (primary.data as { id: string }).id };
+        return { ...sbNormalized, id: (primary.data as { id: string }).id };
       }
       const fallback = await sb
         .from('csv_imports')
         .insert({
           filename: '__aces_resume_project__',
-          imported_by: normalized.created_by || null,
-          total_rows: normalized.assigned_employee_ids.length,
+          imported_by: sbSafeCreatedBy,
+          total_rows: sbNormalized.assigned_employee_ids.length,
           created_count: 1,
           duplicate_count: 0,
           error_count: 0,
-          summary: normalized,
+          summary: sbNormalized,
         })
         .select('id')
         .single();
       if (fallback.error) throw new Error(fallback.error.message);
-      return { ...normalized, id: (fallback.data as { id: string }).id };
+      return { ...sbNormalized, id: (fallback.data as { id: string }).id };
     }
 
     const store = readLocalDb();
@@ -2625,38 +2667,40 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
+      const sbSafeGeneratedBy = toUuidOrNull(recordWithoutId.generated_by);
+      const sbRecord = { ...recordWithoutId, generated_by: sbSafeGeneratedBy };
       const primary = await sb
         .from('project_resumes')
         .insert({
-          project_id: recordWithoutId.project_id,
-          employee_id: recordWithoutId.employee_id,
-          version: recordWithoutId.version,
+          project_id: sbRecord.project_id,
+          employee_id: sbRecord.employee_id,
+          version: sbRecord.version,
           status: 'finalized',
-          data: recordWithoutId,
-          generated_by: recordWithoutId.generated_by ?? null,
+          data: sbRecord,
+          generated_by: sbSafeGeneratedBy,
           generated_at: now,
         })
         .select('id')
         .single();
       if (!primary.error && primary.data) {
-        return { ...recordWithoutId, id: (primary.data as { id: string }).id };
+        return { ...sbRecord, id: (primary.data as { id: string }).id };
       }
 
       const fb = await sb
         .from('csv_imports')
         .insert({
           filename: '__aces_project_resume__',
-          imported_by: recordWithoutId.generated_by || null,
+          imported_by: sbSafeGeneratedBy,
           total_rows: 1,
-          created_count: recordWithoutId.version,
+          created_count: sbRecord.version,
           duplicate_count: 0,
           error_count: 0,
-          summary: recordWithoutId,
+          summary: sbRecord,
         })
         .select('id')
         .single();
       if (fb.error) throw new Error(fb.error.message);
-      return { ...recordWithoutId, id: (fb.data as { id: string }).id };
+      return { ...sbRecord, id: (fb.data as { id: string }).id };
     }
 
     const store = readLocalDb();
@@ -2731,35 +2775,37 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
+      const sbSafeCreatedBy = toUuidOrNull(payload.created_by);
+      const sbPayload = { ...payload, created_by: sbSafeCreatedBy };
       const primary = await sb
         .from('resume_batch_runs')
         .insert({
-          project_id: payload.project_id,
-          data: payload,
-          created_by: payload.created_by ?? null,
+          project_id: sbPayload.project_id,
+          data: sbPayload,
+          created_by: sbSafeCreatedBy,
           created_at: now,
           updated_at: now,
         })
         .select('id')
         .single();
       if (!primary.error && primary.data) {
-        return { ...payload, id: (primary.data as { id: string }).id };
+        return { ...sbPayload, id: (primary.data as { id: string }).id };
       }
       const fb = await sb
         .from('csv_imports')
         .insert({
           filename: '__aces_resume_batch_run__',
-          imported_by: payload.created_by || null,
-          total_rows: payload.total_count,
-          created_count: payload.succeeded_count,
+          imported_by: sbSafeCreatedBy,
+          total_rows: sbPayload.total_count,
+          created_count: sbPayload.succeeded_count,
           duplicate_count: 0,
-          error_count: payload.failed_count,
-          summary: payload,
+          error_count: sbPayload.failed_count,
+          summary: sbPayload,
         })
         .select('id')
         .single();
       if (fb.error) throw new Error(fb.error.message);
-      return { ...payload, id: (fb.data as { id: string }).id };
+      return { ...sbPayload, id: (fb.data as { id: string }).id };
     }
 
     const store = readLocalDb();
@@ -2870,13 +2916,14 @@ export const db = {
 
     const sb = getSupabaseAdmin();
     if (sb) {
+      const sbSafeActorId = toUuidOrNull(actor?.id);
       const primary = await sb
         .from('aces_company_profile')
         .upsert(
           {
             id: 1,
             data: hydrated,
-            updated_by: actor?.id ?? null,
+            updated_by: sbSafeActorId,
             updated_at: now,
           },
           { onConflict: 'id' }
@@ -2899,7 +2946,7 @@ export const db = {
         const { error: updErr } = await sb
           .from('csv_imports')
           .update({
-            imported_by: actor?.id ?? null,
+            imported_by: sbSafeActorId,
             total_rows: hydrated.knowledge_entries.length,
             created_count: hydrated.saved_documents.length,
             summary: hydrated,
@@ -2909,7 +2956,7 @@ export const db = {
       } else {
         const { error: insErr } = await sb.from('csv_imports').insert({
           filename: '__aces_company_profile__',
-          imported_by: actor?.id ?? null,
+          imported_by: sbSafeActorId,
           total_rows: hydrated.knowledge_entries.length,
           created_count: hydrated.saved_documents.length,
           duplicate_count: 0,
