@@ -1117,8 +1117,14 @@ export default function ProjectsView({
 
       {/* ==================== MODAL: CREATE / EDIT PROJECT ==================== */}
       {projectModalMode !== 'closed' && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Project Requirements">
-          <div className="modal modal-wide" style={{ maxHeight: '90vh', overflowY: 'auto' }}>
+        <div className="overlay" onClick={() => setProjectModalMode('closed')}>
+          <div
+            className="modal modal-lg"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Project Requirements"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-head">
               <div>
                 <span className="kicker">ACES PROJECT REQUIREMENTS</span>
@@ -1128,15 +1134,16 @@ export default function ProjectsView({
               </div>
               <button
                 type="button"
-                className="icon-btn"
+                className="btn btn-ghost btn-sm"
                 onClick={() => setProjectModalMode('closed')}
                 aria-label="Close modal"
               >
-                <X size={16} />
+                <X size={17} />
               </button>
             </div>
 
-            <form onSubmit={handleSaveProject} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <form onSubmit={handleSaveProject}>
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="grid-2">
                 <div className="field">
                   <label className="label">Project Name *</label>
@@ -1358,8 +1365,9 @@ export default function ProjectsView({
                 />
                 Allow candidates with transferable experience (labeled transparently as Target Project Role)
               </label>
+              </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
+              <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
@@ -1387,12 +1395,31 @@ export default function ProjectsView({
 
       {/* ==================== MODAL: BATCH RESUME GENERATOR ==================== */}
       {batchModalOpen && activeProject && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Batch Resume Generator">
-          <div className="modal modal-wide" style={{ maxWidth: 1040, maxHeight: '92vh', overflowY: 'auto' }}>
+        <div className="overlay" onClick={() => setBatchModalOpen(false)}>
+          <div
+            className="modal modal-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Batch Resume Generator"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="modal-head">
               <div>
-                <span className="kicker">BATCH RESUME GENERATOR · {activeProject.name}</span>
-                <h3 style={{ margin: '2px 0 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span className="kicker">BATCH RESUME GENERATOR · {activeProject.name}</span>
+                  <div className="chip-group" style={{ gap: 4 }}>
+                    <span className={`pill ${batchStep === 'select' ? 'pill-blue' : 'pill-muted'}`}>
+                      1. Select
+                    </span>
+                    <span className={`pill ${batchStep === 'preview' ? 'pill-blue' : 'pill-muted'}`}>
+                      2. Preview &amp; Edit
+                    </span>
+                    <span className={`pill ${batchStep === 'results' ? 'pill-blue' : 'pill-muted'}`}>
+                      3. Results
+                    </span>
+                  </div>
+                </div>
+                <h3 style={{ margin: '4px 0 0' }}>
                   {batchStep === 'select' && 'Step 1: Select Employees & Variation Options'}
                   {batchStep === 'preview' && `Step 2: Preview & Edit Project Drafts (${previews.length})`}
                   {batchStep === 'results' && 'Step 3: Batch Results, Individual PDFs & ZIP Export'}
@@ -1400,16 +1427,16 @@ export default function ProjectsView({
               </div>
               <button
                 type="button"
-                className="icon-btn"
+                className="btn btn-ghost btn-sm"
                 onClick={() => setBatchModalOpen(false)}
                 aria-label="Close modal"
               >
-                <X size={16} />
+                <X size={17} />
               </button>
             </div>
 
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Step 1: Employee Selector & Variation Toggles */}
+              {/* Step 1: Employee Selector Table & Variation Toggles */}
               {batchStep === 'select' && (
                 <>
                   <div className="ai-form-card" style={{ padding: 14 }}>
@@ -1554,70 +1581,134 @@ export default function ProjectsView({
                     </div>
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 330, overflowY: 'auto' }}>
-                    {filteredBatchEmployees.map((emp) => {
-                      const checked = selectedEmpIds.includes(emp.id);
-                      const workCount = (emp.work_experiences || []).filter((w) => w.confirmed !== false).length;
-                      const noHistory = workCount === 0 && !emp.resume_text.trim() && emp.skills.length === 0;
-                      return (
-                        <label
-                          key={emp.id}
-                          className={`batch-emp-row ${checked ? 'selected' : ''}`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleEmpSelection(emp.id)}
-                          />
-                          <div style={{ flex: 1 }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                              <strong style={{ fontSize: 13.5 }}>{emp.preferred_resume_name || emp.full_name}</strong>
-                              <div className="chip-group">
-                                <span className="pill pill-muted">{emp.domain || 'General'}</span>
-                                <span className="pill pill-muted">{workCount} confirmed roles</span>
-                                {noHistory && (
-                                  <span className="pill pill-danger">Missing work/resume data</span>
-                                )}
-                              </div>
-                            </div>
-                            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-                              {emp.role_title || 'Specialist'} · Languages:{' '}
-                              {(emp.languages || []).map((l) => `${l.language} (${l.proficiency})`).join(', ') || 'None'}{' '}
-                              · Tools: {emp.tools.join(', ') || 'None'}
-                            </div>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => setBatchModalOpen(false)}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={buildingPreview || selectedEmpIds.length === 0}
-                      onClick={() => runPreview()}
-                    >
-                      {buildingPreview ? (
-                        <>
-                          <RefreshCw size={14} className="spin" /> Building Previews...
-                        </>
-                      ) : (
-                        <>Preview Selected ({selectedEmpIds.length}) →</>
-                      )}
-                    </button>
+                  <div className="card">
+                    <div className="table-wrap" style={{ maxHeight: 360, overflowY: 'auto' }}>
+                      <table className="data-table" style={{ fontSize: 12.5 }}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: 38 }}>
+                              <input
+                                type="checkbox"
+                                aria-label="Select all visible matching employees"
+                                checked={
+                                  filteredBatchEmployees.length > 0 &&
+                                  filteredBatchEmployees.every((e) => selectedEmpIds.includes(e.id))
+                                }
+                                onChange={() => {
+                                  const filteredSet = new Set(filteredBatchEmployees.map((e) => e.id));
+                                  if (
+                                    filteredBatchEmployees.length > 0 &&
+                                    filteredBatchEmployees.every((e) => selectedEmpIds.includes(e.id))
+                                  ) {
+                                    setSelectedEmpIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+                                  } else {
+                                    selectAllMatchingFilter();
+                                  }
+                                }}
+                              />
+                            </th>
+                            <th>Employee</th>
+                            <th>Domain</th>
+                            <th>Confirmed Roles</th>
+                            <th>Languages &amp; Tools</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredBatchEmployees.length === 0 ? (
+                            <tr>
+                              <td colSpan={6} style={{ textAlign: 'center', padding: 24, color: 'var(--muted)' }}>
+                                No employees match the current filter criteria.
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredBatchEmployees.map((emp) => {
+                              const checked = selectedEmpIds.includes(emp.id);
+                              const workCount = (emp.work_experiences || []).filter(
+                                (w) => w.confirmed !== false
+                              ).length;
+                              const noHistory =
+                                workCount === 0 && !emp.resume_text.trim() && emp.skills.length === 0;
+                              const existingEntry = groupedActiveResumes.find(
+                                (g) => g.employeeId === emp.id
+                              );
+                              const needsRegen = Boolean(existingEntry?.freshness.needs_regeneration);
+                              const availBadge =
+                                emp.availability === 'available'
+                                  ? 'pill-ok'
+                                  : emp.availability === 'assigned'
+                                    ? 'pill-blue'
+                                    : 'pill-warn';
+                              return (
+                                <tr
+                                  key={emp.id}
+                                  className={`clickable ${checked ? 'row-selected' : ''}`}
+                                  onClick={() => toggleEmpSelection(emp.id)}
+                                >
+                                  <td onClick={(e) => e.stopPropagation()}>
+                                    <input
+                                      type="checkbox"
+                                      aria-label={`Select ${emp.preferred_resume_name || emp.full_name}`}
+                                      checked={checked}
+                                      onChange={() => toggleEmpSelection(emp.id)}
+                                    />
+                                  </td>
+                                  <td>
+                                    <strong style={{ color: 'var(--ink)' }}>
+                                      {emp.preferred_resume_name || emp.full_name}
+                                    </strong>
+                                    <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>
+                                      {emp.role_title || 'Specialist'} · <span className="mono">{emp.email}</span>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <span className="pill pill-muted">{emp.domain || 'General'}</span>
+                                  </td>
+                                  <td>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                                      <span className="mono">{workCount} confirmed</span>
+                                      {noHistory && (
+                                        <span className="pill pill-danger" style={{ fontSize: 10 }}>
+                                          Missing work/resume data
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td style={{ maxWidth: 260 }}>
+                                    <div style={{ fontSize: 11.5, color: 'var(--ink)' }}>
+                                      <strong>Lang:</strong>{' '}
+                                      {(emp.languages || [])
+                                        .map((l) => `${l.language} (${l.proficiency})`)
+                                        .join(', ') || 'None'}
+                                    </div>
+                                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                                      <strong>Tools:</strong> {emp.tools.join(', ') || 'None'}
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                                      <span className={`pill ${availBadge}`} style={{ textTransform: 'capitalize' }}>
+                                        {emp.availability.replace('_', ' ')}
+                                      </span>
+                                      {existingEntry && (
+                                        <span className={`pill ${needsRegen ? 'pill-warn' : 'pill-muted'}`} style={{ fontSize: 10 }}>
+                                          {needsRegen ? 'Needs Regen' : `v${existingEntry.latest.version} Ready`}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </>
               )}
 
-              {/* Step 2: Per-Employee Previews & Draft Overrides */}
+              {/* Step 2: Per-Employee Previews & Draft Overrides Table */}
               {batchStep === 'preview' && (
                 <>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -1641,206 +1732,209 @@ export default function ProjectsView({
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {previews.map((draft) => {
-                      const isEditing = editingDraftEmpId === draft.employee_id;
-                      return (
-                        <div key={draft.employee_id} className="project-resume-card">
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
-                            <div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                                <strong style={{ fontSize: 15 }}>{draft.preferred_resume_name}</strong>
-                                <span className={`pill ${draft.match_type === 'direct' ? 'pill-ok' : 'pill-warn'}`}>
-                                  {draft.match_type === 'direct' ? 'Direct Match' : 'Transferable Experience'} · {draft.match_score}%
-                                </span>
-                                {!draft.ready_to_generate && (
-                                  <span className="pill pill-danger">Will Fail (Incomplete Profile)</span>
-                                )}
-                              </div>
-                              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--blue)', marginTop: 3 }}>
-                                {draft.target_role_label}
-                              </div>
-                              <div style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
-                                Output File: <span className="mono">{draft.filename}</span> · Visible contacts:{' '}
-                                {Object.entries(draft.visible_contact)
-                                  .filter(([, v]) => Boolean(v))
-                                  .map(([k]) => k.replace('_url', ''))
-                                  .join(', ') || 'None'}
-                              </div>
-                            </div>
-
-                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                              <select
-                                className="select"
-                                style={{ fontSize: 12 }}
-                                aria-label={`Design template for ${draft.preferred_resume_name}`}
-                                value={draft.design_template}
-                                onChange={(e) =>
-                                  updateDraftField(draft.employee_id, {
-                                    design_template: e.target.value as ResumeDesignTemplate,
-                                  })
-                                }
-                              >
-                                {RESUME_DESIGN_TEMPLATES.map((t) => (
-                                  <option key={t.id} value={t.id}>Design: {t.label}</option>
-                                ))}
-                              </select>
-                              <select
-                                className="select"
-                                style={{ fontSize: 12 }}
-                                aria-label={`Experience framing for ${draft.preferred_resume_name}`}
-                                value={draft.experience_variant}
-                                onChange={(e) =>
-                                  updateDraftField(draft.employee_id, {
-                                    experience_variant: e.target.value as ResumeExperienceVariant,
-                                  })
-                                }
-                              >
-                                {RESUME_EXPERIENCE_VARIANTS.map((v) => (
-                                  <option key={v.id} value={v.id}>Framing: {v.label}</option>
-                                ))}
-                              </select>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                disabled={!draft.ready_to_generate}
-                                onClick={() =>
-                                  openPdfPreviewTab({
-                                    fullName: draft.preferred_resume_name,
-                                    headline: draft.headline,
-                                    targetRoleLabel: draft.target_role_label,
-                                    email: draft.visible_contact?.email,
-                                    phone: draft.visible_contact?.phone,
-                                    location: draft.visible_contact?.location,
-                                    linkedinUrl: draft.visible_contact?.linkedin_url,
-                                    portfolioUrl: draft.visible_contact?.portfolio_url,
-                                    projectLabel: draft.project_name,
-                                    resumeMarkdown: draft.resume_markdown,
-                                    designTemplate: draft.design_template,
-                                    customFilename: draft.filename,
-                                  })
-                                }
-                              >
-                                <Eye size={12} /> Preview PDF
-                              </button>
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() =>
-                                  setEditingDraftEmpId(isEditing ? null : draft.employee_id)
-                                }
-                              >
-                                <Pencil size={12} /> {isEditing ? 'Close Editor' : 'Edit Draft'}
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* Selected Experience Summary */}
-                          {draft.selected_experiences.length > 0 && (
-                            <div style={{ marginTop: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg)' }}>
-                              <span className="kicker">SELECTED &amp; PRIORITIZED EXPERIENCE</span>
-                              {draft.selected_experiences.map((exp) => (
-                                <div key={exp.id} style={{ fontSize: 12.5, marginTop: 4 }}>
-                                  <strong>{exp.role_title}</strong> — {exp.company_name}
-                                  {exp.date_range ? ` (${exp.date_range})` : ''}
-                                  {exp.matched_highlights[0] && (
-                                    <div style={{ fontSize: 12, color: 'var(--muted)', paddingLeft: 10 }}>
-                                      • {exp.matched_highlights[0]}
+                  <div className="card">
+                    <div className="table-wrap" style={{ maxHeight: 440, overflowY: 'auto' }}>
+                      <table className="data-table" style={{ fontSize: 12.5 }}>
+                        <thead>
+                          <tr>
+                            <th>Employee &amp; Target Role</th>
+                            <th>Match &amp; Missing Info</th>
+                            <th>Selected Experience</th>
+                            <th>Design &amp; Framing</th>
+                            <th style={{ width: 170 }}>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {previews.map((draft) => {
+                            const isEditing = editingDraftEmpId === draft.employee_id;
+                            const visibleContactNames = Object.entries(draft.visible_contact)
+                              .filter(([, v]) => Boolean(v))
+                              .map(([k]) => k.replace('_url', ''))
+                              .join(', ');
+                            return (
+                              <React.Fragment key={draft.employee_id}>
+                                <tr className={!draft.ready_to_generate ? 'row-failed' : undefined}>
+                                  <td style={{ minWidth: 210 }}>
+                                    <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>
+                                      {draft.preferred_resume_name}
+                                    </strong>
+                                    <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--blue)', marginTop: 2 }}>
+                                      {draft.target_role_label}
                                     </div>
-                                  )}
-                                </div>
-                              ))}
-                              {draft.omitted_experiences.length > 0 && (
-                                <div style={{ fontSize: 11.5, color: 'var(--muted-2)', marginTop: 4 }}>
-                                  Omitted {draft.omitted_experiences.length} off-domain role(s):{' '}
-                                  {draft.omitted_experiences.map((o) => `${o.role_title} (${o.company_name})`).join(', ')}
-                                </div>
-                              )}
-                            </div>
-                          )}
-
-                          {/* Missing Requirements Flag */}
-                          {draft.missing_details.length > 0 && (
-                            <div className="banner banner-warn" style={{ marginTop: 8, padding: '8px 12px' }}>
-                              <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-                              <div style={{ fontSize: 12 }}>
-                                <strong>Missing Information (left out of exported resume):</strong>{' '}
-                                {draft.missing_details.map((m) => `${m.item} [${m.category}]`).join(' · ')}
-                              </div>
-                            </div>
-                          )}
-
-                          {draft.error && (
-                            <div className="banner banner-danger" style={{ marginTop: 8, padding: '8px 12px', fontSize: 12 }}>
-                              {draft.error}
-                            </div>
-                          )}
-
-                          {/* Inline Draft Editor (This Version Only) */}
-                          {isEditing && (
-                            <div style={{ marginTop: 10, padding: 12, borderRadius: 10, border: '1px solid var(--blue)', background: '#fff' }}>
-                              <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600, marginBottom: 8 }}>
-                                Draft Override — Changes affect ONLY this project resume version and never alter the employee master profile.
-                              </div>
-                              <div className="field">
-                                <label className="label">Headline</label>
-                                <input
-                                  className="input"
-                                  value={draft.headline}
-                                  onChange={(e) =>
-                                    updateDraftField(draft.employee_id, { headline: e.target.value })
-                                  }
-                                />
-                              </div>
-                              <div className="field" style={{ marginTop: 8 }}>
-                                <label className="label">Resume Body (Markdown)</label>
-                                <textarea
-                                  className="textarea mono"
-                                  style={{ minHeight: 210, fontSize: 12 }}
-                                  value={draft.resume_markdown}
-                                  onChange={(e) =>
-                                    updateDraftField(draft.employee_id, {
-                                      resume_markdown: e.target.value,
-                                    })
-                                  }
-                                />
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      onClick={() => setBatchStep('select')}
-                    >
-                      ← Back to Employee Selection
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={generatingBatch}
-                      onClick={handleGenerateBatch}
-                    >
-                      {generatingBatch ? (
-                        <>
-                          <RefreshCw size={14} className="spin" /> Generating PDFs...
-                        </>
-                      ) : (
-                        <>
-                          <FileText size={14} /> Finalize &amp; Generate {previews.length} Resume(s)
-                        </>
-                      )}
-                    </button>
+                                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }}>
+                                      {draft.filename}
+                                    </div>
+                                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                                      Contacts: {visibleContactNames || 'None'}
+                                    </div>
+                                  </td>
+                                  <td style={{ minWidth: 190 }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                                      <span className={`pill ${draft.match_type === 'direct' ? 'pill-ok' : 'pill-warn'}`}>
+                                        {draft.match_type === 'direct' ? 'Direct Match' : 'Transferable'} · {draft.match_score}%
+                                      </span>
+                                      {!draft.ready_to_generate && (
+                                        <span className="pill pill-danger">Will Fail (Incomplete Profile)</span>
+                                      )}
+                                      {draft.missing_details.length > 0 && (
+                                        <div style={{ fontSize: 11, color: 'var(--warn)' }}>
+                                          <strong>Omitted missing:</strong>{' '}
+                                          {draft.missing_details.map((m) => m.item).join(', ')}
+                                        </div>
+                                      )}
+                                      {draft.error && (
+                                        <div style={{ fontSize: 11, color: 'var(--danger)' }}>{draft.error}</div>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td style={{ minWidth: 220 }}>
+                                    {draft.selected_experiences.length > 0 ? (
+                                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                        {draft.selected_experiences.slice(0, 2).map((exp) => (
+                                          <div key={exp.id} style={{ fontSize: 11.5 }}>
+                                            <strong>{exp.role_title}</strong> — {exp.company_name}
+                                            {exp.date_range ? ` (${exp.date_range})` : ''}
+                                          </div>
+                                        ))}
+                                        {draft.omitted_experiences.length > 0 && (
+                                          <div style={{ fontSize: 11, color: 'var(--muted-2)' }}>
+                                            +{draft.omitted_experiences.length} off-domain role(s) omitted
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span style={{ color: 'var(--muted)', fontSize: 11.5 }}>None</span>
+                                    )}
+                                  </td>
+                                  <td style={{ minWidth: 185 }}>
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                      <select
+                                        className="select"
+                                        style={{ fontSize: 11.5, padding: '4px 8px' }}
+                                        aria-label={`Design template for ${draft.preferred_resume_name}`}
+                                        value={draft.design_template}
+                                        onChange={(e) =>
+                                          updateDraftField(draft.employee_id, {
+                                            design_template: e.target.value as ResumeDesignTemplate,
+                                          })
+                                        }
+                                      >
+                                        {RESUME_DESIGN_TEMPLATES.map((t) => (
+                                          <option key={t.id} value={t.id}>{t.label}</option>
+                                        ))}
+                                      </select>
+                                      <select
+                                        className="select"
+                                        style={{ fontSize: 11.5, padding: '4px 8px' }}
+                                        aria-label={`Experience framing for ${draft.preferred_resume_name}`}
+                                        value={draft.experience_variant}
+                                        onChange={(e) =>
+                                          updateDraftField(draft.employee_id, {
+                                            experience_variant: e.target.value as ResumeExperienceVariant,
+                                          })
+                                        }
+                                      >
+                                        {RESUME_EXPERIENCE_VARIANTS.map((v) => (
+                                          <option key={v.id} value={v.id}>{v.label}</option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  </td>
+                                  <td>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        disabled={!draft.ready_to_generate}
+                                        onClick={() =>
+                                          openPdfPreviewTab({
+                                            fullName: draft.preferred_resume_name,
+                                            headline: draft.headline,
+                                            targetRoleLabel: draft.target_role_label,
+                                            email: draft.visible_contact?.email,
+                                            phone: draft.visible_contact?.phone,
+                                            location: draft.visible_contact?.location,
+                                            linkedinUrl: draft.visible_contact?.linkedin_url,
+                                            portfolioUrl: draft.visible_contact?.portfolio_url,
+                                            projectLabel: draft.project_name,
+                                            resumeMarkdown: draft.resume_markdown,
+                                            designTemplate: draft.design_template,
+                                            customFilename: draft.filename,
+                                          })
+                                        }
+                                      >
+                                        <Eye size={12} /> Preview PDF
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() =>
+                                          setEditingDraftEmpId(isEditing ? null : draft.employee_id)
+                                        }
+                                      >
+                                        <Pencil size={12} /> {isEditing ? 'Close Editor' : 'Edit Draft'}
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                                {isEditing && (
+                                  <tr key={`${draft.employee_id}-editor`}>
+                                    <td colSpan={5} style={{ background: '#fafbfe', padding: 14 }}>
+                                      <div style={{ padding: 12, borderRadius: 10, border: '1px solid var(--blue)', background: '#fff' }}>
+                                        <div style={{ fontSize: 11.5, color: 'var(--blue)', fontWeight: 600, marginBottom: 8 }}>
+                                          Draft Override — Changes affect ONLY this project resume version and never alter the employee master profile.
+                                        </div>
+                                        {draft.missing_details.length > 0 && (
+                                          <div className="banner banner-warn" style={{ marginBottom: 8, padding: '8px 12px', fontSize: 12 }}>
+                                            <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                                            <div>
+                                              <strong>Missing Information (left out of exported resume):</strong>{' '}
+                                              {draft.missing_details
+                                                .map((m) => `${m.item} [${m.category}]`)
+                                                .join(' · ')}
+                                            </div>
+                                          </div>
+                                        )}
+                                        <div className="field">
+                                          <label className="label">Headline</label>
+                                          <input
+                                            className="input"
+                                            value={draft.headline}
+                                            onChange={(e) =>
+                                              updateDraftField(draft.employee_id, {
+                                                headline: e.target.value,
+                                              })
+                                            }
+                                          />
+                                        </div>
+                                        <div className="field" style={{ marginTop: 8 }}>
+                                          <label className="label">Resume Body (Markdown)</label>
+                                          <textarea
+                                            className="textarea mono"
+                                            style={{ minHeight: 200, fontSize: 12 }}
+                                            value={draft.resume_markdown}
+                                            onChange={(e) =>
+                                              updateDraftField(draft.employee_id, {
+                                                resume_markdown: e.target.value,
+                                              })
+                                            }
+                                          />
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </>
               )}
 
-              {/* Step 3: Batch Results & Downloads */}
+              {/* Step 3: Batch Results & Downloads Table */}
               {batchStep === 'results' && latestBatchRun && (
                 <>
                   <div className={`banner ${latestBatchRun.failed_count > 0 ? 'banner-warn' : 'banner-ok'}`}>
@@ -1883,88 +1977,181 @@ export default function ProjectsView({
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {latestBatchRun.items.map((item) => (
-                      <div
-                        key={item.employee_id}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: 10,
-                          padding: '10px 12px',
-                          borderRadius: 10,
-                          border: '1px solid var(--line)',
-                          background: item.status === 'failed' ? 'var(--danger-bg)' : 'var(--surface)',
-                        }}
-                      >
-                        <div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                            <strong>{item.employee_name}</strong>
-                            <span className={`pill ${item.status === 'succeeded' ? 'pill-ok' : 'pill-danger'}`}>
-                              {item.status === 'succeeded' ? `Succeeded (v${item.version})` : 'Failed'}
-                            </span>
-                            {item.design_template && (
-                              <span className="pill pill-muted">
-                                {RESUME_DESIGN_TEMPLATES.find((t) => t.id === item.design_template)?.label ||
-                                  item.design_template}
-                              </span>
-                            )}
-                          </div>
-                          {item.filename && (
-                            <div className="mono" style={{ fontSize: 11.5, color: 'var(--muted)', marginTop: 2 }}>
-                              {item.filename}
-                            </div>
-                          )}
-                          {item.error && (
-                            <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 3 }}>
-                              {item.error}
-                            </div>
-                          )}
-                        </div>
-
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          {item.status === 'succeeded' && item.resume_id ? (
-                            <>
-                              <a
-                                className="btn btn-secondary btn-sm"
-                                href={`/project-resumes/${item.resume_id}/preview`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                <Eye size={13} /> Preview Page
-                              </a>
-                              <a
-                                className="btn btn-secondary btn-sm"
-                                href={`/api/project-resumes/${item.resume_id}/pdf`}
-                                download={item.filename}
-                              >
-                                <Download size={13} /> Download PDF
-                              </a>
-                            </>
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => onOpenEmployee(item.employee_id)}
+                  <div className="card">
+                    <div className="table-wrap" style={{ maxHeight: 380, overflowY: 'auto' }}>
+                      <table className="data-table" style={{ fontSize: 12.5 }}>
+                        <thead>
+                          <tr>
+                            <th>Employee</th>
+                            <th>Status</th>
+                            <th>Design Theme</th>
+                            <th>Filename</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {latestBatchRun.items.map((item) => (
+                            <tr
+                              key={item.employee_id}
+                              className={item.status === 'failed' ? 'row-failed' : undefined}
                             >
-                              Fix Profile
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
+                              <td>
+                                <strong>{item.employee_name}</strong>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'flex-start' }}>
+                                  <span className={`pill ${item.status === 'succeeded' ? 'pill-ok' : 'pill-danger'}`}>
+                                    {item.status === 'succeeded' ? `Succeeded (v${item.version})` : 'Failed'}
+                                  </span>
+                                  {item.error && (
+                                    <span style={{ fontSize: 11.5, color: 'var(--danger)' }}>
+                                      {item.error}
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td>
+                                {item.design_template ? (
+                                  <span className="pill pill-muted">
+                                    {RESUME_DESIGN_TEMPLATES.find((t) => t.id === item.design_template)
+                                      ?.label || item.design_template}
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td className="mono" style={{ fontSize: 11.5 }}>
+                                {item.filename || '—'}
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                  {item.status === 'succeeded' && item.resume_id ? (
+                                    <>
+                                      <a
+                                        className="btn btn-secondary btn-sm"
+                                        href={`/project-resumes/${item.resume_id}/preview`}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        <Eye size={13} /> Preview Page
+                                      </a>
+                                      <a
+                                        className="btn btn-secondary btn-sm"
+                                        href={`/api/project-resumes/${item.resume_id}/pdf`}
+                                        download={item.filename}
+                                      >
+                                        <Download size={13} /> Download PDF
+                                      </a>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => onOpenEmployee(item.employee_id)}
+                                    >
+                                      Fix Profile
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
+                </>
+              )}
+            </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
+              {batchStep === 'select' && (
+                <>
+                  <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    {selectedEmpIds.length} employee(s) selected for {activeProject.name}
+                  </span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setBatchModalOpen(false)}
+                    >
+                      Cancel
+                    </button>
                     <button
                       type="button"
                       className="btn btn-primary"
-                      onClick={() => setBatchModalOpen(false)}
+                      disabled={buildingPreview || selectedEmpIds.length === 0}
+                      onClick={() => runPreview()}
                     >
-                      Done
+                      {buildingPreview ? (
+                        <>
+                          <RefreshCw size={14} className="spin" /> Building Previews...
+                        </>
+                      ) : (
+                        <>Preview Selected ({selectedEmpIds.length}) →</>
+                      )}
                     </button>
                   </div>
+                </>
+              )}
+
+              {batchStep === 'preview' && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setBatchStep('select')}
+                  >
+                    ← Back to Employee Selection
+                  </button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    {(randomizeDesign || randomizeExperience) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={buildingPreview}
+                        onClick={() => {
+                          const nextSeed = previewSeed + 17;
+                          setPreviewSeed(nextSeed);
+                          runPreview(nextSeed);
+                        }}
+                      >
+                        <Shuffle size={13} /> Re-roll Randomization
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={generatingBatch}
+                      onClick={handleGenerateBatch}
+                    >
+                      {generatingBatch ? (
+                        <>
+                          <RefreshCw size={14} className="spin" /> Generating PDFs...
+                        </>
+                      ) : (
+                        <>
+                          <FileText size={14} /> Finalize &amp; Generate {previews.length} Resume(s)
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {batchStep === 'results' && latestBatchRun && (
+                <>
+                  <span style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                    {latestBatchRun.succeeded_count}/{latestBatchRun.total_count} succeeded
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => setBatchModalOpen(false)}
+                  >
+                    Done
+                  </button>
                 </>
               )}
             </div>

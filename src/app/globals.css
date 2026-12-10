@@ -1111,6 +1111,10 @@ textarea {
   max-width: 860px;
 }
 
+.modal-xl {
+  max-width: 1120px;
+}
+
 .drawer {
   width: min(760px, 100vw);
   height: 100dvh;
@@ -4083,4 +4087,52 @@ textarea {
     padding: 18px;
   }
 }
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 720px) {
+  .grid-2,
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.icon-btn:hover {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--line);
+}
+
+.data-table tbody tr.row-selected {
+  background: color-mix(in srgb, var(--blue) 6%, var(--surface));
+}
+
+.data-table tbody tr.row-failed {
+  background: var(--danger-bg);
+}
+
 
