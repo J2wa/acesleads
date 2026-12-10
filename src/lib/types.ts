@@ -1316,6 +1316,12 @@ export type TeamCvPodRole =
   | 'Core Specialist'
   | 'Backup / Surge';
 
+export interface TeamCvRolePlan {
+  title: string;
+  responsibilities: string[];
+  required_qualifications: string[];
+}
+
 export interface TeamCvMemberEntry {
   member_key: string;
   source: 'employee' | 'team_member';
@@ -1325,6 +1331,10 @@ export interface TeamCvMemberEntry {
   display_name: string;
   pod_role: TeamCvPodRole;
   proposed_title: string;
+  proposed_title_override?: string;
+  role_plan?: TeamCvRolePlan;
+  role_qualifications_confirmed?: boolean;
+  shared_qualifications?: string[];
   allocation?: string;
   bio_summary: string;
   languages: EmployeeLanguage[];
@@ -1370,6 +1380,9 @@ export interface TeamCvRecord {
   include_qa_methodology: boolean;
   include_contact_details: boolean;
   custom_prompt: string;
+  job_brief?: string;
+  job_brief_analyzed?: boolean;
+  shared_qualifications_text?: string;
   executive_summary: string;
   delivery_approach: string;
   team_cv_markdown: string;

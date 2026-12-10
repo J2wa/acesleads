@@ -29,6 +29,7 @@ import {
 } from '@/lib/team-cv-pdf';
 import {
   buildTeamCvFilename,
+  renderTeamCvDraft,
   TEAM_CV_FORMATS,
   TEAM_CV_POD_ROLES,
   TEAM_CV_PRESETS,
@@ -206,6 +207,8 @@ export default function TeamCvView({
   const [includeContactDetails, setIncludeContactDetails] = useState<boolean>(true);
   const [useGemini, setUseGemini] = useState<boolean>(hasGeminiKey);
   const [customPrompt, setCustomPrompt] = useState<string>(TEAM_CV_PRESETS[0].prompt);
+  const [jobBrief, setJobBrief] = useState('');
+  const [sharedQualifications, setSharedQualifications] = useState('');
 
   // Member Selection State
   const [rosterSearch, setRosterSearch] = useState('');
@@ -219,7 +222,7 @@ export default function TeamCvView({
           map[`emp:${emp.id}`] = {
             selected: true,
             podRole: 'Core Specialist',
-            proposedTitle: emp.role_title || initialProject.target_role || 'Specialist',
+            proposedTitle: '',
             allocation: '',
           };
         }
@@ -236,6 +239,7 @@ export default function TeamCvView({
   const [generationEngine, setGenerationEngine] = useState<'gemini' | 'deterministic'>('deterministic');
   const [previewTab, setPreviewTab] = useState<'sheet' | 'markdown'>('sheet');
   const [copiedFlag, setCopiedFlag] = useState(false);
+  const [markdownEdited, setMarkdownEdited] = useState(false);
 
   const filteredSavedList = useMemo(() => {
     const q = listSearch.trim().toLowerCase();
@@ -314,12 +318,27 @@ export default function TeamCvView({
     );
   }, [team, employees, includeInternalTeam, rosterSearch]);
 
+  const rolePlans = new Map(
+    previewDraft?.members.filter((member) => member.role_plan).map((member) => [
+      member.pod_role,
+      member.role_plan!,
+    ])
+  );
+  const membersWithRequirements = previewDraft?.members.filter(
+    (member) => member.role_plan?.required_qualifications.length
+  ) || [];
+  const confirmedCount = membersWithRequirements.filter((member) => member.role_qualifications_confirmed).length;
+
   function openNewBuilder(targetProjId?: string) {
     const proj = targetProjId ? projects.find((p) => p.id === targetProjId) || null : null;
     setProjectId(proj?.id || '');
     setCompanyId(proj?.client_company_id || '');
     setClientName(proj?.client_name || '');
     setTitle(proj ? `${proj.name} — ACES Team Pod CV` : '');
+    setJobBrief('');
+    setSharedQualifications('');
+    setMemberSelections({});
+    if (proj?.assigned_employee_ids.length) loadProjectAssignedStaff(proj.id);
     setPreviewDraft(null);
     setBuilderStep('configure');
     setBuilderOpen(true);
@@ -352,7 +371,7 @@ export default function TeamCvView({
         next[`emp:${emp.id}`] = {
           selected: true,
           podRole: prev[`emp:${emp.id}`]?.podRole || 'Core Specialist',
-          proposedTitle: prev[`emp:${emp.id}`]?.proposedTitle || emp.role_title || proj.target_role || 'Specialist',
+          proposedTitle: prev[`emp:${emp.id}`]?.proposedTitle || '',
           allocation: prev[`emp:${emp.id}`]?.allocation || '',
         };
       }
@@ -370,10 +389,26 @@ export default function TeamCvView({
         [cand.key]: {
           selected: nextSelected,
           podRole: existing?.podRole || cand.defaultRole,
-          proposedTitle: existing?.proposedTitle || cand.defaultTitle,
+          proposedTitle: existing?.proposedTitle || '',
           allocation: existing?.allocation || '',
         },
       };
+    });
+  }
+
+  function selectVisibleMembers() {
+    setMemberSelections((prev) => {
+      const next = { ...prev };
+      for (const candidate of combinedCandidates) {
+        const existing = prev[candidate.key];
+        next[candidate.key] = {
+          selected: true,
+          podRole: existing?.podRole || candidate.defaultRole,
+          proposedTitle: existing?.proposedTitle || '',
+          allocation: existing?.allocation || '',
+        };
+      }
+      return next;
     });
   }
 
@@ -402,13 +437,16 @@ export default function TeamCvView({
     setIncludeQaMethodology(saved.include_qa_methodology);
     setIncludeContactDetails(saved.include_contact_details);
     setCustomPrompt(saved.custom_prompt || '');
+    setJobBrief(saved.job_brief || '');
+    setSharedQualifications(saved.shared_qualifications_text || '');
+    setMarkdownEdited(saved.team_cv_markdown !== renderTeamCvDraft(saved, acesProfile).team_cv_markdown);
 
     const nextMap: Record<string, MemberSelectionState> = {};
     for (const m of saved.members) {
       nextMap[m.member_key] = {
         selected: true,
         podRole: m.pod_role,
-        proposedTitle: m.proposed_title,
+        proposedTitle: m.proposed_title_override || (m.role_plan ? '' : m.proposed_title),
         allocation: m.allocation || '',
       };
     }
@@ -427,6 +465,9 @@ export default function TeamCvView({
       include_qa_methodology: saved.include_qa_methodology,
       include_contact_details: saved.include_contact_details,
       custom_prompt: saved.custom_prompt,
+      job_brief: saved.job_brief,
+      job_brief_analyzed: saved.job_brief_analyzed,
+      shared_qualifications_text: saved.shared_qualifications_text,
       executive_summary: saved.executive_summary,
       delivery_approach: saved.delivery_approach,
       team_cv_markdown: saved.team_cv_markdown,
@@ -477,6 +518,8 @@ export default function TeamCvView({
           include_qa_methodology: includeQaMethodology,
           include_contact_details: anonymized || format === 'blind_roster' ? false : includeContactDetails,
           custom_prompt: customPrompt.trim(),
+          job_brief: jobBrief.trim(),
+          shared_qualifications_text: sharedQualifications.trim(),
           members: selectedEntries,
           use_gemini: hasGeminiKey && useGemini,
         }),
@@ -489,6 +532,7 @@ export default function TeamCvView({
       if (!res.ok || !json.draft) {
         throw new Error(json.error || `Failed to generate Team CV preview (HTTP ${res.status})`);
       }
+      setMarkdownEdited(false);
       setPreviewDraft(json.draft);
       setGenerationEngine(json.generation_engine || 'deterministic');
       setBuilderStep('preview');
@@ -502,6 +546,17 @@ export default function TeamCvView({
     } finally {
       setBuildingPreview(false);
     }
+  }
+
+  function setRoleQualificationsConfirmed(confirmed: boolean) {
+    setPreviewDraft((draft) => {
+      if (!draft) return draft;
+      const members = draft.members.map((member) => ({
+        ...member,
+        role_qualifications_confirmed: confirmed && Boolean(member.role_plan?.required_qualifications.length),
+      }));
+      return renderTeamCvDraft({ ...draft, members }, acesProfile);
+    });
   }
 
   async function handleSaveTeamCv() {
@@ -928,15 +983,45 @@ export default function TeamCvView({
                             onChange={(e) => setUseGemini(e.target.checked)}
                           />
                           <span>
-                            <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> <strong>Gemini Synthesis</strong> (grounded pod pitch &amp; bios)
+                            <Sparkles size={12} style={{ verticalAlign: '-2px' }} /> <strong>Gemini Synthesis</strong> (job roles, requirements &amp; CV writing)
                           </span>
                         </label>
                       )}
                     </div>
 
                     <div className="field" style={{ margin: 0 }}>
+                      <label className="label" htmlFor="team-cv-job-brief">Job description or prompt</label>
+                      <textarea
+                        id="team-cv-job-brief"
+                        className="textarea"
+                        rows={6}
+                        placeholder="Paste the job posting, including its required qualifications and responsibilities."
+                        value={jobBrief}
+                        onChange={(e) => setJobBrief(e.target.value)}
+                      />
+                      {jobBrief.trim() && (!hasGeminiKey || !useGemini) && (
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          Enable Gemini Synthesis with a configured key to extract roles and requirements from this prompt.
+                        </span>
+                      )}
+                    </div>
+                    <div className="field" style={{ margin: 0 }}>
+                      <label className="label" htmlFor="team-cv-shared-qualifications">Confirmed qualifications for everyone selected</label>
+                      <textarea
+                        id="team-cv-shared-qualifications"
+                        className="textarea"
+                        rows={3}
+                        placeholder={'Native Tagalog and C2 English\n3–5 years of English-to-Filipino proofreading and copywriting\nContributed to ACES multilingual translation and transcription projects'}
+                        value={sharedQualifications}
+                        onChange={(e) => setSharedQualifications(e.target.value)}
+                      />
+                      <span className="muted" style={{ fontSize: 12 }}>
+                        Enter one fact per line. Each fact appears on every selected member’s CV, including members with an older or empty CV.
+                      </span>
+                    </div>
+                    <div className="field" style={{ margin: 0 }}>
                       <label className="label" style={{ fontSize: 11.5 }}>
-                        Client Brief / Pod Pitch Prompt
+                        Optional writing instructions
                       </label>
                       <textarea
                         className="textarea"
@@ -972,6 +1057,14 @@ export default function TeamCvView({
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <span className="pill pill-blue">{selectedCount} selected for Team CV</span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={!combinedCandidates.some((candidate) => !memberSelections[candidate.key]?.selected)}
+                        onClick={selectVisibleMembers}
+                      >
+                        Select all shown ({combinedCandidates.length})
+                      </button>
                       {selectedCount > 0 && (
                         <button
                           type="button"
@@ -1038,7 +1131,7 @@ export default function TeamCvView({
                                       updateMemberSelection(cand.key, {
                                         selected: true,
                                         podRole: e.target.value as TeamCvPodRole,
-                                        proposedTitle: sel?.proposedTitle || cand.defaultTitle,
+                                        proposedTitle: sel?.proposedTitle || '',
                                       })
                                     }
                                   >
@@ -1051,7 +1144,9 @@ export default function TeamCvView({
                                   <input
                                     className="input"
                                     style={{ fontSize: 12, padding: '5px 8px', minWidth: 170 }}
-                                    value={sel?.proposedTitle ?? cand.defaultTitle}
+                                    value={sel?.proposedTitle || ''}
+                                    aria-label={`Proposed title override for ${cand.name}`}
+                                    placeholder={jobBrief.trim() || projectId ? 'Auto from job' : cand.defaultTitle}
                                     onChange={(e) =>
                                       updateMemberSelection(cand.key, {
                                         selected: true,
@@ -1071,7 +1166,7 @@ export default function TeamCvView({
                                       updateMemberSelection(cand.key, {
                                         selected: true,
                                         podRole: sel?.podRole || cand.defaultRole,
-                                        proposedTitle: sel?.proposedTitle || cand.defaultTitle,
+                                        proposedTitle: sel?.proposedTitle || '',
                                         allocation: e.target.value,
                                       })
                                     }
@@ -1135,12 +1230,51 @@ export default function TeamCvView({
                     </div>
                   </div>
 
+                  {previewDraft.job_brief && !previewDraft.job_brief_analyzed && (
+                    <div className="banner banner-warn">
+                      The job prompt couldn’t be analyzed. Return to the roster and try Gemini Synthesis again. You can still export the qualifications you entered for everyone.
+                    </div>
+                  )}
+
+                  {rolePlans.size > 0 && (
+                    <div className="ai-form-card" style={{ padding: 12, display: 'grid', gap: 8 }}>
+                      <strong>Review qualifications by role</strong>
+                      {[...rolePlans].map(([role, plan]) => (
+                        <div key={role}>
+                          <strong>{role} · {plan.title}</strong>
+                          {plan.required_qualifications.length > 0 ? (
+                            <ul style={{ margin: '4px 0', paddingLeft: 20 }}>
+                              {plan.required_qualifications.map((item) => <li key={item}>{item}</li>)}
+                            </ul>
+                          ) : (
+                            <div className="muted">No mandatory qualifications identified for this role.</div>
+                          )}
+                        </div>
+                      ))}
+                      {membersWithRequirements.length > 0 && (!previewDraft.job_brief || previewDraft.job_brief_analyzed) && (
+                        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                          <input
+                            type="checkbox"
+                            checked={confirmedCount === membersWithRequirements.length}
+                            disabled={markdownEdited}
+                            onChange={(e) => setRoleQualificationsConfirmed(e.target.checked)}
+                          />
+                          <span>
+                            I confirm each of these {membersWithRequirements.length} members meets the listed qualifications for their assigned role.
+                            {confirmedCount > 0 && ` ${confirmedCount} of ${membersWithRequirements.length} confirmed.`}
+                            {markdownEdited && ' To revise this confirmation, regenerate the preview before editing Markdown.'}
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
                   {/* Internal Coverage Gaps (not exported to client PDF) */}
                   {previewDraft.coverage_summary.coverage_gaps.length > 0 && (
                     <div className="banner banner-warn" style={{ flexDirection: 'column', gap: 4, alignItems: 'stretch' }}>
                       <strong>
                         <AlertTriangle size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-                        Internal Coverage Gaps (Excluded from Client-Facing Team CV)
+                        Coverage notes from existing profiles
                       </strong>
                       <ul style={{ margin: 0, paddingLeft: 20, fontSize: 12 }}>
                         {previewDraft.coverage_summary.coverage_gaps.map((g, i) => (
@@ -1299,11 +1433,10 @@ export default function TeamCvView({
                       className="textarea mono"
                       style={{ minHeight: 420, fontSize: 12 }}
                       value={previewDraft.team_cv_markdown}
-                      onChange={(e) =>
-                        setPreviewDraft((d) =>
-                          d ? { ...d, team_cv_markdown: e.target.value } : d
-                        )
-                      }
+                      onChange={(e) => {
+                        setMarkdownEdited(true);
+                        setPreviewDraft((d) => d ? { ...d, team_cv_markdown: e.target.value } : d);
+                      }}
                     />
                   )}
 

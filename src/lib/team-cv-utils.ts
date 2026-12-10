@@ -5,6 +5,7 @@ import type {
   TeamCvFormat,
   TeamCvMemberEntry,
   TeamCvPodRole,
+  TeamCvRecord,
 } from './types';
 
 export const TEAM_CV_FORMATS: Array<{
@@ -225,8 +226,6 @@ export function computeTeamCoverageSummary(
     const memberCorpus = members
       .map((m) =>
         [
-          m.proposed_title,
-          m.bio_summary,
           m.skills.join(' '),
           m.tools.join(' '),
           m.selected_highlights.map((h) => `${h.role_title} ${h.bullets.join(' ')}`).join(' '),
@@ -284,6 +283,39 @@ export function computeTeamCoverageSummary(
     top_skills,
     top_tools,
     coverage_gaps,
+  };
+}
+
+export function getConfirmedTeamCvQualifications(member: TeamCvMemberEntry): string[] {
+  const qualifications = [
+    ...(member.shared_qualifications || []),
+    ...(member.role_qualifications_confirmed ? member.role_plan?.required_qualifications || [] : []),
+  ];
+  return Array.from(new Map(qualifications.map((item) => [item.toLowerCase(), item])).values());
+}
+
+export function renderTeamCvDraft<T extends Omit<TeamCvRecord, 'id' | 'created_at' | 'updated_at'>>(
+  draft: T,
+  acesProfile: AcesCompanyProfile
+): T {
+  return {
+    ...draft,
+    team_cv_markdown: renderTeamCvMarkdown({
+      title: draft.title,
+      projectName: draft.project_name,
+      clientName: draft.client_name,
+      submissionHeader: draft.submission_header,
+      format: draft.format,
+      anonymized: draft.anonymized,
+      includeAcesOverview: draft.include_aces_overview,
+      includeQaMethodology: draft.include_qa_methodology,
+      includeContactDetails: draft.include_contact_details,
+      executiveSummary: draft.executive_summary,
+      deliveryApproach: draft.delivery_approach,
+      acesProfile,
+      members: draft.members,
+      coverage: draft.coverage_summary,
+    }),
   };
 }
 
@@ -379,6 +411,14 @@ export function renderTeamCvMarkdown(params: {
       if (m.credentials.trim() || m.education_summary.trim()) {
         const qual = [m.credentials.trim(), m.education_summary.trim()].filter(Boolean).join(' · ');
         lines.push(`- **Education & Credentials:** ${qual}`);
+      }
+
+      const qualifications = getConfirmedTeamCvQualifications(m);
+      if (qualifications.length > 0) {
+        lines.push('- **ACES-confirmed qualifications**', ...qualifications.map((item) => `- ${item}`));
+      }
+      if (m.role_plan?.responsibilities.length) {
+        lines.push('- **Proposed responsibilities**', ...m.role_plan.responsibilities.map((item) => `- ${item}`));
       }
 
       const highlightLimit = params.format === 'full_dossier' ? 3 : 1;
