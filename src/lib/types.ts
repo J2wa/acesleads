@@ -1333,6 +1333,7 @@ export interface TeamCvMemberEntry {
   proposed_title: string;
   proposed_title_override?: string;
   role_plan?: TeamCvRolePlan;
+  include_role_qualifications?: boolean;
   role_qualifications_confirmed?: boolean;
   shared_qualifications?: string[];
   allocation?: string;

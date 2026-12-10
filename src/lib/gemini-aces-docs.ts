@@ -266,12 +266,11 @@ export async function generateAcesDocumentWithGemini(
     ? `\nPREVIOUS DOCUMENT DRAFT TO REVISE / UPDATE:\n"""\n${params.previousDocumentMarkdown.trim().slice(0, 35000)}\n"""`
     : '';
 
+  const isCompanyProfile = params.documentType === 'company_one_pager' || params.documentType === 'capability_statement';
   const prompt = `You are ACES Intelligence's executive proposal, procurement, and company documentation strategist.
-Your job is to inspect the user's request and produce the requested document grounded STRICTLY in the ACES Company Profile, Knowledge Base Entries, Anonymized Live Bench Summary, Target Client/Partner Context, and Supplied Form Answers below.
+Use the user's brief, company profile, knowledge base, bench summary and supplied answers to draft the requested document.
 
-CRITICAL RULES (NON-NEGOTIABLE):
-1. **ZERO FABRICATION**: NEVER invent facts not present in the context below. Never fabricate legal registration numbers, EIN/TIN, incorporation dates, SOC 2 / ISO 27001 certifications, insurance limits, client testimonials/logos, exact dollar pricing not listed, or custom SLA penalties.
-2. **DETECT MISSING DETAILS & RETURN AN ACTIONABLE FORM**:
+${isCompanyProfile ? 'Produce a complete company profile using the brief. Set status to complete, has_missing_info_form to false, and missing_form_fields to an empty array.' : `2. **DETECT MISSING DETAILS & RETURN AN ACTIONABLE FORM**:
    ${
      params.forceGenerate
        ? `- The user clicked "Generate Best-Effort Draft Anyway" (forceGenerate = true). Produce the complete draft right now with clear \`[TBD: ...]\` markers where facts are still missing, set \`status = "complete"\`, \`has_missing_info_form = false\`, and \`missing_form_fields = []\`.`
@@ -286,6 +285,7 @@ CRITICAL RULES (NON-NEGOTIABLE):
 3. **WHEN ALL NEEDED INFO IS PRESENT**:
    - Set \`status = "complete"\`, \`has_missing_info_form = false\`, \`missing_form_fields = []\`.
    - Deliver a polished, executive-ready Markdown document in \`document_markdown\` using clean \`#\`, \`##\`, \`###\` headings, tables/lists where helpful, and concrete ACES details.
+`}
 4. **CITE SOURCES USED**: List which profile sections or knowledge entry titles you relied on inside \`sources_used\`.
 
 REQUESTED DOCUMENT TYPE: ${ACES_DOC_TYPE_MAP[params.documentType] || params.documentType}
@@ -406,7 +406,7 @@ Return ONLY valid JSON matching the schema.`;
       };
     });
 
-  const hasForm = !params.forceGenerate && Boolean(parsed.has_missing_info_form) && fields.length > 0;
+  const hasForm = !isCompanyProfile && !params.forceGenerate && Boolean(parsed.has_missing_info_form) && fields.length > 0;
   const missingInfoForm: AcesMissingInfoForm | null = hasForm
     ? {
         title:

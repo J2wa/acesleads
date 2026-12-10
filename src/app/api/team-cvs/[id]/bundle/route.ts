@@ -4,7 +4,7 @@ import { canManageProjects } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { buildResumePdfBytes } from '@/lib/resume-pdf';
 import { buildTeamCvPdfBytes } from '@/lib/team-cv-pdf';
-import { getConfirmedTeamCvQualifications } from '@/lib/team-cv-utils';
+import { getTeamCvQualifications } from '@/lib/team-cv-utils';
 import type { TeamCvMemberEntry } from '@/lib/types';
 import { buildZipBytes } from '@/lib/zip-builder';
 
@@ -16,9 +16,9 @@ function buildIndividualMemberMarkdown(
   if (member.bio_summary?.trim()) {
     sections.push(`## Profile\n${member.bio_summary.trim()}`);
   }
-  const qualifications = getConfirmedTeamCvQualifications(member);
+  const qualifications = getTeamCvQualifications(member);
   if (qualifications.length > 0) {
-    sections.push(`## ACES-Confirmed Qualifications\n${qualifications.map((item) => `- ${item}`).join('\n')}`);
+    sections.push(`## Qualifications\n${qualifications.map((item) => `- ${item}`).join('\n')}`);
   }
   const responsibilities = member.role_plan?.responsibilities || [];
   if (responsibilities.length > 0) {

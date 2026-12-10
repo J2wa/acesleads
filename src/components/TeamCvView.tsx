@@ -327,7 +327,7 @@ export default function TeamCvView({
   const membersWithRequirements = previewDraft?.members.filter(
     (member) => member.role_plan?.required_qualifications.length
   ) || [];
-  const confirmedCount = membersWithRequirements.filter((member) => member.role_qualifications_confirmed).length;
+  const includedCount = membersWithRequirements.filter((member) => member.include_role_qualifications ?? member.role_qualifications_confirmed).length;
 
   function openNewBuilder(targetProjId?: string) {
     const proj = targetProjId ? projects.find((p) => p.id === targetProjId) || null : null;
@@ -548,12 +548,12 @@ export default function TeamCvView({
     }
   }
 
-  function setRoleQualificationsConfirmed(confirmed: boolean) {
+  function setRoleQualificationsIncluded(include: boolean) {
     setPreviewDraft((draft) => {
       if (!draft) return draft;
       const members = draft.members.map((member) => ({
         ...member,
-        role_qualifications_confirmed: confirmed && Boolean(member.role_plan?.required_qualifications.length),
+        include_role_qualifications: include && Boolean(member.role_plan?.required_qualifications.length),
       }));
       return renderTeamCvDraft({ ...draft, members }, acesProfile);
     });
@@ -1213,7 +1213,7 @@ export default function TeamCvView({
                         {previewDraft.coverage_summary.specialist_count} Specialist)
                       </strong>
                       <span className="pill pill-muted">
-                        Engine: {generationEngine === 'gemini' ? 'Gemini Grounded Synthesis' : 'Grounded Pod Builder'}
+                        Engine: {generationEngine === 'gemini' ? 'Gemini Synthesis' : 'Grounded Pod Builder'}
                       </span>
                     </div>
                     <div className="chip-group" style={{ gap: 6 }}>
@@ -1255,14 +1255,14 @@ export default function TeamCvView({
                         <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
                           <input
                             type="checkbox"
-                            checked={confirmedCount === membersWithRequirements.length}
+                            checked={includedCount === membersWithRequirements.length}
                             disabled={markdownEdited}
-                            onChange={(e) => setRoleQualificationsConfirmed(e.target.checked)}
+                            onChange={(e) => setRoleQualificationsIncluded(e.target.checked)}
                           />
                           <span>
-                            I confirm each of these {membersWithRequirements.length} members meets the listed qualifications for their assigned role.
-                            {confirmedCount > 0 && ` ${confirmedCount} of ${membersWithRequirements.length} confirmed.`}
-                            {markdownEdited && ' To revise this confirmation, regenerate the preview before editing Markdown.'}
+                            Include role qualifications in the CVs for these {membersWithRequirements.length} members.
+                            {includedCount > 0 && ` ${includedCount} of ${membersWithRequirements.length} included.`}
+                            {markdownEdited && ' To change this selection, regenerate the preview before editing Markdown.'}
                           </span>
                         </label>
                       )}

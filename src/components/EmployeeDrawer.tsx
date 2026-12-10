@@ -601,10 +601,6 @@ export default function EmployeeDrawer({
   async function handleRunTailor() {
     if (!employee) return;
     setTailorErr('');
-    if (!resumeText.trim()) {
-      setTailorErr('Master resume is empty. Paste or upload a resume in Profile & Master Resume first.');
-      return;
-    }
     if (!jobDescription.trim() && !customPrompt.trim()) {
       setTailorErr('Provide a Job Description / Project Brief or a Custom Tailoring Prompt.');
       return;
@@ -1648,7 +1644,7 @@ export default function EmployeeDrawer({
                   }}
                 >
                   <div>
-                    <span className="kicker">MASTER RESUME (SOURCE OF TRUTH)</span>
+                    <span className="kicker">MASTER RESUME</span>
                     <h3 className="card-title" style={{ marginTop: 2 }}>
                       Resume Content{' '}
                       <span className="mono" style={{ fontSize: 11.5, color: 'var(--muted)', fontWeight: 500 }}>
@@ -2187,7 +2183,7 @@ export default function EmployeeDrawer({
 
                       {tailorResult.missing_or_watchout_gaps.length > 0 && (
                         <div className="banner banner-warn" style={{ flexDirection: 'column', gap: 4 }}>
-                          <strong>Honest Gaps / Watchouts (Not Fabricated):</strong>
+                          <strong>Gaps / Watchouts:</strong>
                           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>
                             {tailorResult.missing_or_watchout_gaps.map((g, idx) => (
                               <li key={idx}>{g}</li>
