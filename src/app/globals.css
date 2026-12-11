@@ -4136,3 +4136,88 @@ textarea {
 }
 
 
+
+/* Compact pipeline used on phone-width screens. */
+.mobile-pipeline,
+.mobile-pipeline-list,
+.mobile-pipeline-dialog form {
+  display: grid;
+  gap: 12px;
+}
+
+.mobile-pipeline-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mobile-pipeline-search {
+  grid-column: 1 / -1;
+}
+
+.mobile-pipeline label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.mobile-pipeline :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.mobile-pipeline-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-pipeline-card {
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+
+.mobile-pipeline-card :is(h2, p),
+.mobile-pipeline-dialog :is(h2, p) {
+  margin: 0;
+}
+
+.mobile-pipeline-card h2,
+.mobile-pipeline-dialog h2 {
+  font-size: 17px;
+}
+
+.mobile-pipeline-card p {
+  margin-top: 5px;
+}
+
+.mobile-pipeline .btn {
+  min-height: 44px;
+}
+
+.mobile-pipeline-card > .btn-secondary {
+  margin-top: 10px;
+}
+
+.mobile-pipeline-dialog {
+  width: min(440px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: 16px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.mobile-pipeline-dialog::backdrop {
+  background: rgb(10 20 48 / 58%);
+}
+
+.mobile-pipeline-error {
+  color: var(--danger);
+}
