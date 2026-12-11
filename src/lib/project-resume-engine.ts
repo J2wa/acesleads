@@ -395,7 +395,7 @@ export const ACES_PROJECT_PRESET_MAP: Record<AcesProjectCategory, AcesProjectPre
     AcesProjectPreset
   >;
 
-export const RESUME_DESIGN_TEMPLATES: Array<{
+export const TEAM_CV_DESIGN_TEMPLATES: Array<{
   id: ResumeDesignTemplate;
   label: string;
   description: string;
@@ -425,6 +425,15 @@ export const RESUME_DESIGN_TEMPLATES: Array<{
     label: 'Charcoal Compact',
     description: 'Compact ATS-friendly header with monospace metadata rail',
   },
+];
+
+export const RESUME_DESIGN_TEMPLATES: typeof TEAM_CV_DESIGN_TEMPLATES = [
+  ...TEAM_CV_DESIGN_TEMPLATES,
+  { id: 'aubergine_banded', label: 'Aubergine Banded', description: 'Plum banner, gold section accents, and serif typography' },
+  { id: 'terracotta_sidebar', label: 'Terracotta Sidebar', description: 'Terracotta side rail and a warm tinted header' },
+  { id: 'blue_centered', label: 'Blue Centered', description: 'Centered sans-serif masthead with a blue double rule' },
+  { id: 'olive_compact', label: 'Olive Compact', description: 'Compact spacing with a light olive header and monospace contact details' },
+  { id: 'graphite_classic', label: 'Graphite Classic', description: 'Left-aligned serif layout with a crisp monochrome hierarchy' },
 ];
 
 export const RESUME_EXPERIENCE_VARIANTS: Array<{

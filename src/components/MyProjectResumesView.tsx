@@ -20,6 +20,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { getBatchResumeContent } from '@/lib/batch-prompt-utils';
 import { formatShortDate } from '@/lib/constants';
 import {
   ACES_PROJECT_CATEGORY_PRESETS,
@@ -414,7 +415,7 @@ export default function MyProjectResumesView({
                         onClick={() =>
                           openPrintableResume({
                             fullName: latest.preferred_resume_name,
-                            headline: latest.headline,
+                            ...getBatchResumeContent(latest),
                             targetRoleLabel: latest.target_role_label,
                             email: latest.visible_contact?.email,
                             phone: latest.visible_contact?.phone,
@@ -422,7 +423,6 @@ export default function MyProjectResumesView({
                             linkedinUrl: latest.visible_contact?.linkedin_url,
                             portfolioUrl: latest.visible_contact?.portfolio_url,
                             projectLabel: latest.project_name,
-                            resumeMarkdown: latest.resume_markdown,
                             designTemplate: latest.design_template,
                           })
                         }

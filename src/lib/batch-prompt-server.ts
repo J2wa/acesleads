@@ -6,6 +6,7 @@ import {
 } from './gemini';
 import {
   buildPromptFilename,
+  getBatchResumeContent,
   getResourceCode,
   hashStringSeed,
   parsePromptDirectives,
@@ -25,7 +26,6 @@ import type {
 export interface PromptModeRunOptions {
   customPrompt: string;
   assignmentLabel?: string;
-  submissionHeader?: string;
   companyPool?: string[];
   filenamePattern?: string;
   onePageStrict?: boolean;
@@ -145,9 +145,6 @@ export function buildDeterministicPromptResumePreview(
   const resourceId = (opts.resourceIdOverride || getResourceCode(employee.id)).trim();
   const preferredName = (employee.preferred_resume_name || employee.full_name || `Resource ${resourceId}`).trim();
   const assignmentLabel = (opts.assignmentLabel ?? directives.assignment_label).trim();
-  const submissionHeader =
-    (opts.submissionHeader ?? directives.submission_header ?? 'Submitted by ACES Intelligence').trim() ||
-    'Submitted by ACES Intelligence';
   const companyPool =
     opts.companyPool && opts.companyPool.length > 0
       ? opts.companyPool
@@ -305,7 +302,7 @@ export function buildDeterministicPromptResumePreview(
     match_score: matchScore,
     design_template: designTemplate,
     experience_variant: matchType === 'direct' ? 'relevance_classic' : 'transferable_specialist',
-    headline: submissionHeader,
+    headline: '',
     tailored_summary: profileSummary,
     resume_markdown: mdSections.join('\n\n'),
     visible_contact: visibleContact,
@@ -320,7 +317,6 @@ export function buildDeterministicPromptResumePreview(
     resource_id: resourceId,
     is_adhoc: Boolean(opts.isAdhoc),
     prompt_mode: true,
-    submission_header: submissionHeader,
     needs_review: false,
     company_pool_matches: poolResult.companyPoolMatches,
     traceability_notes: traceabilityNotes,
@@ -398,12 +394,11 @@ ${opts.customPrompt}
 APP CONFIGURATION:
 - Target Project Name: ${project.name}
 - Assignment Label: ${baseDraft.project_name}
-- Required Submission Header: ${baseDraft.submission_header || 'Submitted by ACES Intelligence'}
 - One-Page Strict Limit: ${baseDraft.one_page_strict ? 'YES (keep concise: 2 sentences profile + languages + 1-3 roles x 1-2 bullets + education)' : 'No'}
 - Suggested experience order:
 ${JSON.stringify(baseDraft.selected_experiences, null, 2)}
 
-Use approved contact details and the requested submission header. Use the format requested in the brief, or use Profile, Language Skills, Selected Experience and Education sections. Return the completed CV in resume_markdown.
+Omit submission headers and bylines, even if requested in the brief. Use approved contact details and the format requested in the brief, or use Profile, Language Skills, Selected Experience and Education sections. Return the completed CV in resume_markdown.
 
 RESOURCE PROFILE:
 ${JSON.stringify(dossier, null, 2)}
@@ -471,8 +466,11 @@ Return ONLY valid JSON matching the schema.`;
       : baseDraft.traceability_notes || [];
 
     const proposedRole = (parsed.proposed_role || '').trim();
-    const markdown = (parsed.resume_markdown || '').trim();
-    if (!markdown) return baseDraft;
+    const { resumeMarkdown } = getBatchResumeContent({
+      ...baseDraft,
+      resume_markdown: parsed.resume_markdown || '',
+    });
+    if (!resumeMarkdown) return baseDraft;
 
     const directives = parsePromptDirectives(opts.customPrompt);
     const assignmentLabel = (opts.assignmentLabel ?? directives.assignment_label).trim();
@@ -493,7 +491,7 @@ Return ONLY valid JSON matching the schema.`;
       match_type: parsed.match_type === 'direct' ? 'direct' : baseDraft.match_type,
       match_score: matchScore,
       tailored_summary: (parsed.profile_summary || '').trim() || baseDraft.tailored_summary,
-      resume_markdown: markdown,
+      resume_markdown: resumeMarkdown,
       needs_review: false,
       needs_review_reason: undefined,
       ready_to_generate: true,

@@ -33,7 +33,9 @@ interface ThemeColors {
   serif?: boolean;
 }
 
-const TEAM_PDF_THEMES: Record<ResumeDesignTemplate, ThemeColors> = {
+const TEAM_PDF_THEMES: Partial<Record<ResumeDesignTemplate, ThemeColors>> & {
+  cobalt_executive: ThemeColors;
+} = {
   cobalt_executive: {
     headerBg: '0.039 0.078 0.188 rg',
     accentBar: '0.082 0.282 0.929 rg',

@@ -30,28 +30,28 @@ function writeU32(buf: Uint8Array, offset: number, val: number) {
   buf[offset + 3] = (val >>> 24) & 0xff;
 }
 
-function deduplicateZipName(rawName: string, seen: Map<string, number>): string {
+function deduplicateZipName(rawName: string, seen: Set<string>): string {
   const clean = (rawName || 'file.pdf')
     .replace(/^\/+/, '')
     .replace(/\.\./g, '_')
     .trim() || 'file.pdf';
 
-  const count = seen.get(clean) || 0;
-  seen.set(clean, count + 1);
-  if (count === 0) return clean;
-
   const dotIdx = clean.lastIndexOf('.');
-  if (dotIdx > 0) {
-    return `${clean.slice(0, dotIdx)}_${count + 1}${clean.slice(dotIdx)}`;
+  const stem = dotIdx > 0 ? clean.slice(0, dotIdx) : clean;
+  const extension = dotIdx > 0 ? clean.slice(dotIdx) : '';
+  let name = clean;
+  for (let suffix = 2; seen.has(name.toLowerCase()); suffix++) {
+    name = `${stem}_${suffix}${extension}`;
   }
-  return `${clean}_${count + 1}`;
+  seen.add(name.toLowerCase());
+  return name;
 }
 
 export function buildZipBytes(
   entries: Array<{ name: string; data: Uint8Array }>
 ): Uint8Array {
   const encoder = new TextEncoder();
-  const seenNames = new Map<string, number>();
+  const seenNames = new Set<string>();
 
   const now = new Date();
   const dosTime =

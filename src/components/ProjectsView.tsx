@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import ResumeMarkdownImport from './ResumeMarkdownImport';
 import {
   AlertTriangle,
   Archive,
@@ -32,6 +33,7 @@ import {
   type BatchPromptPreset,
   formatNeedsReviewList,
   formatPromptBatchMarkdown,
+  getBatchResumeContent,
   getResourceCode,
   parsePastedResourceRecords,
   parsePromptDirectives,
@@ -144,7 +146,7 @@ export default function ProjectsView({
 
   // Batch Resume Generator Modal State
   const [batchModalOpen, setBatchModalOpen] = useState(false);
-  const [batchMode, setBatchMode] = useState<BatchResumeMode>('project');
+  const [batchMode, setBatchMode] = useState<BatchResumeMode | 'markdown'>('project');
   const [batchStep, setBatchStep] = useState<'select' | 'preview' | 'results'>('select');
   const [empSearch, setEmpSearch] = useState('');
   const [empDomainFilter, setEmpDomainFilter] = useState('all');
@@ -173,9 +175,6 @@ export default function ProjectsView({
   const [promptText, setPromptText] = useState<string>(BATCH_PROMPT_PRESETS[0].prompt);
   const [promptAssignmentLabel, setPromptAssignmentLabel] = useState<string>(
     BATCH_PROMPT_PRESETS[0].assignment_label
-  );
-  const [promptSubmissionHeader, setPromptSubmissionHeader] = useState<string>(
-    BATCH_PROMPT_PRESETS[0].submission_header
   );
   const [promptCompanyPoolText, setPromptCompanyPoolText] = useState<string>(
     BATCH_PROMPT_PRESETS[0].company_pool.join(', ')
@@ -466,7 +465,6 @@ export default function ProjectsView({
     setPromptPresetId(preset.id);
     setPromptText(preset.prompt);
     setPromptAssignmentLabel(preset.assignment_label);
-    setPromptSubmissionHeader(preset.submission_header);
     setPromptCompanyPoolText(preset.company_pool.join(', '));
     setPromptFilenamePattern(preset.filename_pattern);
     setPromptOnePageStrict(preset.one_page_strict);
@@ -489,13 +487,12 @@ export default function ProjectsView({
   function handleAutoDetectFromPrompt() {
     const detected = parsePromptDirectives(promptText);
     if (detected.assignment_label) setPromptAssignmentLabel(detected.assignment_label);
-    if (detected.submission_header) setPromptSubmissionHeader(detected.submission_header);
     if (detected.company_pool.length > 0) {
       setPromptCompanyPoolText(detected.company_pool.join(', '));
     }
     if (detected.filename_pattern) setPromptFilenamePattern(detected.filename_pattern);
     setPromptOnePageStrict(detected.one_page_strict || true);
-    onToast('Auto-detected assignment, company pool, submission header, and filename format.');
+    onToast('Auto-detected assignment, company pool, and filename format.');
   }
 
   function toggleEmpSelection(id: string) {
@@ -550,7 +547,6 @@ export default function ProjectsView({
               employee_ids: chunkIds,
               custom_prompt: promptText.trim(),
               assignment_label: promptAssignmentLabel.trim(),
-              submission_header: promptSubmissionHeader.trim() || 'Submitted by ACES Intelligence',
               company_pool: companyPool,
               filename_pattern: promptFilenamePattern.trim(),
               one_page_strict: promptOnePageStrict,
@@ -767,7 +763,6 @@ export default function ProjectsView({
         | 'headline'
         | 'target_role_label'
         | 'filename'
-        | 'submission_header'
         | 'tailored_summary'
         | 'resume_markdown'
         | 'design_template'
@@ -1210,7 +1205,7 @@ export default function ProjectsView({
                                 onClick={() =>
                                   openPrintableResume({
                                     fullName: latest.preferred_resume_name,
-                                    headline: latest.headline,
+                                    ...getBatchResumeContent(latest),
                                     targetRoleLabel: latest.target_role_label,
                                     email: latest.visible_contact?.email,
                                     phone: latest.visible_contact?.phone,
@@ -1218,7 +1213,6 @@ export default function ProjectsView({
                                     linkedinUrl: latest.visible_contact?.linkedin_url,
                                     portfolioUrl: latest.visible_contact?.portfolio_url,
                                     projectLabel: latest.project_name,
-                                    resumeMarkdown: latest.resume_markdown,
                                     designTemplate: latest.design_template,
                                   })
                                 }
@@ -1697,9 +1691,9 @@ export default function ProjectsView({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span className="kicker">BATCH RESUME GENERATOR · {activeProject.name}</span>
                   <span className={`pill ${batchMode === 'prompt' ? 'pill-blue' : 'pill-muted'}`}>
-                    {batchMode === 'prompt' ? 'Prompt Mode' : 'Standard Mode'}
+                    {batchMode === 'markdown' ? 'Markdown Import' : batchMode === 'prompt' ? 'Prompt Mode' : 'Standard Mode'}
                   </span>
-                  <div className="chip-group" style={{ gap: 4 }}>
+                  {batchMode !== 'markdown' && <div className="chip-group" style={{ gap: 4 }}>
                     <span className={`pill ${batchStep === 'select' ? 'pill-blue' : 'pill-muted'}`}>
                       1. Select
                     </span>
@@ -1709,11 +1703,13 @@ export default function ProjectsView({
                     <span className={`pill ${batchStep === 'results' ? 'pill-blue' : 'pill-muted'}`}>
                       3. Results
                     </span>
-                  </div>
+                  </div>}
                 </div>
                 <h3 style={{ margin: '4px 0 0' }}>
                   {batchStep === 'select' &&
-                    (batchMode === 'prompt'
+                    (batchMode === 'markdown'
+                      ? 'Import Markdown resumes'
+                      : batchMode === 'prompt'
                       ? 'Step 1: Prompt & Resource Selection (Per-Resource Batch)'
                       : 'Step 1: Select Employees & Variation Options')}
                   {batchStep === 'preview' && `Step 2: Preview & Edit CV Drafts (${previews.length})`}
@@ -1733,13 +1729,12 @@ export default function ProjectsView({
             <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {/* Step 1: Mode Switcher, Prompt Config (if Prompt Mode), Variation Controls & Selector */}
               {batchStep === 'select' && (
-                <>
-                  {/* Mode Switcher */}
                   <div className="seg" role="tablist" aria-label="Batch Generation Mode" style={{ alignSelf: 'flex-start' }}>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={batchMode === 'project'}
+                      disabled={buildingPreview}
                       className={`seg-btn ${batchMode === 'project' ? 'active' : ''}`}
                       onClick={() => setBatchMode('project')}
                     >
@@ -1749,13 +1744,29 @@ export default function ProjectsView({
                       type="button"
                       role="tab"
                       aria-selected={batchMode === 'prompt'}
+                      disabled={buildingPreview}
                       className={`seg-btn ${batchMode === 'prompt' ? 'active' : ''}`}
                       onClick={() => setBatchMode('prompt')}
                     >
                       <Sparkles size={13} /> Prompt Mode (Custom Prompt Batch)
                     </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={batchMode === 'markdown'}
+                      disabled={buildingPreview}
+                      className={`seg-btn ${batchMode === 'markdown' ? 'active' : ''}`}
+                      onClick={() => setBatchMode('markdown')}
+                    >
+                      <FileText size={13} /> Markdown Import
+                    </button>
                   </div>
+              )}
 
+              {batchMode === 'markdown' && <ResumeMarkdownImport />}
+
+              {batchStep === 'select' && batchMode !== 'markdown' && (
+                <>
                   {batchMode === 'prompt' && (
                     <div className="card card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12, borderColor: 'rgba(21, 72, 237, 0.25)', background: '#f8faff' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -1783,7 +1794,7 @@ export default function ProjectsView({
                             type="button"
                             className="btn btn-secondary btn-sm"
                             onClick={handleAutoDetectFromPrompt}
-                            title="Re-parse assignment, company pool, submission header & filename pattern from your prompt"
+                            title="Re-parse assignment, company pool, and filename pattern from your prompt"
                           >
                             Auto-Detect Settings
                           </button>
@@ -1811,18 +1822,6 @@ export default function ProjectsView({
                             onChange={(e) => setPromptAssignmentLabel(e.target.value)}
                           />
                         </div>
-                        <div className="field" style={{ margin: 0 }}>
-                          <label className="label" style={{ fontSize: 11.5 }}>Submission Header</label>
-                          <input
-                            className="input"
-                            placeholder="e.g. Submitted by ACES Intelligence"
-                            value={promptSubmissionHeader}
-                            onChange={(e) => setPromptSubmissionHeader(e.target.value)}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid-2" style={{ gap: 10 }}>
                         <div className="field" style={{ margin: 0 }}>
                           <label className="label" style={{ fontSize: 11.5 }}>
                             Filename Pattern <span style={{ fontWeight: 400, color: 'var(--muted)' }}>(tokens: [ResourceID], [FirstName], [LastName], [FullName])</span>
@@ -1933,7 +1932,7 @@ export default function ProjectsView({
                           onChange={(e) => setRandomizeDesign(e.target.checked)}
                         />
                         <span>
-                          <strong>Randomize PDF Design</strong> across batch (5 themes)
+                          <strong>Randomize PDF Design</strong> across batch ({RESUME_DESIGN_TEMPLATES.length} themes)
                         </span>
                       </label>
                       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}>
@@ -2324,11 +2323,6 @@ export default function ProjectsView({
                                     <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--blue)', marginTop: 2 }}>
                                       {draft.target_role_label}
                                     </div>
-                                    {draft.submission_header && (
-                                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 1 }}>
-                                        {draft.submission_header}
-                                      </div>
-                                    )}
                                     <div className="mono" style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }}>
                                       {draft.filename}
                                     </div>
@@ -2430,7 +2424,7 @@ export default function ProjectsView({
                                         onClick={() =>
                                           openPdfPreviewTab({
                                             fullName: draft.preferred_resume_name,
-                                            headline: draft.headline,
+                                            ...getBatchResumeContent(draft),
                                             targetRoleLabel: draft.target_role_label,
                                             email: draft.visible_contact?.email,
                                             phone: draft.visible_contact?.phone,
@@ -2438,10 +2432,8 @@ export default function ProjectsView({
                                             linkedinUrl: draft.visible_contact?.linkedin_url,
                                             portfolioUrl: draft.visible_contact?.portfolio_url,
                                             projectLabel: draft.project_name,
-                                            resumeMarkdown: draft.resume_markdown,
                                             designTemplate: draft.design_template,
                                             customFilename: draft.filename,
-                                            submissionHeader: draft.submission_header,
                                             compactOnePage: draft.one_page_strict,
                                           })
                                         }
@@ -2504,7 +2496,7 @@ export default function ProjectsView({
                                           </div>
                                         )}
 
-                                        <div className="grid-3" style={{ gap: 8 }}>
+                                        <div className="grid-2" style={{ gap: 8 }}>
                                           <div className="field" style={{ margin: 0 }}>
                                             <label className="label" style={{ fontSize: 11 }}>Proposed Role / Assignment Label</label>
                                             <input
@@ -2513,19 +2505,6 @@ export default function ProjectsView({
                                               onChange={(e) =>
                                                 updateDraftField(draft.employee_id, {
                                                   target_role_label: e.target.value,
-                                                })
-                                              }
-                                            />
-                                          </div>
-                                          <div className="field" style={{ margin: 0 }}>
-                                            <label className="label" style={{ fontSize: 11 }}>Submission Header / Headline</label>
-                                            <input
-                                              className="input"
-                                              value={draft.headline}
-                                              onChange={(e) =>
-                                                updateDraftField(draft.employee_id, {
-                                                  headline: e.target.value,
-                                                  submission_header: e.target.value,
                                                 })
                                               }
                                             />
@@ -2723,7 +2702,7 @@ export default function ProjectsView({
               )}
             </div>
 
-            <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
+            {batchMode !== 'markdown' && <div className="modal-foot" style={{ justifyContent: 'space-between' }}>
               {batchStep === 'select' && (() => {
                 const targetCount = batchMode === 'prompt' ? selectedEmpIds.length + parsedAdhocCount : selectedEmpIds.length;
                 const canRun = batchMode === 'prompt' ? targetCount > 0 && Boolean(promptText.trim()) : targetCount > 0;
@@ -2848,7 +2827,7 @@ export default function ProjectsView({
                   </button>
                 </>
               )}
-            </div>
+            </div>}
           </div>
         </div>
       )}

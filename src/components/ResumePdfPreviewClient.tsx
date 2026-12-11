@@ -16,6 +16,7 @@ import {
   Printer,
   ShieldCheck,
 } from 'lucide-react';
+import { getBatchResumeContent } from '@/lib/batch-prompt-utils';
 import { formatShortDate } from '@/lib/constants';
 import {
   RESUME_DESIGN_TEMPLATES,
@@ -171,6 +172,8 @@ export default function ResumePdfPreviewClient({
     RESUME_EXPERIENCE_VARIANTS.find((v) => v.id === resume.experience_variant)?.label ||
     resume.experience_variant;
 
+  const resumeContent = getBatchResumeContent(resume);
+
   const isPreviewingDifferentTheme = selectedTemplate !== resume.design_template;
 
   return (
@@ -269,7 +272,7 @@ export default function ResumePdfPreviewClient({
             onClick={() =>
               openPrintableResume({
                 fullName: resume.preferred_resume_name || resume.employee_name,
-                headline: resume.headline,
+                ...resumeContent,
                 targetRoleLabel: resume.target_role_label,
                 email: resume.visible_contact?.email,
                 phone: resume.visible_contact?.phone,
@@ -277,10 +280,8 @@ export default function ResumePdfPreviewClient({
                 linkedinUrl: resume.visible_contact?.linkedin_url,
                 portfolioUrl: resume.visible_contact?.portfolio_url,
                 projectLabel: resume.project_name,
-                resumeMarkdown: resume.resume_markdown,
                 designTemplate: selectedTemplate,
                 customFilename: resume.filename,
-                submissionHeader: resume.submission_header,
                 compactOnePage: resume.one_page_strict,
               })
             }
@@ -350,14 +351,14 @@ export default function ResumePdfPreviewClient({
             <article className={`pdf-preview-sheet theme-${selectedTemplate}`}>
               <div className={`pdf-sheet-banner theme-${selectedTemplate}`}>
                 <h1>{resume.preferred_resume_name || resume.employee_name}</h1>
-                {resume.headline && <div className="pdf-sheet-headline">{resume.headline}</div>}
+                {resumeContent.headline && <div className="pdf-sheet-headline">{resumeContent.headline}</div>}
                 {resume.target_role_label && (
                   <div className="pdf-sheet-target-role">{resume.target_role_label}</div>
                 )}
                 {contactSummaryLine && <div className="pdf-sheet-contact">{contactSummaryLine}</div>}
               </div>
               <div className="pdf-sheet-content">
-                <SheetMarkdownRenderer markdown={resume.resume_markdown} />
+                <SheetMarkdownRenderer markdown={resumeContent.resumeMarkdown} />
               </div>
             </article>
           )}

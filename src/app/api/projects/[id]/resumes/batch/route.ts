@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk, requireUser } from '@/lib/api-helpers';
 import { canManageProjects } from '@/lib/auth';
-import { getResourceCode } from '@/lib/batch-prompt-utils';
+import { getBatchResumeContent, getResourceCode } from '@/lib/batch-prompt-utils';
 import { db } from '@/lib/db';
 import {
   buildGroundedProjectResumePreview,
@@ -161,11 +161,14 @@ export async function POST(
       const designTemplate = draftInput.design_template || basePreview.design_template;
       const experienceVariant = draftInput.experience_variant || basePreview.experience_variant;
       const targetRoleLabel = (draftInput.target_role_label ?? basePreview.target_role_label).trim();
-      const headline = (draftInput.headline ?? basePreview.headline).trim();
       const tailoredSummary = (draftInput.tailored_summary ?? basePreview.tailored_summary).trim();
-      const resumeMarkdown = (draftInput.resume_markdown ?? basePreview.resume_markdown).trim();
+      const { headline, resumeMarkdown } = getBatchResumeContent({
+        headline: (draftInput.headline ?? basePreview.headline).trim(),
+        resume_markdown: (draftInput.resume_markdown ?? basePreview.resume_markdown).trim(),
+        prompt_mode: isPromptDraft,
+        submission_header: draftInput.submission_header,
+      });
       const filename = (draftInput.filename || basePreview.filename).trim();
-      const submissionHeader = draftInput.submission_header?.trim() || undefined;
       const onePageStrict = draftInput.one_page_strict ?? body.one_page_strict ?? false;
       const visibleContact = draftInput.visible_contact || resolveVisibleContact(emp);
       const preferredName =
@@ -205,7 +208,6 @@ export async function POST(
           resumeMarkdown,
           designTemplate,
           customFilename: filename,
-          submissionHeader,
           compactOnePage: onePageStrict,
         });
 
@@ -264,7 +266,6 @@ export async function POST(
           generated_by: user.id,
           generated_by_name: user.full_name,
           resource_id: resourceId,
-          submission_header: submissionHeader,
           prompt_mode: isPromptDraft,
           prompt_excerpt: promptExcerpt,
           one_page_strict: onePageStrict,

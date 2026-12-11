@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { jsonError, requireUser } from '@/lib/api-helpers';
 import { canManageProjects } from '@/lib/auth';
+import { getBatchResumeContent } from '@/lib/batch-prompt-utils';
 import { db } from '@/lib/db';
 import { buildResumePdfBytes } from '@/lib/resume-pdf';
 import type { ProjectResumeDraftPreview, ProjectResumeRecord } from '@/lib/types';
@@ -67,7 +68,7 @@ export async function GET(
       name: r.filename,
       data: buildResumePdfBytes({
         fullName: r.preferred_resume_name || r.employee_name,
-        headline: r.headline,
+        ...getBatchResumeContent(r),
         targetRoleLabel: r.target_role_label,
         email: r.visible_contact?.email,
         phone: r.visible_contact?.phone,
@@ -75,10 +76,8 @@ export async function GET(
         linkedinUrl: r.visible_contact?.linkedin_url,
         portfolioUrl: r.visible_contact?.portfolio_url,
         projectLabel: r.project_name,
-        resumeMarkdown: r.resume_markdown,
         designTemplate: r.design_template,
         customFilename: r.filename,
-        submissionHeader: r.submission_header,
         compactOnePage: r.one_page_strict,
       }),
     }));
@@ -125,7 +124,7 @@ export async function POST(
     };
 
     const eligibleDrafts = (Array.isArray(body.drafts) ? body.drafts : []).filter(
-      (d) => d && !d.needs_review && d.ready_to_generate !== false && Boolean((d.resume_markdown || '').trim())
+      (d) => d && !d.needs_review && d.ready_to_generate !== false && Boolean(getBatchResumeContent(d).resumeMarkdown.trim())
     );
 
     if (eligibleDrafts.length === 0) {
@@ -145,7 +144,7 @@ export async function POST(
         name: fname,
         data: buildResumePdfBytes({
           fullName: d.preferred_resume_name || d.employee_name || 'Candidate',
-          headline: d.headline,
+          ...getBatchResumeContent(d),
           targetRoleLabel: d.target_role_label,
           email: d.visible_contact?.email,
           phone: d.visible_contact?.phone,
@@ -153,10 +152,8 @@ export async function POST(
           linkedinUrl: d.visible_contact?.linkedin_url,
           portfolioUrl: d.visible_contact?.portfolio_url,
           projectLabel: d.project_name || project.name,
-          resumeMarkdown: d.resume_markdown,
           designTemplate: d.design_template,
           customFilename: fname,
-          submissionHeader: d.submission_header,
           compactOnePage: d.one_page_strict,
         }),
       };

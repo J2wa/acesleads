@@ -11,6 +11,7 @@ export interface ResumePdfExportPayload {
   linkedinUrl?: string;
   portfolioUrl?: string;
   projectLabel?: string;
+  contactLine?: string;
   resumeMarkdown: string;
   designTemplate?: ResumeDesignTemplate;
   customFilename?: string;
@@ -35,6 +36,26 @@ interface ThemeColors {
   compact?: boolean;
   serif?: boolean;
   monospaceContact?: boolean;
+  fullWidthHeader?: boolean;
+  sectionAccent?: boolean;
+}
+
+function createPdfTheme(
+  palette: { background: string | null; accent: string; ink: string; onBanner: string; rule: string },
+  layout: Pick<ThemeColors, 'leftSidebar' | 'centeredHeader' | 'compact' | 'serif' | 'monospaceContact' | 'fullWidthHeader' | 'sectionAccent'>
+): ThemeColors {
+  return {
+    headerBg: palette.background ? `${palette.background} rg` : null,
+    accentBar: `${palette.accent} rg`,
+    headerText: `${palette.onBanner} rg`,
+    headerSub: `${palette.onBanner} rg`,
+    headerContact: `${palette.onBanner} rg`,
+    sectionText: `${palette.ink} rg`,
+    ruleStroke: `${palette.rule} RG`,
+    bodyText: '0.12 0.14 0.17 rg',
+    mutedText: '0.37 0.39 0.42 rg',
+    ...layout,
+  };
 }
 
 const PDF_THEMES: Record<ResumeDesignTemplate, ThemeColors> = {
@@ -48,6 +69,8 @@ const PDF_THEMES: Record<ResumeDesignTemplate, ThemeColors> = {
     ruleStroke: '0.84 0.88 0.94 RG',
     bodyText: '0.10 0.15 0.28 rg',
     mutedText: '0.43 0.49 0.60 rg',
+    fullWidthHeader: true,
+    sectionAccent: true,
   },
   slate_minimal: {
     headerBg: null,
@@ -84,6 +107,7 @@ const PDF_THEMES: Record<ResumeDesignTemplate, ThemeColors> = {
     bodyText: '0.10 0.18 0.18 rg',
     mutedText: '0.38 0.47 0.46 rg',
     leftSidebar: true,
+    sectionAccent: true,
   },
   charcoal_compact: {
     headerBg: '0.118 0.161 0.231 rg', // Charcoal Slate (#1e293b)
@@ -97,11 +121,32 @@ const PDF_THEMES: Record<ResumeDesignTemplate, ThemeColors> = {
     mutedText: '0.42 0.47 0.54 rg',
     compact: true,
     monospaceContact: true,
+    fullWidthHeader: true,
   },
+  aubergine_banded: createPdfTheme(
+    { background: '0.22 0.10 0.25', accent: '0.71 0.50 0.21', ink: '0.31 0.16 0.33', onBanner: '1 0.97 0.92', rule: '0.83 0.77 0.82' },
+    { fullWidthHeader: true, serif: true, sectionAccent: true }
+  ),
+  terracotta_sidebar: createPdfTheme(
+    { background: '0.98 0.92 0.88', accent: '0.64 0.29 0.20', ink: '0.48 0.22 0.14', onBanner: '0.31 0.16 0.13', rule: '0.86 0.74 0.67' },
+    { leftSidebar: true, sectionAccent: true }
+  ),
+  blue_centered: createPdfTheme(
+    { background: null, accent: '0.10 0.33 0.50', ink: '0.10 0.29 0.45', onBanner: '0.08 0.19 0.32', rule: '0.51 0.67 0.80' },
+    { centeredHeader: true }
+  ),
+  olive_compact: createPdfTheme(
+    { background: '0.92 0.94 0.85', accent: '0.33 0.40 0.20', ink: '0.24 0.31 0.16', onBanner: '0.15 0.21 0.11', rule: '0.72 0.76 0.62' },
+    { fullWidthHeader: true, compact: true, monospaceContact: true }
+  ),
+  graphite_classic: createPdfTheme(
+    { background: null, accent: '0.21 0.21 0.21', ink: '0.18 0.18 0.18', onBanner: '0.11 0.11 0.11', rule: '0.62 0.62 0.62' },
+    { serif: true }
+  ),
 };
 
 function sanitizePdfText(input: string): string {
-  return (input || '')
+  return (input || '').normalize('NFC')
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
@@ -110,14 +155,15 @@ function sanitizePdfText(input: string): string {
     .replace(/\u2192/g, '->')
     .replace(/\u00B7/g, '|')
     .replace(/\u00A0/g, ' ')
-    .replace(/[^\x20-\x7E\n]/g, ' ');
+    .replace(/[^\x20-\x7E\xA1-\xFF\n]/g, ' ');
 }
 
 function pdfEscape(str: string): string {
   return sanitizePdfText(str)
     .replace(/\\/g, '\\\\')
     .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
+    .replace(/\)/g, '\\)')
+    .replace(/[\xA1-\xFF]/g, (char) => `\\${char.charCodeAt(0).toString(8)}`);
 }
 
 function stripInlineMarkdown(text: string): string {
@@ -183,7 +229,6 @@ class ResumePdfDoc {
   private readonly submissionHeader: string;
   private readonly compactOnePage: boolean;
   private readonly footerNote: string;
-  private readonly template: ResumeDesignTemplate;
   private readonly theme: ThemeColors;
   private readonly bodyFont: string;
   private readonly boldFont: string;
@@ -210,7 +255,6 @@ class ResumePdfDoc {
     this.submissionHeader = (payload.submissionHeader || '').trim();
     this.compactOnePage = Boolean(payload.compactOnePage);
     this.footerNote = payload.footerNote;
-    this.template = payload.template;
     this.theme = PDF_THEMES[payload.template] || PDF_THEMES.cobalt_executive;
     this.bodyFont = this.theme.serif ? '/F3' : '/F1';
     this.boldFont = this.theme.serif ? '/F4' : '/F2';
@@ -240,11 +284,11 @@ class ResumePdfDoc {
     }
 
     if (isFirst) {
-      if (this.template === 'cobalt_executive' || this.template === 'charcoal_compact') {
+      const contactLines = this.contactLine ? wrapText(this.contactLine, 100) : [];
+      if (theme.fullWidthHeader) {
         const hasTarget = Boolean(this.targetRoleLabel);
-        const hasContact = Boolean(this.contactLine);
         const bannerHeight =
-          (this.theme.compact ? 74 : 84) + (hasTarget ? 14 : 0) + (hasContact ? 14 : 0);
+          (this.theme.compact ? 74 : 84) + (hasTarget ? 14 : 0) + contactLines.length * 14;
         if (theme.headerBg) {
           ops.push(theme.headerBg);
           ops.push(`0 ${this.pageHeight - bannerHeight} ${this.pageWidth} ${bannerHeight} re f`);
@@ -271,17 +315,16 @@ class ResumePdfDoc {
             `BT ${this.boldFont} 8.8 Tf ${this.marginX} ${y} Td (${pdfEscape(this.targetRoleLabel.slice(0, 92))}) Tj ET`
           );
         }
-        if (this.contactLine) {
+        for (const contactLine of contactLines) {
           y -= 15;
           ops.push(theme.headerContact);
           const cFont = theme.monospaceContact ? this.monoFont : this.bodyFont;
           ops.push(
-            `BT ${cFont} 8.2 Tf ${this.marginX} ${y} Td (${pdfEscape(this.contactLine.slice(0, 108))}) Tj ET`
+            `BT ${cFont} 8.2 Tf ${this.marginX} ${y} Td (${pdfEscape(contactLine)}) Tj ET`
           );
         }
         this.cursorY = this.pageHeight - bannerHeight - 22;
       } else if (theme.centeredHeader) {
-        // Editorial serif centered masthead
         let y = this.pageHeight - 42;
         const cleanName = sanitizePdfText(this.fullName).slice(0, 62);
         ops.push(theme.headerText);
@@ -304,12 +347,11 @@ class ResumePdfDoc {
             `BT ${this.boldFont} 9 Tf ${this.centeredX(cleanRole, 9)} ${y} Td (${pdfEscape(cleanRole)}) Tj ET`
           );
         }
-        if (this.contactLine) {
+        for (const contactLine of contactLines) {
           y -= 14;
-          const cleanContact = sanitizePdfText(this.contactLine).slice(0, 104);
           ops.push(theme.headerContact);
           ops.push(
-            `BT ${this.bodyFont} 8.5 Tf ${this.centeredX(cleanContact, 8.5)} ${y} Td (${pdfEscape(cleanContact)}) Tj ET`
+            `BT ${this.bodyFont} 8.5 Tf ${this.centeredX(contactLine, 8.5)} ${y} Td (${pdfEscape(contactLine)}) Tj ET`
           );
         }
         y -= 10;
@@ -319,8 +361,7 @@ class ResumePdfDoc {
         ops.push(`${this.marginX} ${y - 3} m ${this.pageWidth - this.marginX} ${y - 3} l S`);
         this.cursorY = y - 18;
       } else {
-        // Slate minimal or Emerald modern clean header
-        const bannerHeight = 86 + (this.targetRoleLabel ? 14 : 0) + (this.contactLine ? 14 : 0);
+        const bannerHeight = 86 + (this.targetRoleLabel ? 14 : 0) + contactLines.length * 14;
         if (theme.headerBg) {
           ops.push(theme.headerBg);
           ops.push(
@@ -346,11 +387,11 @@ class ResumePdfDoc {
             `BT ${this.boldFont} 9 Tf ${this.marginX} ${y} Td (${pdfEscape(this.targetRoleLabel.slice(0, 92))}) Tj ET`
           );
         }
-        if (this.contactLine) {
+        for (const contactLine of contactLines) {
           y -= 14;
           ops.push(theme.headerContact);
           ops.push(
-            `BT ${this.bodyFont} 8.5 Tf ${this.marginX} ${y} Td (${pdfEscape(this.contactLine.slice(0, 108))}) Tj ET`
+            `BT ${this.bodyFont} 8.5 Tf ${this.marginX} ${y} Td (${pdfEscape(contactLine)}) Tj ET`
           );
         }
         y -= 10;
@@ -359,7 +400,7 @@ class ResumePdfDoc {
         this.cursorY = y - 18;
       }
     } else {
-      if (this.template === 'cobalt_executive' || this.template === 'charcoal_compact') {
+      if (theme.fullWidthHeader) {
         if (theme.headerBg) {
           ops.push(theme.headerBg);
           ops.push(`0 ${this.pageHeight - 34} ${this.pageWidth} 34 re f`);
@@ -393,14 +434,11 @@ class ResumePdfDoc {
   addSectionHeading(title: string) {
     this.ensureSpace(this.compactOnePage ? 26 : 32);
     this.cursorY -= this.compactOnePage ? 4 : this.theme.compact ? 6 : 8;
-    if (this.template === 'cobalt_executive' || this.template === 'emerald_modern') {
+    if (this.theme.sectionAccent) {
       this.currentPage.push(this.theme.accentBar);
       this.currentPage.push(`${this.marginX} ${this.cursorY - 2} 3 12 re f`);
     }
-    const textX =
-      this.template === 'cobalt_executive' || this.template === 'emerald_modern'
-        ? this.marginX + 9
-        : this.marginX;
+    const textX = this.theme.sectionAccent ? this.marginX + 9 : this.marginX;
     this.currentPage.push(this.theme.sectionText);
     this.currentPage.push(
       `BT ${this.boldFont} ${this.theme.compact || this.compactOnePage ? 10 : 11} Tf ${textX} ${this.cursorY} Td (${pdfEscape(title.toUpperCase())}) Tj ET`
@@ -497,11 +535,10 @@ class ResumePdfDoc {
 
     objects.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
     objects.push('');
-    objects.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
-    objects.push('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n');
-    objects.push('5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >>\nendobj\n');
-    objects.push('6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold >>\nendobj\n');
-    objects.push('7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n');
+    const fonts = ['Helvetica', 'Helvetica-Bold', 'Times-Roman', 'Times-Bold', 'Courier'];
+    for (const [index, font] of fonts.entries()) {
+      objects.push(`${index + 3} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /${font} /Encoding /WinAnsiEncoding >>\nendobj\n`);
+    }
 
     let nextObj = 8;
     for (const pageOps of this.pages) {
@@ -561,7 +598,7 @@ export function buildResumePdfBytes(payload: ResumePdfExportPayload): Uint8Array
     fullName: payload.fullName,
     headline: resolvedHeadline,
     targetRoleLabel: (payload.targetRoleLabel || '').trim(),
-    contactLine: contactParts.join('  |  '),
+    contactLine: payload.contactLine ?? contactParts.join('  |  '),
     projectLabel: payload.projectLabel || '',
     submissionHeader: subHeader,
     compactOnePage: Boolean(payload.compactOnePage),
@@ -724,6 +761,7 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
   if (!win) return;
 
   const tpl = payload.designTemplate || 'cobalt_executive';
+  const theme = PDF_THEMES[tpl] || PDF_THEMES.cobalt_executive;
   const contactBits = [
     payload.email,
     payload.phone,
@@ -736,11 +774,18 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
     .filter(Boolean);
 
   const fontStack =
-    tpl === 'editorial_serif'
+    theme.serif
       ? 'Georgia, "Times New Roman", serif'
       : '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 
-  const bannerCss =
+  const bannerOverrides: Partial<Record<ResumeDesignTemplate, string>> = {
+    aubergine_banded: 'background: #381a40; color: #fff7eb; border-bottom: 4px solid #b58036; padding: 22px 26px;',
+    terracotta_sidebar: 'background: #faebe0; color: #4f2921; border-left: 8px solid #a34a33; padding: 20px 24px;',
+    blue_centered: 'background: #fff; color: #143052; text-align: center; border-bottom: 4px double #82abcc; padding: 18px 4px;',
+    olive_compact: 'background: #ebf0d9; color: #26361c; border-bottom: 4px solid #546633; padding: 16px 20px;',
+    graphite_classic: 'background: #fff; color: #1c1c1c; border-bottom: 2px solid #9e9e9e; padding: 14px 4px;',
+  };
+  const bannerCss = bannerOverrides[tpl] ?? (
     tpl === 'slate_minimal'
       ? 'background: #ffffff; color: #0f172a; border-bottom: 2px solid #334155; padding: 14px 4px;'
       : tpl === 'editorial_serif'
@@ -749,10 +794,11 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
           ? 'background: #f2fbf9; color: #0b3b36; border-left: 8px solid #0f766e; padding: 20px 24px; border-radius: 10px;'
           : tpl === 'charcoal_compact'
             ? 'background: #1e293b; color: #ffffff; border-bottom: 4px solid #475569; padding: 18px 22px; border-radius: 10px;'
-            : 'background: #0a1430; color: #fff; border-bottom: 4px solid #1548ed; padding: 22px 26px; border-radius: 12px;';
+            : 'background: #0a1430; color: #fff; border-bottom: 4px solid #1548ed; padding: 22px 26px; border-radius: 12px;');
 
-  const h2Color =
-    tpl === 'emerald_modern'
+  const h2Color = bannerOverrides[tpl]
+    ? `rgb(${theme.sectionText.split(' ').slice(0, 3).map((channel) => Math.round(Number(channel) * 255)).join(' ')})`
+    : tpl === 'emerald_modern'
       ? '#0f766e'
       : tpl === 'charcoal_compact'
         ? '#334155'
@@ -768,12 +814,12 @@ export function openPrintableResume(payload: ResumePdfExportPayload): void {
 <meta charset="utf-8" />
 <title>${escapeHtml(payload.fullName)} — Resume${payload.projectLabel ? ` (${escapeHtml(payload.projectLabel)})` : ''}</title>
 <style>
-  body { font-family: ${fontStack}; color: #0a1430; margin: 0; padding: 30px; line-height: ${tpl === 'charcoal_compact' ? '1.42' : '1.55'}; max-width: 820px; margin-inline: auto; }
+  body { font-family: ${fontStack}; color: #0a1430; margin: 0; padding: 30px; line-height: ${theme.compact ? '1.42' : '1.55'}; max-width: 820px; margin-inline: auto; }
   .banner { ${bannerCss} margin-bottom: 20px; }
   .banner h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.02em; }
   .banner .headline { font-size: 13.5px; opacity: 0.88; margin-bottom: 6px; }
   .banner .target-role { font-size: 12px; font-weight: 700; letter-spacing: 0.03em; margin-bottom: 6px; opacity: 0.95; }
-  .banner .contact { font-size: 11.8px; opacity: 0.82; font-family: ${tpl === 'charcoal_compact' ? 'ui-monospace, monospace' : 'inherit'}; word-break: break-word; }
+  .banner .contact { font-size: 11.8px; opacity: 0.82; font-family: ${theme.monospaceContact ? 'ui-monospace, monospace' : 'inherit'}; word-break: break-word; }
   h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.08em; color: ${h2Color}; border-bottom: 1px solid #dce3f2; padding-bottom: 4px; margin: 18px 0 8px; }
   h3 { font-size: 14.5px; color: #0a1430; margin: 12px 0 4px; }
   .doc-title { font-size: 15px; font-weight: 700; color: #0a1430; margin: 6px 0; }

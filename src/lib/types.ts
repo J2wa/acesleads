@@ -912,12 +912,20 @@ export type AcesProjectCategory =
   | 'image_video_annotation'
   | 'custom';
 
-export type ResumeDesignTemplate =
+export type TeamCvDesignTemplate =
   | 'cobalt_executive'
   | 'slate_minimal'
   | 'editorial_serif'
   | 'emerald_modern'
   | 'charcoal_compact';
+
+export type ResumeDesignTemplate =
+  | TeamCvDesignTemplate
+  | 'aubergine_banded'
+  | 'terracotta_sidebar'
+  | 'blue_centered'
+  | 'olive_compact'
+  | 'graphite_classic';
 
 export type ResumeExperienceVariant =
   | 'relevance_classic'

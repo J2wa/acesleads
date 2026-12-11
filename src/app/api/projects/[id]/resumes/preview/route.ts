@@ -66,7 +66,6 @@ export async function POST(
       use_ai_polish?: boolean;
       custom_prompt?: string;
       assignment_label?: string;
-      submission_header?: string;
       company_pool?: string[];
       filename_pattern?: string;
       one_page_strict?: boolean;
@@ -100,9 +99,6 @@ export async function POST(
 
       const directives = parsePromptDirectives(customPrompt);
       const assignmentLabel = (body.assignment_label ?? directives.assignment_label).trim();
-      const submissionHeader =
-        (body.submission_header ?? directives.submission_header ?? 'Submitted by ACES Intelligence').trim() ||
-        'Submitted by ACES Intelligence';
       const companyPool =
         Array.isArray(body.company_pool) && body.company_pool.length > 0
           ? body.company_pool.map((c) => String(c).trim()).filter(Boolean)
@@ -155,7 +151,7 @@ export async function POST(
             match_score: 0,
             design_template: body.default_design || 'cobalt_executive',
             experience_variant: 'transferable_specialist',
-            headline: submissionHeader,
+            headline: '',
             tailored_summary: '',
             resume_markdown: '',
             visible_contact: {},
@@ -178,7 +174,6 @@ export async function POST(
             resource_id: target.resourceId,
             is_adhoc: target.isAdhoc,
             prompt_mode: true,
-            submission_header: submissionHeader,
             needs_review: true,
             needs_review_reason: missingGap,
             company_pool_matches: [],
@@ -192,7 +187,6 @@ export async function POST(
         return buildPromptBatchPreviewForCandidate(target.employee, project, {
           customPrompt,
           assignmentLabel,
-          submissionHeader,
           companyPool,
           filenamePattern,
           onePageStrict,
