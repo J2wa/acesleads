@@ -17,7 +17,6 @@ export interface ResumePdfExportPayload {
   customFilename?: string;
   submissionHeader?: string;
   compactOnePage?: boolean;
-  footerNote?: string;
 }
 
 interface ThemeColors {
@@ -226,9 +225,7 @@ class ResumePdfDoc {
   private readonly targetRoleLabel: string;
   private readonly contactLine: string;
   private readonly projectLabel: string;
-  private readonly submissionHeader: string;
   private readonly compactOnePage: boolean;
-  private readonly footerNote: string;
   private readonly theme: ThemeColors;
   private readonly bodyFont: string;
   private readonly boldFont: string;
@@ -242,9 +239,7 @@ class ResumePdfDoc {
     targetRoleLabel: string;
     contactLine: string;
     projectLabel: string;
-    submissionHeader?: string;
     compactOnePage?: boolean;
-    footerNote: string;
     template: ResumeDesignTemplate;
   }) {
     this.fullName = payload.fullName || 'Candidate Resume';
@@ -252,9 +247,7 @@ class ResumePdfDoc {
     this.targetRoleLabel = payload.targetRoleLabel;
     this.contactLine = payload.contactLine;
     this.projectLabel = payload.projectLabel;
-    this.submissionHeader = (payload.submissionHeader || '').trim();
     this.compactOnePage = Boolean(payload.compactOnePage);
-    this.footerNote = payload.footerNote;
     this.theme = PDF_THEMES[payload.template] || PDF_THEMES.cobalt_executive;
     this.bodyFont = this.theme.serif ? '/F3' : '/F1';
     this.boldFont = this.theme.serif ? '/F4' : '/F2';
@@ -508,28 +501,6 @@ class ResumePdfDoc {
   }
 
   buildBytes(): Uint8Array {
-    const totalPages = this.pages.length;
-    for (let i = 0; i < totalPages; i++) {
-      const ops = this.pages[i];
-      ops.push(`${this.theme.ruleStroke} 0.5 w`);
-      ops.push(`${this.marginX} 38 m ${this.pageWidth - this.marginX} 38 l S`);
-      ops.push(this.theme.mutedText);
-      const defaultFooter =
-        this.submissionHeader && this.projectLabel
-          ? `${this.submissionHeader}  |  ${this.projectLabel}`
-          : this.submissionHeader ||
-            (this.projectLabel
-              ? `ACES Intelligence  |  ${this.projectLabel}`
-              : 'ACES Intelligence  |  Specialist Profile');
-      const footerLeft = this.footerNote || defaultFooter;
-      ops.push(
-        `BT ${this.bodyFont} 8 Tf ${this.marginX} 24 Td (${pdfEscape(footerLeft.slice(0, 82))}) Tj ET`
-      );
-      ops.push(
-        `BT ${this.bodyFont} 8 Tf ${this.pageWidth - 96} 24 Td (Page ${i + 1} of ${totalPages}) Tj ET`
-      );
-    }
-
     const objects: string[] = [];
     const pageObjNums: number[] = [];
 
@@ -600,9 +571,7 @@ export function buildResumePdfBytes(payload: ResumePdfExportPayload): Uint8Array
     targetRoleLabel: (payload.targetRoleLabel || '').trim(),
     contactLine: payload.contactLine ?? contactParts.join('  |  '),
     projectLabel: payload.projectLabel || '',
-    submissionHeader: subHeader,
     compactOnePage: Boolean(payload.compactOnePage),
-    footerNote: payload.footerNote || '',
     template: payload.designTemplate || 'cobalt_executive',
   });
 
