@@ -10,7 +10,6 @@ export interface BatchPromptPreset {
   id: 'verbolabs_education_localization' | 'aces_client_one_pager' | 'blank_custom';
   label: string;
   assignment_label: string;
-  submission_header: string;
   company_pool: string[];
   filename_pattern: string;
   one_page_strict: boolean;
@@ -21,16 +20,15 @@ export const VERBOLABS_MASTER_PROMPT = `Generate a batch of individual CV drafts
 
 Assignment: VerboLabs education localization. Tailor each CV for bilingual proofreading of Filipino educational websites and courses against English source material. Use the manager’s brief and individual profile to select a proposed role, summarize language capabilities, and describe relevant work in reverse chronological order.
 Company pool: RWS, Appen, Remotasks, Outlier, Mercor, Telus, Micro1, Alorica, Concentrix.
-Use the submission header “Submitted by ACES Intelligence”, approved contact details, and filename ACES-VerboLabs-[ResourceID]-CV.`;
+Use approved contact details and filename ACES-VerboLabs-[ResourceID]-CV.`;
 
-export const ACES_CLIENT_ONE_PAGER_PROMPT = `Create one tailored one-page English CV for every selected ACES Intelligence resource. Use the manager’s brief and individual profile to choose the proposed role and highlight relevant qualifications. Include the display name, approved contact details, “Submitted by ACES Intelligence”, a concise profile, languages, skills, selected work and education.`;
+export const ACES_CLIENT_ONE_PAGER_PROMPT = `Create one tailored one-page English CV for every selected ACES Intelligence resource. Use the manager’s brief and individual profile to choose the proposed role and highlight relevant qualifications. Include the display name, approved contact details, a concise profile, languages, skills, selected work and education.`;
 
 export const BATCH_PROMPT_PRESETS: BatchPromptPreset[] = [
   {
     id: 'verbolabs_education_localization',
     label: 'VerboLabs Education Localization (Tagalog/Filipino)',
     assignment_label: 'VerboLabs education localization',
-    submission_header: 'Submitted by ACES Intelligence',
     company_pool: [
       'RWS',
       'Appen',
@@ -50,7 +48,6 @@ export const BATCH_PROMPT_PRESETS: BatchPromptPreset[] = [
     id: 'aces_client_one_pager',
     label: 'ACES Client 1-Page Submission',
     assignment_label: 'Client Evaluation Pod',
-    submission_header: 'Submitted by ACES Intelligence',
     company_pool: [],
     filename_pattern: 'ACES-[FullName]-[ResourceID]-CV',
     one_page_strict: true,
@@ -60,7 +57,6 @@ export const BATCH_PROMPT_PRESETS: BatchPromptPreset[] = [
     id: 'blank_custom',
     label: 'Custom Prompt (Blank)',
     assignment_label: '',
-    submission_header: 'Submitted by ACES Intelligence',
     company_pool: [],
     filename_pattern: '[FullName]_[ProjectName]_Resume',
     one_page_strict: true,
@@ -70,7 +66,6 @@ export const BATCH_PROMPT_PRESETS: BatchPromptPreset[] = [
 
 export interface DetectedPromptDirectives {
   assignment_label: string;
-  submission_header: string;
   company_pool: string[];
   filename_pattern: string;
   one_page_strict: boolean;
@@ -81,15 +76,6 @@ export function parsePromptDirectives(rawPrompt: string): DetectedPromptDirectiv
   const text = (rawPrompt || '').trim();
   const assignmentMatch = text.match(/Assignment:\s*([^\n.!?]+)/i);
   const assignmentLabel = assignmentMatch ? assignmentMatch[1].trim().replace(/[,.;:]+$/g, '').trim() : '';
-
-  let submissionHeader = 'Submitted by ACES Intelligence';
-  const submittedQuoted = text.match(/["“](Submitted by [^"”\n]+)["”]/i);
-  const submittedPlain = text.match(/\b(Submitted by ACES Intelligence)\b/i);
-  if (submittedQuoted?.[1]) {
-    submissionHeader = submittedQuoted[1].trim().replace(/[,.;:]+$/g, '').trim();
-  } else if (submittedPlain?.[1]) {
-    submissionHeader = submittedPlain[1].trim().replace(/[,.;:]+$/g, '').trim();
-  }
 
   let companyPool: string[] = [];
   const poolMatch = text.match(/company pool[^:\n]*:\s*([^\n.]+)/i);
@@ -113,7 +99,6 @@ export function parsePromptDirectives(rawPrompt: string): DetectedPromptDirectiv
 
   return {
     assignment_label: assignmentLabel,
-    submission_header: submissionHeader,
     company_pool: companyPool,
     filename_pattern: filenamePattern,
     one_page_strict: onePageStrict,
@@ -858,9 +843,39 @@ export function formatNeedsReviewList(previews: ProjectResumeDraftPreview[]): st
     .join('\n');
 }
 
+export function getBatchResumeContent(
+  resume: Partial<Pick<ProjectResumeDraftPreview, 'headline' | 'resume_markdown' | 'prompt_mode' | 'submission_header'>>
+): { headline: string; resumeMarkdown: string } {
+  const headline = resume.headline || '';
+  const resumeMarkdown = resume.resume_markdown || '';
+  if (!resume.prompt_mode && !resume.submission_header) {
+    return { headline, resumeMarkdown };
+  }
+
+  const normalizeLine = (line: string) =>
+    line.trim().replace(/^#{1,6}\s+/, '').replace(/^[-+>]\s+/, '')
+      .replace(/^[*_`"“]+|[*_`"”.]+$/g, '').trim().toLowerCase();
+  const legacyHeader = normalizeLine(resume.submission_header || '');
+  const isSubmissionHeader = (line: string) => {
+    const normalized = normalizeLine(line);
+    return Boolean(legacyHeader && normalized === legacyHeader) ||
+      /^(?:submitted by\s+|submission header\s*:)/.test(normalized);
+  };
+
+  return {
+    headline: isSubmissionHeader(headline) ? '' : headline,
+    resumeMarkdown: resumeMarkdown.split(/\r?\n/)
+      .filter((line) => !isSubmissionHeader(line)).join('\n').trim(),
+  };
+}
+
 export function formatPromptBatchMarkdown(previews: ProjectResumeDraftPreview[]): string {
-  const eligible = previews.filter((p) => !p.needs_review && p.ready_to_generate && p.resume_markdown.trim());
-  const cvBlocks = eligible.map((d) => {
+  const cvBlocks: string[] = [];
+  for (const d of previews) {
+    if (d.needs_review || !d.ready_to_generate) continue;
+    const { headline, resumeMarkdown } = getBatchResumeContent(d);
+    if (!resumeMarkdown.trim()) continue;
+
     const contactParts = [
       d.visible_contact?.email,
       d.visible_contact?.phone,
@@ -872,13 +887,13 @@ export function formatPromptBatchMarkdown(previews: ProjectResumeDraftPreview[])
     const headerLines = [
       `# ${d.preferred_resume_name}`,
       `**${d.target_role_label}**`,
-      `${d.submission_header || d.headline || 'Submitted by ACES Intelligence'}`,
     ];
+    if (headline) headerLines.push(headline);
     if (contactParts.length > 0) {
       headerLines.push(contactParts.join(' | '));
     }
-    return `<!-- File: ${d.filename} -->\n${headerLines.join('\n')}\n\n${d.resume_markdown.trim()}`;
-  });
+    cvBlocks.push(`<!-- File: ${d.filename} -->\n${headerLines.join('\n')}\n\n${resumeMarkdown.trim()}`);
+  }
 
   const needsReviewText = formatNeedsReviewList(previews);
   if (needsReviewText) {

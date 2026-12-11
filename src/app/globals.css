@@ -3994,6 +3994,56 @@ textarea {
   border-radius: 10px;
 }
 
+.pdf-preview-sheet.theme-aubergine_banded,
+.pdf-preview-sheet.theme-graphite_classic {
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.pdf-preview-sheet.theme-olive_compact {
+  line-height: 1.42;
+}
+
+.pdf-sheet-banner.theme-aubergine_banded {
+  background: #381a40;
+  color: #fff7eb;
+  border-bottom-color: #b58036;
+}
+
+.pdf-sheet-banner.theme-terracotta_sidebar {
+  background: #faebe0;
+  color: #4f2921;
+  border-bottom: none;
+  border-left: 8px solid #a34a33;
+}
+
+.pdf-sheet-banner.theme-blue_centered {
+  background: #fff;
+  color: #143052;
+  text-align: center;
+  border-bottom: 4px double #82abcc;
+  padding: 14px 4px;
+  border-radius: 0;
+}
+
+.pdf-sheet-banner.theme-olive_compact {
+  background: #ebf0d9;
+  color: #26361c;
+  border-bottom-color: #546633;
+  padding: 14px 20px;
+}
+
+.pdf-sheet-banner.theme-olive_compact .pdf-sheet-contact {
+  font-family: ui-monospace, monospace;
+}
+
+.pdf-sheet-banner.theme-graphite_classic {
+  background: #fff;
+  color: #1c1c1c;
+  border-bottom: 2px solid #9e9e9e;
+  padding: 12px 4px;
+  border-radius: 0;
+}
+
 .pdf-sheet-banner h1 {
   margin: 0 0 4px;
   font-size: 24px;
@@ -4044,6 +4094,12 @@ textarea {
 .pdf-preview-sheet.theme-slate_minimal .pdf-sheet-h2 {
   color: #1e293b;
 }
+
+.pdf-preview-sheet.theme-aubergine_banded .pdf-sheet-h2 { color: #4f2954; }
+.pdf-preview-sheet.theme-terracotta_sidebar .pdf-sheet-h2 { color: #7a3824; }
+.pdf-preview-sheet.theme-blue_centered .pdf-sheet-h2 { color: #1a4a73; }
+.pdf-preview-sheet.theme-olive_compact .pdf-sheet-h2 { color: #3d4f29; }
+.pdf-preview-sheet.theme-graphite_classic .pdf-sheet-h2 { color: #2e2e2e; }
 
 .pdf-sheet-h3 {
   font-size: 14.5px;

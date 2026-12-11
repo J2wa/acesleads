@@ -1,17 +1,13 @@
 import type { NextRequest } from 'next/server';
 import { jsonError, requireUser } from '@/lib/api-helpers';
 import { canManageProjects } from '@/lib/auth';
+import { getBatchResumeContent } from '@/lib/batch-prompt-utils';
 import { db } from '@/lib/db';
+import { RESUME_DESIGN_TEMPLATES } from '@/lib/project-resume-engine';
 import { buildResumePdfBytes } from '@/lib/resume-pdf';
 import type { ResumeDesignTemplate } from '@/lib/types';
 
-const ALLOWED_TEMPLATES = new Set<ResumeDesignTemplate>([
-  'cobalt_executive',
-  'slate_minimal',
-  'editorial_serif',
-  'emerald_modern',
-  'charcoal_compact',
-]);
+const ALLOWED_TEMPLATES = new Set(RESUME_DESIGN_TEMPLATES.map(({ id }) => id));
 
 export async function GET(
   req: NextRequest,
@@ -46,7 +42,7 @@ export async function GET(
 
     const pdfBytes = buildResumePdfBytes({
       fullName: resume.preferred_resume_name || resume.employee_name,
-      headline: resume.headline,
+      ...getBatchResumeContent(resume),
       targetRoleLabel: resume.target_role_label,
       email: resume.visible_contact?.email,
       phone: resume.visible_contact?.phone,
@@ -54,10 +50,8 @@ export async function GET(
       linkedinUrl: resume.visible_contact?.linkedin_url,
       portfolioUrl: resume.visible_contact?.portfolio_url,
       projectLabel: resume.project_name,
-      resumeMarkdown: resume.resume_markdown,
       designTemplate: resolvedTemplate,
       customFilename: resume.filename,
-      submissionHeader: resume.submission_header,
       compactOnePage: resume.one_page_strict,
     });
 

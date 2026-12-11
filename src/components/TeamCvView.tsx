@@ -22,7 +22,7 @@ import {
   Users,
 } from 'lucide-react';
 import { formatShortDate } from '@/lib/constants';
-import { RESUME_DESIGN_TEMPLATES } from '@/lib/project-resume-engine';
+import { TEAM_CV_DESIGN_TEMPLATES } from '@/lib/project-resume-engine';
 import {
   openPrintableTeamCv,
   openTeamCvPdfPreviewTab,
@@ -934,7 +934,7 @@ export default function TeamCvView({
                           value={designTemplate}
                           onChange={(e) => setDesignTemplate(e.target.value as ResumeDesignTemplate)}
                         >
-                          {RESUME_DESIGN_TEMPLATES.map((t) => (
+                          {TEAM_CV_DESIGN_TEMPLATES.map((t) => (
                             <option key={t.id} value={t.id}>{t.label}</option>
                           ))}
                         </select>
@@ -1320,7 +1320,7 @@ export default function TeamCvView({
                           )
                         }
                       >
-                        {RESUME_DESIGN_TEMPLATES.map((t) => (
+                        {TEAM_CV_DESIGN_TEMPLATES.map((t) => (
                           <option key={t.id} value={t.id}>{t.label}</option>
                         ))}
                       </select>
@@ -1478,7 +1478,7 @@ export default function TeamCvView({
                         </span>
                       )}
                       <span className="pill pill-muted">
-                        {RESUME_DESIGN_TEMPLATES.find((t) => t.id === activeSaved.design_template)?.label ||
+                        {TEAM_CV_DESIGN_TEMPLATES.find((t) => t.id === activeSaved.design_template)?.label ||
                           activeSaved.design_template}
                       </span>
                     </div>
