@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   CheckCircle2,
   Handshake,
@@ -13,6 +13,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import MobilePipeline from './MobilePipeline';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   ACTIVE_STAGES,
@@ -58,6 +59,14 @@ interface PipelineViewProps {
   onBatchDeleteOpportunities: (ids: string[]) => Promise<void>;
 }
 
+const COMPACT_PIPELINE_QUERY = '(max-width: 680px)';
+
+function subscribeToCompactLayout(onChange: () => void) {
+  const query = window.matchMedia(COMPACT_PIPELINE_QUERY);
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
+}
+
 export default function PipelineView({
   currentUser,
   team,
@@ -75,6 +84,12 @@ export default function PipelineView({
   onBatchAssignOpportunities,
   onBatchDeleteOpportunities,
 }: PipelineViewProps) {
+  const compactLayout = useSyncExternalStore(
+    subscribeToCompactLayout,
+    () => window.matchMedia(COMPACT_PIPELINE_QUERY).matches,
+    () => false
+  );
+  const [showFullPipeline, setShowFullPipeline] = useState(false);
   const [viewMode, setViewMode] = useState<'board' | 'table'>('board');
   const [search, setSearch] = useState('');
   const [ownerFilter, setOwnerFilter] = useState('all');
@@ -200,6 +215,20 @@ export default function PipelineView({
     }
   }
 
+  if (compactLayout && !showFullPipeline) {
+    return (
+      <MobilePipeline
+        companies={companies}
+        team={team}
+        opportunities={opportunities}
+        currentUser={currentUser}
+        onOpenCompany={onOpenCompany}
+        onUpdateOpportunity={onUpdateOpportunity}
+        onShowFullPipeline={() => setShowFullPipeline(true)}
+      />
+    );
+  }
+
   return (
     <div>
       <div
@@ -229,6 +258,11 @@ export default function PipelineView({
           >
             {showGuide ? 'Hide Guide' : 'Pipeline Guide'}
           </button>
+          {compactLayout && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowFullPipeline(false)}>
+              Compact view
+            </button>
+          )}
           <div className="tabs">
             <button
               type="button"

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.acesintelligence.leads",
+      "sha256_cert_fingerprints": [
+        "EC:35:46:F6:50:75:53:FF:A9:98:F7:A1:23:35:F7:FD:62:5A:70:D0:F2:1B:3C:F7:2E:9F:AA:E9:1A:EF:A9:B2"
+      ]
+    }
+  }
+]
