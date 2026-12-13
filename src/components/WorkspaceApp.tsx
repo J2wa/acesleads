@@ -49,7 +49,6 @@ import type {
   EmployeeAvailability,
   EmployeeDrawerTab,
   EmployeeRecord,
-  InboundEmail,
   Opportunity,
   PartnerRecord,
   ResumeProject,
@@ -69,7 +68,6 @@ import DashboardView from './DashboardView';
 import DiscoveryView from './DiscoveryView';
 import EmployeeDrawer from './EmployeeDrawer';
 import EmployeesView from './EmployeesView';
-import InboxView from './InboxView';
 import MyProjectResumesView from './MyProjectResumesView';
 import MyWorkView from './MyWorkView';
 import OutreachComposerModal from './OutreachComposerModal';
@@ -88,7 +86,6 @@ type NavTab =
   | 'companies'
   | 'company-profile'
   | 'contacts'
-  | 'inbox'
   | 'outreach'
   | 'partners'
   | 'employees'
@@ -107,7 +104,6 @@ const TAB_TITLES: Record<NavTab, string> = {
   companies: 'Companies & Intake',
   'company-profile': 'Company Research Profile',
   contacts: 'Contacts Directory',
-  inbox: 'Shared Inbox',
   outreach: 'Outreach History',
   partners: 'Partners & Contracts',
   employees: 'Employees & Talent Bench',
@@ -282,11 +278,6 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
     [data.partners]
   );
 
-  const unreadInboxCount = useMemo(
-    () => (data.inboundEmails || []).filter((e) => e.status === 'unread').length,
-    [data.inboundEmails]
-  );
-
   const pendingDiscoveryCount = useMemo(
     () => data.discoveryMatches.filter((m) => m.status === 'pending').length,
     [data.discoveryMatches]
@@ -366,27 +357,6 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
       null,
     [data.companies, profileCompanyId]
   );
-
-  function handleOpenReplyComposer(email: InboundEmail) {
-    const cleanSubject = /^re:/i.test(email.subject)
-      ? email.subject
-      : `Re: ${email.subject || 'Following up'}`;
-    const firstName = email.from_name
-      ? email.from_name.replace(/\s*\([^)]*\)\s*/g, ' ').trim().split(/\s+/)[0]
-      : '';
-    setComposerState({
-      open: true,
-      companyId: email.company_id || undefined,
-      contactId: email.contact_id || undefined,
-      externalMode: !email.company_id,
-      initialDraft: {
-        channel: 'email',
-        subject: cleanSubject,
-        body: `Hi ${firstName || 'there'},\n\nThanks for getting back to me.`,
-        pitchSummary: `Reply to inbound email from ${email.from_email} (${email.subject})`,
-      },
-    });
-  }
 
   async function handleMoveCompanyToPipeline(company: Company) {
     await apiMutate('/api/opportunities', 'POST', {
@@ -556,24 +526,11 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             </span>
           </button>
 
-          <button
-            type="button"
-            className={`nav-item ${activeTab === 'inbox' ? 'active' : ''}`}
-            onClick={() => navTo('inbox')}
-          >
+          <a className="nav-item" href="https://mail.acesintelligence.xyz">
             <span className="nav-item-left">
-              <Inbox size={16} /> Shared Inbox
+              <Inbox size={16} /> ACES Mail
             </span>
-            {unreadInboxCount > 0 ? (
-              <span className="nav-count alert" title="Unread inbound replies">
-                {unreadInboxCount}
-              </span>
-            ) : (
-              <span className="nav-count" title="Total received emails">
-                {(data.inboundEmails || []).length}
-              </span>
-            )}
-          </button>
+          </a>
 
           <button
             type="button"
@@ -1076,33 +1033,6 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             />
           )}
 
-          {activeTab === 'inbox' && (
-            <InboxView
-              currentUser={data.currentUser}
-              team={data.team}
-              companies={data.companies}
-              contacts={data.contacts}
-              outreachLogs={data.outreachLogs}
-              inboundEmails={data.inboundEmails || []}
-              settings={data.settings}
-              onRefreshWorkspace={refreshWorkspace}
-              onUpdateEmail={async (id, patch) => {
-                await apiMutate(`/api/mail/${id}`, 'PATCH', patch);
-              }}
-              onDeleteEmail={async (id) => {
-                await apiMutate(`/api/mail/${id}`, 'DELETE');
-                showToast('Inbound email deleted.');
-              }}
-              onCreateContact={async (payload) => {
-                const res = await apiMutate<{ contact: Contact }>('/api/contacts', 'POST', payload);
-                return res.contact;
-              }}
-              onOpenCompany={openCompanyDrawer}
-              onOpenReplyComposer={handleOpenReplyComposer}
-              onToast={showToast}
-            />
-          )}
-
           {activeTab === 'outreach' && (
             <OutreachView
               currentUser={data.currentUser}
@@ -1583,7 +1513,6 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             activeTab === 'projects' ||
             activeTab === 'my-resumes' ||
             activeTab === 'aces-profile' ||
-            activeTab === 'inbox' ||
             activeTab === 'company-profile' ||
             activeTab === 'contacts' ||
             activeTab === 'dashboard' ||
@@ -1597,9 +1526,6 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         >
           <span className="mobile-bottom-icon-wrap">
             <Menu size={18} />
-            {unreadInboxCount > 0 && (
-              <span className="mobile-bottom-badge">{unreadInboxCount}</span>
-            )}
           </span>
           <span>More</span>
         </button>

@@ -49,7 +49,7 @@ interface CommandPaletteProps {
   onOpenCompany: (companyId: string, toolTab?: CompanyDrawerToolTab) => void;
   onOpenEmployee?: (employeeId: string, tab?: EmployeeDrawerTab) => void;
   onOpenComposer: (companyId?: string, opportunityId?: string) => void;
-  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'company-profile' | 'contacts' | 'inbox' | 'outreach' | 'partners' | 'employees' | 'projects' | 'my-resumes' | 'aces-profile' | 'discovery' | 'templates' | 'settings') => void;
+  onNavigateTab: (tab: 'my-work' | 'dashboard' | 'pipeline' | 'companies' | 'company-profile' | 'contacts' | 'outreach' | 'partners' | 'employees' | 'projects' | 'my-resumes' | 'aces-profile' | 'discovery' | 'templates' | 'settings') => void;
 }
 
 function renderIcon(icon: CommandPaletteAction['icon']) {
