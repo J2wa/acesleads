@@ -1,8 +1,7 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { jsonError, jsonOk } from '@/lib/api-helpers';
 import { db } from '@/lib/db';
-import { ingestInboundEmail, type InboundEmailInput } from '@/lib/inbound-mail';
 
 function safeSecretEqual(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, 'utf8');
@@ -24,74 +23,43 @@ function extractProvidedSecret(req: NextRequest): string {
   return querySecret || '';
 }
 
+const MAIL_ENDPOINT = 'https://mail.acesintelligence.xyz/api/mail/legacy-inbound';
+
 export async function GET() {
-  try {
-    const secret = await db.getEffectiveInboundMailSecret();
-    return jsonOk({
-      ok: true,
-      service: 'acesleads-inbound-mail',
-      configured: Boolean(secret),
-      endpoint: '/api/mail/inbound',
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Health check failed.';
-    return jsonError(message, 500);
-  }
+  return jsonOk({ ok: true, service: 'aces-mail-forwarding', destination: MAIL_ENDPOINT });
 }
 
+// Compatibility endpoint for the deployed Cloudflare worker. The destination
+// performs parsing, mailbox routing, deduplication and storage.
 export async function POST(req: NextRequest) {
+  const secret = process.env.ACES_LEGACY_INBOUND_SECRET;
+  if (!secret || secret.length < 32) return jsonError('ACES Mail forwarding is unavailable.', 503);
   try {
-    const expectedSecret = await db.getEffectiveInboundMailSecret();
-    if (!expectedSecret) {
-      return jsonError(
-        'Inbound mail webhook secret is not configured yet. Open ACES Leads -> Shared Inbox -> Cloudflare Setup and generate a secret first.',
-        503
-      );
+    const inboundSecret = await db.getEffectiveInboundMailSecret();
+    const provided = extractProvidedSecret(req);
+    if (!inboundSecret || !provided || !safeSecretEqual(provided, inboundSecret)) {
+      return jsonError('Unauthorized: invalid inbound secret.', 401);
     }
-
-    const providedSecret = extractProvidedSecret(req);
-    if (!providedSecret || !safeSecretEqual(providedSecret, expectedSecret)) {
-      return jsonError('Unauthorized: invalid or missing x-aces-mail-secret.', 401);
-    }
-
-    const contentType = (req.headers.get('content-type') || '').toLowerCase();
-    let payload: InboundEmailInput;
-
-    if (
-      contentType.includes('message/rfc822') ||
-      contentType.includes('text/plain')
-    ) {
-      const rawMime = await req.text();
-      payload = {
-        raw_mime: rawMime,
-        from: req.headers.get('x-mail-from') || undefined,
-        to: req.headers.get('x-mail-to') || undefined,
-        source: 'cloudflare_worker',
-      };
-    } else {
-      const body = (await req.json()) as InboundEmailInput;
-      payload = {
-        ...body,
-        source: body.source || 'cloudflare_worker',
-      };
-    }
-
-    const result = await ingestInboundEmail(payload);
-
-    return jsonOk({
-      ok: true,
-      id: result.email.id,
-      deduplicated: result.deduplicated,
-      to_email: result.email.to_email,
-      from_email: result.email.from_email,
-      subject: result.email.subject,
-      matched_company_id: result.email.company_id,
-      matched_contact_id: result.email.contact_id,
-      matched_outreach_id: result.email.outreach_log_id,
-      updated_outreach_id: result.updatedOutreachId,
+    const raw = await req.text();
+    if (Buffer.byteLength(raw) > 4 * 1024 * 1024) return jsonError('Message is too large.', 413);
+    const mime = /^(message\/rfc822|text\/plain)/i.test(req.headers.get('content-type') || '');
+    const body = mime ? JSON.stringify({
+      raw_mime: raw,
+      from: req.headers.get('x-mail-from'),
+      to: req.headers.get('x-mail-to'),
+    }) : raw;
+    const response = await fetch(MAIL_ENDPOINT, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-aces-mail-secret': secret },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(25000),
     });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to process inbound email.';
-    return jsonError(message, 400);
+    return new Response(response.body, {
+      status: response.status,
+      headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+    });
+  } catch {
+    return jsonError('Could not forward the message to ACES Mail.', 503);
   }
 }
