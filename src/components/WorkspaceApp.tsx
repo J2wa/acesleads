@@ -1530,6 +1530,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         <button
           type="button"
           className={`mobile-bottom-item ${activeTab === 'my-work' ? 'active' : ''}`}
+          aria-current={activeTab === 'my-work' ? 'page' : undefined}
           onClick={() => navTo('my-work')}
         >
           <span className="mobile-bottom-icon-wrap">
@@ -1542,6 +1543,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         <button
           type="button"
           className={`mobile-bottom-item ${activeTab === 'pipeline' ? 'active' : ''}`}
+          aria-current={activeTab === 'pipeline' ? 'page' : undefined}
           onClick={() => navTo('pipeline')}
         >
           <Kanban size={18} />
@@ -1551,6 +1553,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         <button
           type="button"
           className={`mobile-bottom-item ${activeTab === 'companies' ? 'active' : ''}`}
+          aria-current={activeTab === 'companies' ? 'page' : undefined}
           onClick={() => navTo('companies')}
         >
           <Building2 size={18} />
@@ -1560,6 +1563,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
         <button
           type="button"
           className={`mobile-bottom-item ${activeTab === 'outreach' ? 'active' : ''}`}
+          aria-current={activeTab === 'outreach' ? 'page' : undefined}
           onClick={() => navTo('outreach')}
         >
           <Mail size={18} />
@@ -1568,11 +1572,17 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
         <button
           type="button"
-          className={`mobile-bottom-item ${activeTab === 'partners' ? 'active' : ''}`}
-          onClick={() => navTo('partners')}
+          className={`mobile-bottom-item ${activeTab === 'inbox' ? 'active' : ''}`}
+          aria-current={activeTab === 'inbox' ? 'page' : undefined}
+          onClick={() => navTo('inbox')}
         >
-          <Handshake size={18} />
-          <span>Partners</span>
+          <span className="mobile-bottom-icon-wrap">
+            <Inbox size={18} />
+            {unreadInboxCount > 0 && (
+              <span className="mobile-bottom-badge">{unreadInboxCount}</span>
+            )}
+          </span>
+          <span>Inbox</span>
         </button>
 
         <button
@@ -1583,7 +1593,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
             activeTab === 'projects' ||
             activeTab === 'my-resumes' ||
             activeTab === 'aces-profile' ||
-            activeTab === 'inbox' ||
+            activeTab === 'partners' ||
             activeTab === 'company-profile' ||
             activeTab === 'contacts' ||
             activeTab === 'dashboard' ||
@@ -1595,12 +1605,7 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
           }`}
           onClick={() => setMobileMenuOpen(true)}
         >
-          <span className="mobile-bottom-icon-wrap">
-            <Menu size={18} />
-            {unreadInboxCount > 0 && (
-              <span className="mobile-bottom-badge">{unreadInboxCount}</span>
-            )}
-          </span>
+          <Menu size={18} />
           <span>More</span>
         </button>
       </nav>
