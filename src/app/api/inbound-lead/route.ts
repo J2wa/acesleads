@@ -101,7 +101,7 @@ function inferServiceLines(
     if (/eval|rlhf|speech|voice|mos|cmos|turn-taking|reasoning|rubric|red-team|benchmark|hallucination/.test(text)) {
       lines.push('model_evaluation');
     }
-    if (/annotat|label|gold\s*dataset|multimodal|vlm|ocr|chart|series-swap|dataset|sft|video|audio|multilingual/.test(text)) {
+    if (/annotat|label|gold\s*dataset|multimodal|vlm|ocr|chart|series-swap|dataset|sft|video|audio|multilingual|taglish|tagalog|code-switch/.test(text)) {
       lines.push('annotation_data');
     }
     if (/business ai|business system|pos|booking|payroll|wholesale/.test(text)) {
@@ -116,6 +116,18 @@ function inferServiceLines(
     lines.push('model_evaluation');
   }
   return Array.from(new Set(lines));
+}
+
+function hasSubmissionIdInNotes(
+  notes: string | null | undefined,
+  submissionId: string
+): boolean {
+  const id = submissionId.trim().toLowerCase();
+  if (!id || !notes) return false;
+  const target = `submission id: ${id}`;
+  return notes
+    .split(/\r?\n/)
+    .some((line) => line.trim().toLowerCase() === target);
 }
 
 function extractCorporateDomain(website: string, email: string): string {
@@ -172,12 +184,35 @@ export async function POST(req: NextRequest) {
   const sourcePage = (body.sourcePage || '/').trim().slice(0, 200);
   const serviceFocus = (body.serviceFocus || '').trim().slice(0, 180);
   const campaign = (body.campaign || '').trim().slice(0, 150);
+  const submissionId = (body.submissionId || '').trim().slice(0, 120);
 
   if (!name || !email || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email)) {
     return jsonError('Valid contact name and email are required.', 400);
   }
 
   try {
+    if (submissionId) {
+      const existingOpps = await db.listOpportunities();
+      const duplicateOpp = existingOpps.find((opp) =>
+        hasSubmissionIdInNotes(opp.notes, submissionId)
+      );
+      if (duplicateOpp) {
+        return jsonOk(
+          {
+            ok: true,
+            duplicate: true,
+            companyId: duplicateOpp.company_id,
+            opportunityId: duplicateOpp.id,
+            serviceLine: duplicateOpp.service_line,
+            sourcePage: sourcePage || null,
+            serviceFocus: serviceFocus || null,
+            submissionId,
+          },
+          200
+        );
+      }
+    }
+
     const team = await db.listTeamMembers();
     const activeTeam = team.filter((m) => m.active);
     const preferredOwner =
@@ -197,10 +232,12 @@ export async function POST(req: NextRequest) {
 
     const metaLines: string[] = [
       `Inbound submission from ${sourceSite}${sourcePage}`,
+      sourcePage ? `Landing Page: ${sourcePage}` : '',
+      sourceUrl ? `Landing URL: ${sourceUrl}` : '',
       serviceFocus ? `Focus / Solution: ${serviceFocus}` : '',
       campaign ? `Campaign: ${campaign}` : '',
       body.budgetRange ? `Budget Range: ${body.budgetRange.trim()}` : '',
-      body.submissionId ? `Submission ID: ${body.submissionId.trim()}` : '',
+      submissionId ? `Submission ID: ${submissionId}` : '',
     ];
     if (body.metadata && typeof body.metadata === 'object') {
       for (const [k, v] of Object.entries(body.metadata)) {
@@ -323,6 +360,9 @@ export async function POST(req: NextRequest) {
         opportunityId: opportunity.id,
         ownerId: company.owner_id || ownerId,
         serviceLine: primaryServiceLine,
+        sourcePage: sourcePage || null,
+        serviceFocus: serviceFocus || null,
+        submissionId: submissionId || null,
         companyCreated,
         contactCreated,
       },
