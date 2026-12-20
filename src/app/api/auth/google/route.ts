@@ -29,6 +29,7 @@ export async function POST(req: NextRequest) {
       return jsonError('Could not verify Google sign-in session.', 401);
     }
 
+    const verifiedSubject = data.user.id;
     const email = normalizeEmail(data.user.email);
     const settings = await db.getSettings();
     const allowedDomain = settings.allowed_domain || 'acesintelligence.xyz';
@@ -63,7 +64,10 @@ export async function POST(req: NextRequest) {
       touch_login: true,
     });
 
-    await setSessionCookie(member);
+    // Domain enrollment and a shared password never attest an individual.
+    const bound = existingMember?.auth_user_id === verifiedSubject &&
+      existingMember?.id === member.id && member.auth_user_id === verifiedSubject;
+    await setSessionCookie(member, bound ? verifiedSubject : undefined);
 
     return jsonOk({ user: member });
   } catch (err) {

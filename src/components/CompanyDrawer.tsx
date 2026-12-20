@@ -17,6 +17,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import DealEmail from './DealEmail';
 import DealCoachTool from './DealCoachTool';
 import DeepResearchTool from './DeepResearchTool';
 import LeadScorePanel from './LeadScorePanel';
@@ -60,6 +61,8 @@ import type {
 } from '@/lib/types';
 
 interface CompanyDrawerProps {
+  pilot?: {projects:boolean;partnerships:boolean};
+  emailDealId?: string;
   company: Company | null;
   initialToolTab?: CompanyDrawerToolTab;
   onClose: () => void;
@@ -121,6 +124,8 @@ interface CompanyDrawerProps {
 }
 
 export default function CompanyDrawer({
+  pilot,
+  emailDealId,
   company,
   initialToolTab,
   onClose,
@@ -1336,7 +1341,7 @@ export default function CompanyDrawer({
               <div>
                 {companyOpps.map((o) => {
                   const canEditOpp = canAssign || o.owner_id === currentUser.id;
-                  return (
+                  const details = (
                     <div
                       key={o.id}
                       style={{
@@ -1412,6 +1417,10 @@ export default function CompanyDrawer({
                       </div>
                     </div>
                   );
+                  const projects = pilot?.projects && o.id === '00000000-0000-4000-8000-000000000301';
+                  return emailDealId === o.id || projects ? (
+                    <DealEmail projects={!!projects} email={emailDealId === o.id} partnerships={!!pilot?.partnerships} key={currentUser.id + ':' + o.id} dealId={o.id} title={o.title}>{details}</DealEmail>
+                  ) : details;
                 })}
               </div>
             )}
