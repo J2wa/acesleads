@@ -220,14 +220,14 @@ export async function workspace(id: string, raw: unknown) {
       requireThat((await readDealMail(id, null)).ok);
       if (input.action === 'suggest') return model(actor);
       if (input.action !== 'milestone') throw new Failure();
-      const current = refresh(actor, input.projectId);
+      const current = await refresh(actor, input.projectId);
       requireThat(!current.stale, 503);
       return {
         subject: 'Project update',
         text:
           current.status +
           '\nNext milestone: ' +
-          current.nextMilestone +
+          (current.nextMilestone ?? 'none') +
           (current.approvedBlockers.length ? '\nBlockers: ' + current.approvedBlockers.join(', ') : ''),
       };
     }

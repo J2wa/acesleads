@@ -49,7 +49,7 @@ export type Delivery = {
 };
 export type Status = {
   status: string;
-  nextMilestone: string;
+  nextMilestone: string | null;
   approvedBlockers: string[];
   refreshedAt: string;
 };

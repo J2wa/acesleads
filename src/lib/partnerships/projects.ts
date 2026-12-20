@@ -1,38 +1,99 @@
-// Private local simulator only. No Workzone network protocol is assumed here.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { verifyActor } from './access';
-import { type Actor, dealId, enabled, Failure, fixture, owner, requireThat, transaction } from './store';
+import {
+  type Actor,
+  dealId,
+  enabled,
+  Failure,
+  fixture,
+  loopback,
+  owner,
+  requireThat,
+  transaction,
+} from './store';
 
 const text = z.string().trim().min(1).max(500);
+const needSchema = z
+  .object({
+    role: z.string().trim().min(1).max(150),
+    language: z.string().trim().min(1).max(150),
+    skills: z.array(z.string().trim().min(1).max(150)).min(1).max(30),
+    seats: z.int().positive().max(10000),
+    hours: z.number().positive().max(100000),
+    start: z.string().date(),
+    end: z.string().date(),
+    timeZone: z.string().trim().min(1).max(150),
+    qualificationTest: z.string().trim().min(1).max(150),
+  })
+  .strict();
 const scope = z.object({
   approved: z.literal(true),
   clientReference: z.literal(fixture(310)),
   opportunityId: z.literal(dealId),
+  name: z.string().trim().min(1).max(150).optional(),
   deliverables: text,
   acceptanceRules: text,
   unit: text,
   volume: z.int().positive(),
   deadline: z.iso.datetime({ offset: true }),
   timeZone: z.string().refine((t) => Intl.supportedValuesOf('timeZone').includes(t)),
-  managerId: z.literal(fixture(103)),
+  managerId: z.uuid(),
   staffingNeeds: text,
+  staffing: z.array(needSchema).min(1).max(50).optional(),
 });
 const status = z.object({
   status: text,
-  nextMilestone: text,
+  nextMilestone: text.nullable(),
   approvedBlockers: z.array(text),
   refreshedAt: z.iso.datetime(),
 });
+
+export function hasLiveWorkzone(): boolean {
+  const origin = (process.env.WORKZONE_ORIGIN || '').trim();
+  const key = (process.env.WZ_LEADS_SERVICE_KEY || '').trim();
+  return loopback.test(origin) && key.length >= 32;
+}
+
+export async function callWorkzoneHandoff(payload: object): Promise<Response> {
+  const origin = (process.env.WORKZONE_ORIGIN || '').trim();
+  const key = (process.env.WZ_LEADS_SERVICE_KEY || '').trim();
+  requireThat(loopback.test(origin) && key.length >= 32, 503);
+  const body = JSON.stringify({ at: Date.now(), nonce: randomUUID(), payload });
+  const sig = createHmac('sha256', key).update(body).digest('hex');
+  return fetch(`${origin}/api/internal/v1/workzone-handoff`, {
+    method: 'POST',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.timeout(5000),
+    headers: { 'Content-Type': 'application/json', 'x-wz-leads-sig': sig },
+    body,
+  });
+}
+
 export function simulatorRoot() {
   const root = process.env.WORKZONE_SIMULATOR_DIR;
   requireThat(enabled().projects && root && isAbsolute(root) && root !== process.env.LEADS_PILOT_DIR, 503);
   return root;
 }
-function permission(actor: Actor) {
+async function permission(actor: Actor, managerId?: string) {
   requireThat(actor.member === owner && actor.sessionId && enabled().projects);
+  if (hasLiveWorkzone()) {
+    const res = await callWorkzoneHandoff({
+      op: 'project.access',
+      actorId: actor.member,
+      opportunityId: dealId,
+      ...(managerId ? { managerId } : {}),
+    });
+    requireThat(res.ok, res.status === 403 ? 403 : 503);
+    const policy = z
+      .object({ reader: z.literal(owner), managerEligible: z.boolean(), allowedProjects: z.array(z.uuid()) })
+      .safeParse(await res.json());
+    requireThat(policy.success, 503);
+    return policy.data;
+  }
   const policy = z
     .object({ reader: z.literal(owner), managerEligible: z.boolean(), allowedProjects: z.array(z.uuid()) })
     .safeParse(JSON.parse(readFileSync(join(simulatorRoot(), 'access.json'), 'utf8')));
@@ -48,9 +109,10 @@ function approvedScope(actor: Actor) {
   return parsed.data;
 }
 
-function approval(actor: Actor) {
-  requireThat(permission(actor).managerEligible);
-  return approvedScope(actor);
+async function approval(actor: Actor) {
+  const fields = approvedScope(actor);
+  requireThat((await permission(actor, fields.managerId)).managerEligible);
+  return fields;
 }
 
 export function model(actor: Actor) {
@@ -69,8 +131,8 @@ export function model(actor: Actor) {
 }
 
 const fingerprint = (fields: object) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
-export function preview(actor: Actor, another: boolean) {
-  const fields = approval(actor),
+export async function preview(actor: Actor, another: boolean) {
+  const fields = await approval(actor),
     approvalId = fingerprint(fields);
   return transaction((s) => {
     const list = Object.values(s.handoffs);
@@ -85,8 +147,79 @@ export function preview(actor: Actor, another: boolean) {
   });
 }
 
+export function toWorkzoneHandoff(id: string, fields: z.infer<typeof scope>) {
+  const today = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: fields.timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const due = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: fields.timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(fields.deadline));
+  const fallbackEnd = due >= today ? due : today;
+  return {
+    opportunityId: fields.opportunityId,
+    handoffId: id,
+    confirmed: true as const,
+    clientRef: fields.clientReference,
+    name: fields.name || fields.deliverables.slice(0, 120),
+    deliverables: fields.deliverables,
+    acceptanceRules: fields.acceptanceRules,
+    unit: fields.unit,
+    volume: fields.volume,
+    deadline: new Date(fields.deadline).toISOString(),
+    timeZone: fields.timeZone,
+    managerId: fields.managerId,
+    staffing: fields.staffing || [
+      {
+        role: 'Specialist',
+        language: 'English',
+        skills: ['annotation'],
+        seats: 1,
+        hours: 10,
+        start: today,
+        end: fallbackEnd,
+        timeZone: fields.timeZone,
+        qualificationTest: 'pilot-qualification',
+      },
+    ],
+  };
+}
+
+export function verifyWorkzoneScope(input: {
+  handoffId: string;
+  opportunityId: string;
+  actorId: string;
+  appointment: boolean;
+}) {
+  if (input.opportunityId !== dealId) return null;
+  const path = join(process.env.LEADS_PILOT_DIR!, 'approved.json');
+  if (!existsSync(path)) return null;
+  const parsed = scope.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+  if (!parsed.success) return null;
+  const fields = parsed.data;
+  const h = transaction((s) => {
+    const row = s.handoffs[input.handoffId];
+    if (!row || s.exited.includes(row.actor)) return null;
+    if (!input.appointment && row.actor !== input.actorId) return null;
+    return row;
+  });
+  if (!h || h.approval !== fingerprint(fields)) return null;
+  const canonicalHandoff = toWorkzoneHandoff(input.handoffId, fields);
+  return {
+    creator: owner,
+    approved_digest: fingerprint(canonicalHandoff),
+    approved_blockers: '[]',
+    partnerships: 1,
+  };
+}
+
 export async function confirm(actor: Actor, id: string) {
-  const fields = approval(actor);
+  const fields = await approval(actor);
   const h = transaction((s) => {
     const h = s.handoffs[id];
     requireThat(h && h.actor === actor.member && h.approval === fingerprint(fields), 409);
@@ -96,6 +229,34 @@ export async function confirm(actor: Actor, id: string) {
     }
     return h;
   });
+
+  if (hasLiveWorkzone()) {
+    const res = await callWorkzoneHandoff({
+      op: 'project.create',
+      actorId: actor.member,
+      handoff: toWorkzoneHandoff(id, fields),
+    });
+    if (!res.ok) {
+      throw new Failure([403, 404, 409].includes(res.status) ? res.status : 503);
+    }
+    const created = z
+      .object({ projectId: z.uuid(), replay: z.boolean() })
+      .safeParse(await res.json());
+    requireThat(created.success, 503);
+    const simDir = process.env.WORKZONE_SIMULATOR_DIR;
+    if (simDir && isAbsolute(simDir) && existsSync(join(simDir, 'lose-response'))) {
+      throw new Failure(503);
+    }
+    const projectId = created.data.projectId;
+    await verifyActor(actor);
+    requireThat((await permission(actor, fields.managerId)).allowedProjects.includes(projectId));
+    return transaction((s) => {
+      s.handoffs[id].phase = 'created';
+      s.handoffs[id].projectId = projectId;
+      return { handoffId: id, projectId, replay: created.data.replay };
+    });
+  }
+
   const root = simulatorRoot();
   const path = join(root, id + '.json');
   if (!existsSync(path)) {
@@ -120,7 +281,7 @@ export async function confirm(actor: Actor, id: string) {
   );
   const projectId = z.uuid().parse(existing.projectId);
   await verifyActor(actor);
-  requireThat(permission(actor).allowedProjects.includes(projectId));
+  requireThat((await permission(actor, fields.managerId)).allowedProjects.includes(projectId));
   return transaction((s) => {
     s.handoffs[id].phase = 'created';
     s.handoffs[id].projectId = projectId;
@@ -128,14 +289,20 @@ export async function confirm(actor: Actor, id: string) {
   });
 }
 
-export function projects(actor: Actor) {
-  const allowed = permission(actor).allowedProjects;
+export async function projects(actor: Actor) {
+  let managerId: string | undefined;
+  try {
+    managerId = approvedScope(actor).managerId;
+  } catch {
+    managerId = undefined;
+  }
+  const allowed = (await permission(actor, managerId)).allowedProjects;
   const list = transaction((s) => Object.values(s.handoffs).filter((h) => h.actor === actor.member));
   return {
     pending: list.find((h) => h.phase === 'pending')?.id,
-    approved: (() => {
+    approved: await (async () => {
       try {
-        approval(actor);
+        await approval(actor);
         return true;
       } catch {
         return false;
@@ -146,15 +313,26 @@ export function projects(actor: Actor) {
   };
 }
 
-export function refresh(actor: Actor, projectId: string) {
-  requireThat(permission(actor).allowedProjects.includes(projectId), 404);
+export async function refresh(actor: Actor, projectId: string) {
+  requireThat((await permission(actor)).allowedProjects.includes(projectId), 404);
   const h = transaction((s) =>
     Object.values(s.handoffs).find((h) => h.projectId === projectId && h.actor === actor.member),
   );
   requireThat(h, 404);
   let next;
   try {
-    next = status.parse(JSON.parse(readFileSync(join(simulatorRoot(), projectId + '.status.json'), 'utf8')));
+    if (hasLiveWorkzone()) {
+      const res = await callWorkzoneHandoff({
+        op: 'project.status',
+        actorId: actor.member,
+        projectId,
+        opportunityId: dealId,
+      });
+      if (!res.ok) throw new Error('status unavailable');
+      next = status.parse(await res.json());
+    } else {
+      next = status.parse(JSON.parse(readFileSync(join(simulatorRoot(), projectId + '.status.json'), 'utf8')));
+    }
   } catch {
     requireThat(h.last, 503);
     return { ...h.last, stale: true };
