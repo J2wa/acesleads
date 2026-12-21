@@ -3,17 +3,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { db } from '../db';
+import { isHostedProduction } from '../service-origins';
 import { callWorkzoneHandoff, hasLiveWorkzone, simulatorRoot } from './projects';
-import { fixture, local, requireThat, transaction } from './store';
+import { fixture, isProductionMode, local, requireThat, transaction, withWorkforceState } from './store';
 
-// Test adapter. Bind the mapped staff ID to the existing Leads member AND auth subject.
+// Bind the mapped staff ID to the existing Leads member AND auth subject.
 // Company-exit revocation stays available even when WORKZONE_HANDOFF=0.
 export async function exitEvent(req: Request) {
   const live = hasLiveWorkzone();
+  requireThat(live || !isHostedProduction(), 503);
   const root = live ? null : simulatorRoot();
   const key = process.env.P4_EXIT_KEY;
   requireThat(
-    local() &&
+    (local() || isProductionMode()) &&
       db.getStorageMode() === 'supabase' &&
       key &&
       key.length >= 32 &&
@@ -42,17 +44,18 @@ export async function exitEvent(req: Request) {
     .parse(JSON.parse(raw));
   if (ev.type === 'project.removed') return { result: 'ignored' };
   const staff = ev.recordIds.staffId;
-  const n = [101, 102, 103].find((i) => fixture(i) === staff);
+  const n = local() ? [101, 102, 103].find((i) => fixture(i) === staff) : undefined;
   requireThat(!ev.recordIds.projectId, 404);
-  if (!live) {
+  if (local() && !live) {
     requireThat(n, 404);
   }
-  const prior = transaction((s) => ({
-    sequence: s.workforce[staff] || 0,
-    seen: s.events['workzone:' + ev.id],
+  const prior = await withWorkforceState((wf) => ({
+    sequence: wf.workforce[staff] || 0,
+    seen: wf.events['workzone:' + ev.id],
+    revoked: wf.exited.includes(staff),
   }));
   if (prior.seen || prior.sequence >= ev.sequence)
-    return { result: 'ignored', revoked: transaction((s) => s.exited.includes(staff)) };
+    return { result: 'ignored', revoked: prior.revoked };
 
   // Confirm current company state even on contiguous delivery. A missing snapshot never grants access.
   let verifiedSequence: number;
@@ -79,31 +82,39 @@ export async function exitEvent(req: Request) {
   const member = await db.findTeamMemberById(staff);
   if (!member) {
     // Non-Leads employee (e.g. E1) verified as exited in Workzone: record exit fence and confirm zero Leads access.
-    requireThat(!n, 404);
-    return transaction((s) => {
-      if (!s.exited.includes(staff)) s.exited.push(staff);
-      for (const [id, intent] of Object.entries(s.intents))
-        if (intent.actor.member === staff) delete s.intents[id];
-      s.events['workzone:' + ev.id] = true;
-      s.workforce[staff] = Math.max(s.workforce[staff] || 0, verifiedSequence);
-      return { result: 'applied', revoked: true, noLeadsAccount: true, sequence: s.workforce[staff] };
+    if (local()) requireThat(!n, 404);
+    if (local()) {
+      transaction((s) => {
+        for (const [id, intent] of Object.entries(s.intents))
+          if (intent.actor.member === staff) delete s.intents[id];
+      });
+    }
+    return withWorkforceState((wf) => {
+      if (!wf.exited.includes(staff)) wf.exited.push(staff);
+      wf.events['workzone:' + ev.id] = true;
+      wf.workforce[staff] = Math.max(wf.workforce[staff] || 0, verifiedSequence);
+      return { result: 'applied', revoked: true, noLeadsAccount: true, sequence: wf.workforce[staff] };
     });
   }
 
-  if (n) {
+  if (local() && n) {
     requireThat(member.id === staff && member.auth_user_id === fixture(n + 10), 404);
   }
-  transaction((s) => {
-    if (!s.exited.includes(staff)) s.exited.push(staff);
-    for (const [id, intent] of Object.entries(s.intents))
-      if (intent.actor.member === staff) delete s.intents[id];
+  await withWorkforceState((wf) => {
+    if (!wf.exited.includes(staff)) wf.exited.push(staff);
   });
+  if (local()) {
+    transaction((s) => {
+      for (const [id, intent] of Object.entries(s.intents))
+        if (intent.actor.member === staff) delete s.intents[id];
+    });
+  }
   // Leads invitations are pre-created member rows, including rows with no last login.
   if (member.active) await db.updateTeamMember(staff, { active: false });
   requireThat((await db.findTeamMemberById(staff))?.active === false, 503);
-  return transaction((s) => {
-    s.events['workzone:' + ev.id] = true;
-    s.workforce[staff] = Math.max(s.workforce[staff] || 0, verifiedSequence);
-    return { result: 'applied', revoked: true, sequence: s.workforce[staff] };
+  return withWorkforceState((wf) => {
+    wf.events['workzone:' + ev.id] = true;
+    wf.workforce[staff] = Math.max(wf.workforce[staff] || 0, verifiedSequence);
+    return { result: 'applied', revoked: true, sequence: wf.workforce[staff] };
   });
 }

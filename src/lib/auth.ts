@@ -1,4 +1,12 @@
-import { enabled, local, revoked, transaction } from './partnerships/store';
+import {
+  enabled,
+  isProductionMode,
+  isRevokedAsync,
+  local,
+  localReadPilot,
+  recordLogoutAsync,
+  revoked,
+} from './partnerships/store';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import type { Role, TeamMember } from './types';
@@ -53,9 +61,12 @@ export function isAllowedDomainEmail(email: string, allowedDomain = getAllowedDo
 export function signSessionToken(member: TeamMember, individualSubject?: string): string {
   const payload: SessionPayload = {
     uid: member.id,
-    sessionId: local() ? crypto.randomUUID() : undefined,
-    individualSubject: (process.env.PARTNERSHIPS_READ === '1' || enabled().projects) && !process.env.VERCEL
-      ? individualSubject : undefined,
+    sessionId: local() || isProductionMode() ? crypto.randomUUID() : undefined,
+    individualSubject:
+      (process.env.PARTNERSHIPS_READ === '1' || enabled().projects) &&
+      (localReadPilot() || isProductionMode())
+        ? individualSubject
+        : undefined,
     email: member.email.toLowerCase(),
     role: member.role,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
@@ -102,9 +113,9 @@ export async function setSessionCookie(member: TeamMember, individualSubject?: s
 
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();
-  if (local()) {
+  if (local() || isProductionMode()) {
     const session = verifySessionToken(store.get(SESSION_COOKIE_NAME)?.value);
-    if (session?.sessionId) transaction(s => { s.loggedOut[session.sessionId!] = session.exp; });
+    if (session?.sessionId) await recordLogoutAsync(session.sessionId, session.exp);
   }
   store.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
@@ -120,6 +131,7 @@ export async function getSessionUser(): Promise<TeamMember | null> {
   const token = store.get(SESSION_COOKIE_NAME)?.value;
   const payload = verifySessionToken(token);
   if (!payload) return null;
+  if (await isRevokedAsync(payload.uid, payload.sessionId)) return null;
 
   const member = await db.findTeamMemberById(payload.uid);
   if (!member || !member.active) return null;

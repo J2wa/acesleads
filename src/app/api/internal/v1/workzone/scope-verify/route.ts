@@ -2,11 +2,15 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { db } from '@/lib/db';
 import { verifyWorkzoneScope } from '@/lib/partnerships/projects';
-import { local, owner, transaction } from '@/lib/partnerships/store';
+import {
+  consumeReplayNonceAsync,
+  isProductionMode,
+  isRevokedAsync,
+  local,
+} from '@/lib/partnerships/store';
 
 const headers = { 'Cache-Control': 'private, no-store' };
 const json = (data: unknown, status = 200) => Response.json(data, { status, headers });
-const seenNonces = new Map<string, number>();
 
 function serviceKey(): string | null {
   const key = (process.env.WZ_LEADS_SERVICE_KEY || '').trim();
@@ -20,14 +24,6 @@ function verifySig(rawBody: string, sig: string): boolean {
   return timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
 }
 
-function consumeNonce(nonce: string, at: number): boolean {
-  const now = Date.now();
-  for (const [k, exp] of seenNonces) if (exp <= now) seenNonces.delete(k);
-  if (seenNonces.has(nonce)) return false;
-  seenNonces.set(nonce, at + 15_000);
-  return true;
-}
-
 const payloadSchema = z.strictObject({
   handoffId: z.uuid(),
   opportunityId: z.uuid(),
@@ -36,7 +32,7 @@ const payloadSchema = z.strictObject({
 });
 
 export async function POST(req: Request) {
-  if (!local() || db.getStorageMode() !== 'supabase' || !serviceKey()) {
+  if (!(local() || isProductionMode()) || db.getStorageMode() !== 'supabase' || !serviceKey()) {
     return json({ error: 'Unavailable' }, 404);
   }
   const rawBody = await req.text();
@@ -55,7 +51,7 @@ export async function POST(req: Request) {
     Math.abs(Date.now() - (envelope.at as number)) >= 15_000 ||
     typeof envelope.nonce !== 'string' ||
     envelope.nonce.length < 8 ||
-    !consumeNonce(envelope.nonce, envelope.at as number)
+    !(await consumeReplayNonceAsync('scope-verify:' + envelope.nonce, envelope.at as number))
   ) {
     return json({ error: 'Stale or replayed request' }, 403);
   }
@@ -67,15 +63,21 @@ export async function POST(req: Request) {
     return json({ error: 'Invalid payload' }, 400);
   }
 
+  const snapshot = await verifyWorkzoneScope(parsed);
+  if (!snapshot) return json({ error: 'Scope not approved' }, 403);
+
   // Verify the Leads owner/actor is still active and not exited in Leads DB.
-  const memberId = parsed.appointment ? owner : parsed.actorId;
+  const memberId = parsed.appointment ? snapshot.creator : parsed.actorId;
   const member = await db.findTeamMemberById(memberId);
-  const exited = transaction((s) => s.exited.includes(memberId));
+  let exited = true;
+  try {
+    exited = await isRevokedAsync(memberId, undefined, undefined, { failClosed: true });
+  } catch {
+    return json({ error: 'Revocation check unavailable' }, 503);
+  }
   if (!member || !member.active || exited) {
     return json({ error: 'Forbidden' }, 403);
   }
 
-  const snapshot = verifyWorkzoneScope(parsed);
-  if (!snapshot) return json({ error: 'Scope not approved' }, 403);
   return json(snapshot);
 }

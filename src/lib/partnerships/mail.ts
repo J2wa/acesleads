@@ -1,16 +1,22 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { parsePeerOrigin } from '../service-origins';
 import { canRead, verifyActor } from './access';
 import {
   type Actor,
   dealId,
+  dealLinkInfo,
+  defaultMailboxId,
   enabled,
   Failure,
+  fixture,
+  isRevokedAsync,
+  local,
   mailboxId,
   owner,
   requireThat,
   threadId,
-  transaction,
+  withDealState,
 } from './store';
 
 const base = '/api/internal/v1/client-mail/';
@@ -30,7 +36,7 @@ export async function respond(action: () => Promise<unknown>) {
   }
 }
 
-// P1 specifies the binding, but no header or byte encoding for P6. Local transport only.
+// P1 specifies the binding, but no header or byte encoding for P6.
 function sign(path: string, body: string, direction: 'mail' | 'leads' | 'repair') {
   const key = process.env.P4_MAIL_KEY;
   requireThat(
@@ -60,7 +66,12 @@ export async function incoming(req: Request, path: 'authorize' | 'events') {
 }
 
 function permission(actor: Actor, action: string, active: boolean) {
-  requireThat(enabled().read && canRead() && actor.member === owner && actor.sessionId);
+  requireThat(enabled().read && canRead() && actor.sessionId);
+  if (local()) {
+    requireThat(actor.member === owner);
+  } else if (action !== 'picker' && action !== 'links.validate' && action !== 'threads.state') {
+    requireThat(actor.canSend === true);
+  }
   if (action === 'picker' || action === 'links.validate') requireThat(!active, 409);
   else {
     requireThat(active, 409);
@@ -75,8 +86,8 @@ const callback = z.strictObject({
   scope: z.literal('client-mail:authorize'),
   leadsId: uuid,
   mailId: uuid,
-  dealId: z.literal(dealId),
-  mailboxId: z.literal(mailboxId),
+  dealId: uuid,
+  mailboxId: uuid,
   linkId: uuid.nullable(),
   threadId: uuid.nullable(),
   linkVersion: seq,
@@ -87,7 +98,10 @@ const callback = z.strictObject({
 export async function authorize(req: Request) {
   const input = callback.parse(await incoming(req, 'authorize'));
   requireThat(Math.abs(Date.now() - input.issuedAt) < 15000);
-  const intent = transaction((s) => s.intents[input.forRequestId]);
+  if (local()) {
+    requireThat(input.dealId === dealId && input.mailboxId === mailboxId);
+  }
+  const intent = await withDealState(input.dealId, (s) => s.intents[input.forRequestId]);
   requireThat(
     intent &&
       intent.action === input.action &&
@@ -95,20 +109,34 @@ export async function authorize(req: Request) {
       intent.actor.mail === input.mailId &&
       intent.linkVersion === input.linkVersion,
   );
-  await verifyActor(intent.actor);
-  return transaction((s) => {
+  await verifyActor(intent.actor, input.dealId);
+  const isRevoked = await isRevokedAsync(input.leadsId, intent.actor.sessionId, undefined, {
+    failClosed: true,
+  });
+  requireThat(!isRevoked);
+  return withDealState(input.dealId, (s) => {
     const l = s.link;
     permission(intent.actor, intent.action, l.active);
+    const info = dealLinkInfo(s, input.dealId);
+    const expectedMailbox = info.mailboxId || defaultMailboxId() || '';
+    const expectedThread = info.threadId || (local() ? threadId : '');
     requireThat(
       s.intents[input.forRequestId]?.until > Date.now() &&
         l.version === input.linkVersion &&
+        input.mailboxId === expectedMailbox &&
         input.linkId === (l.active ? l.id : null) &&
-        input.threadId === (l.active ? threadId : null) &&
+        input.threadId === (l.active ? expectedThread : null) &&
         !s.exited.includes(input.leadsId) &&
         !s.loggedOut[intent.actor.sessionId],
     );
     delete s.intents[input.forRequestId];
-    return { allowed: true, dealId, linkId: input.linkId, threadId: input.threadId, linkVersion: l.version };
+    return {
+      allowed: true,
+      dealId: input.dealId,
+      linkId: input.linkId,
+      threadId: input.threadId,
+      linkVersion: l.version,
+    };
   });
 }
 
@@ -123,37 +151,66 @@ type Path =
   | 'send'
   | 'delivery/lookup'
   | 'delivery/reconcile';
-export async function mail(actor: Actor | null, path: Path, linkVersion: number, fields: object) {
+
+export async function mail(
+  actor: Actor | null,
+  opportunityId: string,
+  path: Path,
+  linkVersion: number,
+  fields: object,
+) {
   const action = path.replaceAll('/', '.'),
     requestId = randomUUID(),
     issuedAt = Date.now();
   requireThat(enabled().read && canRead(), 404);
-  if (actor) await verifyActor(actor);
+  const origin = parsePeerOrigin(process.env.PARTNERSHIPS_MAIL_ORIGIN);
+  requireThat(origin, 503);
+  if (actor) await verifyActor(actor, opportunityId);
   else requireThat(path === 'threads/state' || path === 'delivery/lookup');
-  const link = transaction((s) => {
-    requireThat(s.link.version === linkVersion && !s.exited.includes(owner), 409);
+
+  const linkSnapshot = await withDealState(opportunityId, (s) => {
+    const blockedActor = local() ? s.exited.includes(owner) : Boolean(actor && s.exited.includes(actor.member));
+    requireThat(s.link.version === linkVersion && !blockedActor, 409);
     if (actor) {
       permission(actor, action, s.link.active);
       s.intents[requestId] = { actor, action, linkVersion, until: issuedAt + 15000 };
     } else requireThat(s.link.active);
-    return s.link;
+    return { link: s.link, ...dealLinkInfo(s, opportunityId) };
   });
+
+  const fieldRecord = fields as { mailboxId?: string; threadId?: string };
+  const resolvedMailboxId = fieldRecord.mailboxId || linkSnapshot.mailboxId || defaultMailboxId() || '';
+  requireThat(uuid.safeParse(resolvedMailboxId).success, 503);
+  const resolvedThreadId = linkSnapshot.link.active
+    ? linkSnapshot.threadId || (local() ? threadId : '')
+    : null;
+
+  const repairMember = actor?.member ?? linkSnapshot.link.linkActor?.member ?? (local() ? owner : '');
+  const repairMail = actor?.mail ?? linkSnapshot.link.linkActor?.mail ?? (local() ? fixture(201) : '');
+  requireThat(uuid.safeParse(repairMember).success && uuid.safeParse(repairMail).success, 403);
+  if (!actor) {
+    requireThat(
+      !(await isRevokedAsync(repairMember, undefined, undefined, { failClosed: true })),
+      403,
+    );
+  }
+
   try {
     const raw = JSON.stringify({
       v: 1,
       requestId,
       issuedAt,
       scope: 'client-mail:' + action,
-      leadsId: actor?.member ?? owner,
-      mailId: actor?.mail ?? '00000000-0000-4000-8000-000000000201',
-      dealId,
-      mailboxId,
-      linkId: link.active ? link.id : null,
-      threadId: link.active ? threadId : null,
+      leadsId: repairMember,
+      mailId: repairMail,
+      dealId: opportunityId,
+      mailboxId: resolvedMailboxId,
+      linkId: linkSnapshot.link.active ? linkSnapshot.link.id : null,
+      threadId: resolvedThreadId,
       linkVersion,
       ...fields,
     });
-    const res = await fetch(process.env.PARTNERSHIPS_MAIL_ORIGIN! + base + path, {
+    const res = await fetch(origin + base + path, {
       method: 'POST',
       redirect: 'error',
       cache: 'no-store',
@@ -176,14 +233,15 @@ export async function mail(actor: Actor | null, path: Path, linkVersion: number,
       throw new Failure([403, 404, 409].includes(res.status) ? res.status : 503);
     }
     const data: unknown = await res.json();
-    if (actor) await verifyActor(actor);
-    transaction((s) => {
-      requireThat(s.link.version === linkVersion && !s.exited.includes(owner), 409);
+    if (actor) await verifyActor(actor, opportunityId);
+    await withDealState(opportunityId, (s) => {
+      const blockedActor = local() ? s.exited.includes(owner) : Boolean(actor && s.exited.includes(actor.member));
+      requireThat(s.link.version === linkVersion && !blockedActor, 409);
       if (actor) requireThat(!s.intents[requestId], 503); // callback is mandatory
     });
     return data;
   } finally {
-    transaction((s) => {
+    await withDealState(opportunityId, (s) => {
       delete s.intents[requestId];
     });
   }

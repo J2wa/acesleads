@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { mail, seq, uuid, Refused } from './mail';
-import { type Actor, type Delivery, Failure, requireThat, transaction } from './store';
+import { type Actor, type Delivery, Failure, requireThat, withDealState } from './store';
 
 export const states = z.enum(['provider_accepted', 'delivered', 'bounced', 'uncertain_pending_reconcile']);
 const evidence = z.object({
@@ -17,12 +17,13 @@ const reconciliation = evidence.omit({ sendRequestId: true }).extend({
 const unknown = 'uncertain_pending_reconcile';
 const summary = (d: Delivery) => ({ sendRequestId: d.sendRequestId, state: d.state, stale: !!d.stale });
 
-function update(
+async function update(
+  opportunityId: string,
   q: string,
   version: number,
   result: z.infer<typeof evidence> | z.infer<typeof reconciliation>,
 ) {
-  return transaction((s) => {
+  return withDealState(opportunityId, (s) => {
     const d = s.deliveries[q];
     requireThat(
       s.link.active &&
@@ -56,6 +57,7 @@ function update(
 
 export async function send(
   actor: Actor,
+  opportunityId: string,
   version: number,
   input: {
     draftId: string;
@@ -65,8 +67,8 @@ export async function send(
     confirmed: true;
   },
 ) {
-  // Reserve synchronously before dispatch. A crash or lost acknowledgement stays unknown.
-  const reserved = transaction((s) => {
+  // Reserve before dispatch. A crash or lost acknowledgement stays unknown.
+  const reserved = await withDealState(opportunityId, (s) => {
     const same = Object.values(s.deliveries).find((d) => d.reviewId === input.reviewId);
     const r = same || s.reviews[input.reviewId];
     requireThat(
@@ -107,16 +109,16 @@ export async function send(
   if (reserved.existing) {
     // Lookup can race the first dispatch. Never submit again while the provider has no ID.
     if (!reserved.d.deliveryId) return summary(reserved.d);
-    return check(actor, version, q, false);
+    return check(actor, opportunityId, version, q, false);
   }
   let raw;
   try {
-    raw = await mail(actor, 'send', version, { ...input, sendRequestId: q });
+    raw = await mail(actor, opportunityId, 'send', version, { ...input, sendRequestId: q });
   } catch (error) {
     // P1 explicitly guarantees zero submissions for action_denied/review_required.
     // Other transport and response failures cannot prove non-acceptance.
     if (error instanceof Refused)
-      transaction((s) => {
+      await withDealState(opportunityId, (s) => {
         const d = s.deliveries[q];
         if (d.state === unknown && !d.deliveryId) {
           d.state = 'not_accepted';
@@ -128,29 +130,32 @@ export async function send(
   }
   const parsed = evidence.safeParse(raw);
   if (!parsed.success) return summary(reserved.d);
-  return update(q, version, parsed.data);
+  return update(opportunityId, q, version, parsed.data);
 }
 
 export async function check(
   actor: Actor | null,
+  opportunityId: string,
   version: number,
   q: string,
   reconcile: boolean,
   event?: { deliveryId: string; sequence: number },
 ) {
-  const original = transaction((s) => (s.deliveries[q]?.linkId === s.link.id ? s.deliveries[q] : undefined));
+  const original = await withDealState(opportunityId, (s) =>
+    s.deliveries[q]?.linkId === s.link.id ? s.deliveries[q] : undefined,
+  );
   requireThat(original && (!actor || original.actor === actor.member), 404);
-  const result = evidence.parse(await mail(actor, 'delivery/lookup', version, { sendRequestId: q }));
+  const result = evidence.parse(await mail(actor, opportunityId, 'delivery/lookup', version, { sendRequestId: q }));
   if (event) requireThat(result.deliveryId === event.deliveryId && result.sequence >= event.sequence, 503);
-  const current = update(q, version, result);
+  const current = await update(opportunityId, q, version, result);
   if (reconcile && current.state === unknown && actor) {
     const next = reconciliation.parse(
-      await mail(actor, 'delivery/reconcile', version, {
+      await mail(actor, opportunityId, 'delivery/reconcile', version, {
         deliveryId: result.deliveryId,
         operationId: randomUUID(),
       }),
     );
-    return update(q, version, next);
+    return update(opportunityId, q, version, next);
   }
   return current;
 }

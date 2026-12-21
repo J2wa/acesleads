@@ -61,7 +61,7 @@ import type {
 } from '@/lib/types';
 
 interface CompanyDrawerProps {
-  pilot?: {projects:boolean;partnerships:boolean};
+  pilot?: {projects:boolean;partnerships:boolean;allDeals?:boolean};
   emailDealId?: string;
   company: Company | null;
   initialToolTab?: CompanyDrawerToolTab;
@@ -1417,9 +1417,10 @@ export default function CompanyDrawer({
                       </div>
                     </div>
                   );
-                  const projects = pilot?.projects && o.id === '00000000-0000-4000-8000-000000000301';
-                  return emailDealId === o.id || projects ? (
-                    <DealEmail projects={!!projects} email={emailDealId === o.id} partnerships={!!pilot?.partnerships} key={currentUser.id + ':' + o.id} dealId={o.id} title={o.title}>{details}</DealEmail>
+                  const projects = Boolean(pilot?.projects && (pilot.allDeals || o.id === '00000000-0000-4000-8000-000000000301'));
+                  const showEmail = emailDealId === o.id || Boolean(pilot?.allDeals && pilot.partnerships);
+                  return showEmail || projects ? (
+                    <DealEmail projects={projects} email={showEmail} partnerships={!!pilot?.partnerships} key={currentUser.id + ':' + o.id} dealId={o.id} title={o.title}>{details}</DealEmail>
                   ) : details;
                 })}
               </div>

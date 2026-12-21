@@ -116,7 +116,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   settings: 'Team & Settings',
 };
 
-export default function WorkspaceApp({ initialData, emailDealId, pilot }: { pilot: {projects:boolean;partnerships:boolean}; initialData: WorkspacePayload; emailDealId?: string }) {
+export default function WorkspaceApp({ initialData, emailDealId, pilot }: { pilot: {projects:boolean;partnerships:boolean;allDeals?:boolean}; initialData: WorkspacePayload; emailDealId?: string }) {
   const router = useRouter();
   const [data, setData] = useState<WorkspacePayload>(initialData);
   const [activeTab, setActiveTab] = useState<NavTab>('my-work');

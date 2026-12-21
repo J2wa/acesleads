@@ -1,37 +1,44 @@
 import { cookies } from 'next/headers';
 import { SESSION_COOKIE_NAME, verifySessionToken } from '../auth';
 import { db } from '../db';
-import { type Actor, dealId, enabled, fixture, loopback, owner, requireThat, revoked } from './store';
-
-const grants = [101, 102].map((n) => ({
-  member: fixture(n),
-  subject: fixture(n + 10),
-  mail: fixture(n + 100),
-}));
+import { parsePeerOrigin } from '../service-origins';
+import {
+  type Actor,
+  dealId,
+  enabled,
+  getStaffBinding,
+  isProductionMode,
+  isRevokedAsync,
+  localReadPilot,
+  owner,
+  requireThat,
+} from './store';
 
 export function canRead() {
   const env = process.env;
   return (
     env.PARTNERSHIPS_READ === '1' &&
-    !env.VERCEL &&
-    loopback.test(env.NEXT_PUBLIC_SUPABASE_URL || '') &&
-    loopback.test(env.PARTNERSHIPS_MAIL_ORIGIN || '') &&
+    (localReadPilot() || isProductionMode()) &&
+    Boolean(parsePeerOrigin(env.PARTNERSHIPS_MAIL_ORIGIN)) &&
     (env.SESSION_SECRET?.length || 0) >= 32 &&
     (env.PARTNERSHIPS_READ_KEY?.length || 0) >= 32 &&
     env.PARTNERSHIPS_READ_KEY !== env.SESSION_SECRET
   );
 }
 
-export async function verifyActor(actor: Actor) {
+export async function verifyActor(actor: Actor, opportunityId?: string) {
   requireThat(
     db.getStorageMode() === 'supabase' &&
       Number.isSafeInteger(actor.expires) &&
       actor.expires > Date.now() / 1000 &&
-      !revoked(actor.member, actor.sessionId),
+      !(await isRevokedAsync(actor.member, actor.sessionId, undefined, { failClosed: true })),
     404,
   );
+  const binding = await getStaffBinding(actor.member);
   requireThat(
-    grants.some((g) => g.member === actor.member && g.subject === actor.subject && g.mail === actor.mail),
+    binding &&
+      binding.authUserId === actor.subject &&
+      binding.mailActorId === actor.mail,
     404,
   );
   const member = await db.findTeamMemberById(actor.member);
@@ -39,15 +46,45 @@ export async function verifyActor(actor: Actor) {
     member?.active === true && member.id === actor.member && member.auth_user_id === actor.subject,
     404,
   );
-  const deal = await db.findOpportunityById(dealId);
-  requireThat(deal?.id === dealId && deal.owner_id === owner, 404);
-  return actor;
+  if (localReadPilot()) {
+    const deal = await db.findOpportunityById(dealId);
+    requireThat(deal?.id === dealId && deal.owner_id === owner, 404);
+  } else if (opportunityId) {
+    const deal = await db.findOpportunityById(opportunityId);
+    requireThat(
+      deal?.id === opportunityId &&
+        (member.role === 'admin' || member.role === 'manager' || deal.owner_id === member.id),
+      404,
+    );
+  }
+  return {
+    ...actor,
+    canSend: binding.canSend,
+    canHandoffProjects: binding.canHandoffProjects,
+  };
 }
 
-export async function currentGrant(project = false) {
+export async function currentGrant(project = false, opportunityId?: string) {
   requireThat(project ? enabled().projects : canRead(), 404);
   const session = verifySessionToken((await cookies()).get(SESSION_COOKIE_NAME)?.value);
-  const grant = grants.find((g) => g.member === session?.uid && g.subject === session.individualSubject);
-  requireThat(session && grant, 404);
-  return verifyActor({ ...grant, sessionId: session.sessionId || '', expires: session.exp });
+  requireThat(session?.uid && session.individualSubject, 404);
+  const binding = await getStaffBinding(session.uid);
+  requireThat(binding && binding.authUserId === session.individualSubject, 404);
+  if (project) {
+    requireThat(binding.canHandoffProjects, 404);
+  } else {
+    requireThat(binding.canRead, 404);
+  }
+  return verifyActor(
+    {
+      member: binding.memberId,
+      subject: binding.authUserId,
+      mail: binding.mailActorId,
+      sessionId: session.sessionId || '',
+      expires: session.exp,
+      canSend: binding.canSend,
+      canHandoffProjects: binding.canHandoffProjects,
+    },
+    opportunityId,
+  );
 }
