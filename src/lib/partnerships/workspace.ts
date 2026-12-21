@@ -183,20 +183,38 @@ export async function workspace(id: string, raw: unknown) {
     return { items: items.filter((i) => i.mailboxId === mailboxId && i.threadId === threadId) };
   }
   if (input.action === 'open') {
-    if (!link.active) return { active: false, version: link.version };
+    if (!link.active) {
+      return {
+        active: false,
+        version: link.version,
+        liveMail: Boolean(process.env.PARTNERSHIPS_MAIL_ORIGIN),
+      };
+    }
     const response = await readDealMail(id, null);
     requireThat(response.ok, response.status);
+    let openInMail: string | null = null;
+    try {
+      const payload = (await response.json()) as { openInMail?: unknown };
+      if (typeof payload?.openInMail === 'string') openInMail = payload.openInMail;
+    } catch {
+      openInMail = null;
+    }
     return transaction((s) => {
       requireThat(s.link.active && s.link.id === link.id, 409);
       const deliveries = (enabled().send ? Object.values(s.deliveries) : [])
         .filter((d) => d.actor === actor.member && d.linkId === link.id)
         .map((d) => ({ sendRequestId: d.sendRequestId, state: d.state, stale: !!d.stale }));
+      const parentMessageIds = [...s.link.parents];
       return {
         active: true,
         version: link.version,
         send: enabled().send,
         deliveries,
         replies: Object.keys(s.replies).filter((mid) => s.replies[mid] === link.id),
+        parentMessageIds,
+        latestMessageId: parentMessageIds[parentMessageIds.length - 1] ?? null,
+        liveMail: Boolean(process.env.PARTNERSHIPS_MAIL_ORIGIN),
+        openInMail,
         stale: Object.values(s.pending).includes(link.id),
       };
     });

@@ -310,6 +310,7 @@ export async function projects(actor: Actor) {
     })(),
     another: list.some((h) => h.phase === 'created'),
     projects: list.flatMap((h) => (h.projectId && allowed.includes(h.projectId) ? [h.projectId] : [])),
+    liveWorkzone: hasLiveWorkzone(),
   };
 }
 

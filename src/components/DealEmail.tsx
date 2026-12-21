@@ -1,7 +1,7 @@
 'use client';
 
 import Partnerships from './Partnerships';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 interface Conversation {
   openInMail: string;
@@ -21,32 +21,33 @@ export default function DealEmail({ dealId, title, children, projects, email, pa
   const [busy, setBusy] = useState(false);
   const active = useRef<AbortController | null>(null);
 
-  function clear() {
-    setPanel(null);
+  const clearThread = useCallback(() => {
     active.current?.abort();
     active.current = null;
     setThread(null);
+    setOpen(false);
     setBusy(false);
-  }
-
-  useEffect(() => {
-    function hide() {
-      clear();
-      setOpen(false);
-    }
-    window.addEventListener('pagehide', hide);
-    window.addEventListener('blur', hide);
-    document.addEventListener('visibilitychange', hide);
-    return () => {
-      active.current?.abort();
-      window.removeEventListener('pagehide', hide);
-      window.removeEventListener('blur', hide);
-      document.removeEventListener('visibilitychange', hide);
-    };
   }, []);
 
+  const clearAll = useCallback(() => {
+    setPanel(null);
+    clearThread();
+  }, [clearThread]);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', clearAll);
+    window.addEventListener('blur', clearThread);
+    document.addEventListener('visibilitychange', clearThread);
+    return () => {
+      active.current?.abort();
+      window.removeEventListener('pagehide', clearAll);
+      window.removeEventListener('blur', clearThread);
+      document.removeEventListener('visibilitychange', clearThread);
+    };
+  }, [clearAll, clearThread]);
+
   async function read(file?: { id: string; name: string }) {
-    clear();
+    clearAll();
     setOpen(true);
     setBusy(true);
     const controller = new AbortController();
@@ -81,14 +82,14 @@ export default function DealEmail({ dealId, title, children, projects, email, pa
     <section style={{ minWidth: 0, width: '100%' }}>
       <div className="tabs" aria-label={title} role="group">
         <button type="button" aria-pressed={!open && !panel} className={'tab-btn' + (!open && !panel ? ' active' : '')}
-          onClick={() => { clear(); setOpen(false); }}>Details</button>
+          onClick={() => clearAll()}>Details</button>
         {email && <button type="button" aria-pressed={open} className={'tab-btn' + (open ? ' active' : '')}
           onClick={() => void read()}>Email</button>}
         {(['mail','projects'] as const).map(p => (p==='mail' ? partnerships : projects) &&
           <button key={p} type="button" className={'tab-btn'+(panel===p?' active':'')} aria-pressed={panel===p}
-            onClick={()=>{clear();setOpen(false);setPanel(p);}}>{p==='mail'?'Partnerships':'Workzone'}</button>)}
+            onClick={()=>{clearThread();setPanel(p);}}>{p==='mail'?'Partnerships':'Workzone'}</button>)}
       </div>
-      {panel ? <Partnerships key={panel} dealId={dealId} panel={panel} canDraft={partnerships} /> : !open ? children : (
+      {panel ? <Partnerships key={panel} dealId={dealId} panel={panel} canDraft={partnerships} onClose={() => clearAll()} /> : !open ? children : (
         <div style={{ padding: 16, overflowWrap: 'anywhere' }} aria-busy={busy}>
           <strong>{title}</strong>
           {busy ? <p role="status">Checking access…</p> : !thread ? (
@@ -96,9 +97,23 @@ export default function DealEmail({ dealId, title, children, projects, email, pa
               onClick={() => void read()}>Try again</button></p>
           ) : (
             <>
-              <div className="row-between">
+              <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
                 <strong>Partnerships · Read only</strong>
-                <a href={thread.openInMail} target="_blank" rel="noopener noreferrer">Open in Mail ↗</a>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {partnerships && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        clearThread();
+                        setPanel('mail');
+                      }}
+                    >
+                      Reply in Partnerships
+                    </button>
+                  )}
+                  <a href={thread.openInMail} target="_blank" rel="noopener noreferrer">Open in Mail ↗</a>
+                </div>
               </div>
               {thread.messages.map(message => (
                 <article key={message.id} style={{ borderTop: '1px solid var(--line)', marginTop: 12 }}>
