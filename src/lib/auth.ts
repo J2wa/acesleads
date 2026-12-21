@@ -1,3 +1,12 @@
+import {
+  enabled,
+  isProductionMode,
+  isRevokedAsync,
+  local,
+  localReadPilot,
+  recordLogoutAsync,
+  revoked,
+} from './partnerships/store';
 import crypto from 'crypto';
 import { cookies } from 'next/headers';
 import type { Role, TeamMember } from './types';
@@ -9,6 +18,8 @@ const SESSION_TTL_SECONDS = 60 * 60 * 24 * 14; // 14 days
 
 interface SessionPayload {
   uid: string;
+  individualSubject?: string;
+  sessionId?: string;
   email: string;
   role: Role;
   exp: number;
@@ -47,9 +58,15 @@ export function isAllowedDomainEmail(email: string, allowedDomain = getAllowedDo
   return parts[1] === allowedDomain.toLowerCase();
 }
 
-export function signSessionToken(member: TeamMember): string {
+export function signSessionToken(member: TeamMember, individualSubject?: string): string {
   const payload: SessionPayload = {
     uid: member.id,
+    sessionId: local() || isProductionMode() ? crypto.randomUUID() : undefined,
+    individualSubject:
+      (process.env.PARTNERSHIPS_READ === '1' || enabled().projects) &&
+      (localReadPilot() || isProductionMode())
+        ? individualSubject
+        : undefined,
     email: member.email.toLowerCase(),
     role: member.role,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
@@ -75,14 +92,15 @@ export function verifySessionToken(token?: string | null): SessionPayload | null
     if (!parsed.uid || !parsed.email || parsed.exp < Math.floor(Date.now() / 1000)) {
       return null;
     }
+    if (revoked(parsed.uid, parsed.sessionId)) return null;
     return parsed;
   } catch {
     return null;
   }
 }
 
-export async function setSessionCookie(member: TeamMember): Promise<void> {
-  const token = signSessionToken(member);
+export async function setSessionCookie(member: TeamMember, individualSubject?: string): Promise<void> {
+  const token = signSessionToken(member, individualSubject);
   const store = await cookies();
   store.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
@@ -95,6 +113,10 @@ export async function setSessionCookie(member: TeamMember): Promise<void> {
 
 export async function clearSessionCookie(): Promise<void> {
   const store = await cookies();
+  if (local() || isProductionMode()) {
+    const session = verifySessionToken(store.get(SESSION_COOKIE_NAME)?.value);
+    if (session?.sessionId) await recordLogoutAsync(session.sessionId, session.exp);
+  }
   store.set(SESSION_COOKIE_NAME, '', {
     httpOnly: true,
     sameSite: 'lax',
@@ -109,6 +131,7 @@ export async function getSessionUser(): Promise<TeamMember | null> {
   const token = store.get(SESSION_COOKIE_NAME)?.value;
   const payload = verifySessionToken(token);
   if (!payload) return null;
+  if (await isRevokedAsync(payload.uid, payload.sessionId)) return null;
 
   const member = await db.findTeamMemberById(payload.uid);
   if (!member || !member.active) return null;

@@ -1,3 +1,6 @@
+import { currentGrant } from '@/lib/partnerships/access';
+import { enabled, isProductionMode, owner } from '@/lib/partnerships/store';
+import { pilotDealFor } from '@/lib/deal-mail';
 import { redirect } from 'next/navigation';
 import WorkspaceApp from '@/components/WorkspaceApp';
 import { canManageProjects, getSessionUser } from '@/lib/auth';
@@ -97,5 +100,13 @@ export default async function HomePage() {
     settings: toSafeSettings(settings),
   };
 
-  return <WorkspaceApp initialData={initialData} />;
+  const emailDealId = isProductionMode() ? undefined : await pilotDealFor(user.id);
+  const canProjects = isProductionMode()
+    ? enabled().projects && (await currentGrant(true).then((g) => !!g.sessionId && g.canHandoffProjects === true, () => false))
+    : enabled().projects && user.id === owner && (await currentGrant(true).then((g) => !!g.sessionId, () => false));
+  const canPartnerships = isProductionMode()
+    ? enabled().read && (await currentGrant(false).then((g) => !!g.sessionId, () => false))
+    : enabled().read && !!emailDealId && user.id === owner;
+  const pilot = { projects: canProjects, partnerships: canPartnerships, allDeals: isProductionMode() };
+  return <WorkspaceApp pilot={pilot} emailDealId={emailDealId} initialData={initialData} />;
 }

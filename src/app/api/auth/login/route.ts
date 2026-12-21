@@ -48,6 +48,7 @@ export async function POST(req: NextRequest) {
     // 1) Shared ACES team password ("aspiringaces" or ACES_TEAM_PASSWORD env)
     // 2) OR if Supabase Auth is configured, also accept a user's personal Supabase Auth password
     const teamPassword = getTeamPassword();
+    let verifiedSubject: string | undefined;
     let authenticated = password === teamPassword;
 
     if (!authenticated) {
@@ -56,6 +57,7 @@ export async function POST(req: NextRequest) {
         const { data, error } = await sb.auth.signInWithPassword({ email, password });
         if (!error && data.user) {
           authenticated = true;
+          verifiedSubject = data.user.id;
         }
       }
     }
@@ -83,7 +85,10 @@ export async function POST(req: NextRequest) {
       touch_login: true,
     });
 
-    await setSessionCookie(member);
+    // Domain enrollment and a shared password never attest an individual.
+    const bound = existingMember?.auth_user_id === verifiedSubject &&
+      existingMember?.id === member.id && member.auth_user_id === verifiedSubject;
+    await setSessionCookie(member, bound ? verifiedSubject : undefined);
 
     return jsonOk({
       user: member,

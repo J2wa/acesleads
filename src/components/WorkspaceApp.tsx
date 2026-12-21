@@ -116,7 +116,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   settings: 'Team & Settings',
 };
 
-export default function WorkspaceApp({ initialData }: { initialData: WorkspacePayload }) {
+export default function WorkspaceApp({ initialData, emailDealId, pilot }: { pilot: {projects:boolean;partnerships:boolean;allDeals?:boolean}; initialData: WorkspacePayload; emailDealId?: string }) {
   const router = useRouter();
   const [data, setData] = useState<WorkspacePayload>(initialData);
   const [activeTab, setActiveTab] = useState<NavTab>('my-work');
@@ -1317,6 +1317,8 @@ export default function WorkspaceApp({ initialData }: { initialData: WorkspacePa
 
       {/* Company Detail Slide-Over Drawer */}
       <CompanyDrawer
+        pilot={initialData.currentUser.id === data.currentUser.id ? pilot : undefined}
+        emailDealId={initialData.currentUser.id === data.currentUser.id ? emailDealId : undefined}
         key={`${drawerCompany?.id || 'closed'}-${drawerToolTab}`}
         company={drawerCompany}
         initialToolTab={drawerToolTab}
