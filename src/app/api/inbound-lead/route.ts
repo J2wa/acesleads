@@ -8,7 +8,7 @@ import {
   normalizeEmail,
   normalizeServiceLine,
 } from '@/lib/constants';
-import { inquiryDb, deliverEmail } from '@/lib/inquiries';
+import { inquiryDb, deliverEmail, retryInquiries } from '@/lib/inquiries';
 import { z } from 'zod';
 import type { ServiceLine } from '@/lib/types';
 
@@ -227,7 +227,11 @@ export async function POST(req: NextRequest) {
     }
     if (data.emailQueued) {
       after(async () => {
-        try { await deliverEmail(data.id); }
+        try {
+          await deliverEmail(data.id);
+          // Also drain older due work between scheduled runs on the Hobby plan.
+          if (process.env.INQUIRY_NOTIFICATION_SECRET) await retryInquiries();
+        }
         catch { console.error('Inquiry email worker unavailable. Retry scheduled.'); }
       });
     }

@@ -19,16 +19,18 @@ export async function deliverEmail(id: string, force = false) {
   const copy = 'acesintelligenceph@gmail.com';
   let providerId: string | null = null;
   let failure = 'Missing notification configuration';
-  if (apiKey && from) {
+  const relay = process.env.INQUIRY_NOTIFICATION_SECRET;
+  if (relay || (apiKey && from)) {
     try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST', signal: AbortSignal.timeout(8000),
+      const endpoint = relay ? 'https://acesintelligence.xyz/api/inquiry-notification' : 'https://api.resend.com/emails';
+      const response = await fetch(endpoint, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(relay ? 15000 : 8000),
         headers: {
-          Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json',
+          Authorization: `Bearer ${relay || apiKey}`, 'Content-Type': 'application/json',
           'Idempotency-Key': `aces/${row.submission_id}`,
         },
         body: JSON.stringify({
-          from, to: [to], ...(to.toLowerCase() === copy ? {} : { bcc: [copy] }),
+          ...(relay ? {} : { from, to: [to], ...(to.toLowerCase() === copy ? {} : { bcc: [copy] }) }),
           reply_to: row.contact_email,
           subject: `New ACES inquiry — ${row.service_code} (${row.source_site})`,
           text: [row.payload.name, row.contact_email, row.payload.companyName,
