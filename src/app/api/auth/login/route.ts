@@ -3,9 +3,9 @@ import { jsonError, jsonOk } from '@/lib/api-helpers';
 import {
   deriveDisplayNameFromEmail,
   getAdminEmailSet,
-  getTeamPassword,
   isAllowedDomainEmail,
   setSessionCookie,
+  verifyTeamPassword,
 } from '@/lib/auth';
 import { normalizeEmail } from '@/lib/constants';
 import { db } from '@/lib/db';
@@ -45,11 +45,10 @@ export async function POST(req: NextRequest) {
     }
 
     // Verify password:
-    // 1) Shared ACES team password ("aspiringaces" or ACES_TEAM_PASSWORD env)
-    // 2) OR if Supabase Auth is configured, also accept a user's personal Supabase Auth password
-    const teamPassword = getTeamPassword();
+    // 1) Optional deprecated shared team password (only when ACES_TEAM_PASSWORD is set AND ACES_ALLOW_SHARED_TEAM_PASSWORD permits it)
+    // 2) Individual Supabase Auth password (primary email/password flow alongside Google OAuth)
     let verifiedSubject: string | undefined;
-    let authenticated = password === teamPassword;
+    let authenticated = verifyTeamPassword(password);
 
     if (!authenticated) {
       const sb = getSupabaseAdmin();

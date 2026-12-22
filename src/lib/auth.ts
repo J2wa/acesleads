@@ -38,7 +38,29 @@ export function getAllowedDomain(): string {
 }
 
 export function getTeamPassword(): string {
-  return process.env.ACES_TEAM_PASSWORD || 'aspiringaces';
+  return process.env.ACES_TEAM_PASSWORD?.trim() || '';
+}
+
+export function isSharedTeamPasswordEnabled(): boolean {
+  if (!getTeamPassword()) return false;
+  const flag = process.env.ACES_ALLOW_SHARED_TEAM_PASSWORD?.trim().toLowerCase();
+  if (flag === '1' || flag === 'true') return true;
+  if (flag === '0' || flag === 'false') return false;
+  // Default OFF in hosted production; allow in local dev/test when ACES_TEAM_PASSWORD is explicitly set.
+  const isProd =
+    isProductionMode() ||
+    process.env.VERCEL === '1' ||
+    process.env.VERCEL_ENV === 'production';
+  return !isProd;
+}
+
+export function verifyTeamPassword(password: string): boolean {
+  const expected = getTeamPassword();
+  const provided = password.trim();
+  if (!expected || !provided || !isSharedTeamPasswordEnabled()) return false;
+  const actualHash = crypto.createHash('sha256').update(provided).digest();
+  const expectedHash = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(actualHash, expectedHash);
 }
 
 export function getAdminEmailSet(): Set<string> {

@@ -13,7 +13,7 @@ Built with **Next.js (App Router + TypeScript)**, **Vanilla CSS** matching `aces
 ## Included Features
 
 ### Launch Capabilities
-- **Private Access & Roles**: Invite-only accounts + automatic access for `@acesintelligence.xyz` domain emails (default team password configurable via `ACES_TEAM_PASSWORD`, defaults to `aspiringaces`) + optional **Google Sign-In** via Supabase OAuth. Enforces `admin`, `manager`, and `member` permissions.
+- **Private Access & Roles**: Invite-only accounts + automatic access for `@acesintelligence.xyz` domain emails using **Google Sign-In** or individual **Supabase Auth** accounts (deprecated shared password login via `ACES_TEAM_PASSWORD` is disabled by default in production unless `ACES_ALLOW_SHARED_TEAM_PASSWORD=1`). Enforces `admin`, `manager`, and `member` permissions.
 - **Prospect Sourcing & Batch CSV Import**: Add companies manually, drag-and-drop **ACES Master Pipeline CSV** files (`ID, Company, Vertical, Priority, HQ, Recent_Funding, Funding_Date, Key_Contacts_Or_Titles, Website, Annotation_Need, Recommended_Pilot_Offer, Wave`) with automatic semicolon contact splitting, service-fit inference, round-robin owner assignment, Wave-staggered opportunities, and duplicate domain/contact detection, or paste any website/RFP URL into the **AI Web Scraper**.
 - **Company & Contact Records**: Unified company profile drawer with priority (`P0`/`P1`/`P2`), funding round, outreach wave, decision-makers, channels (Email, LinkedIn, WhatsApp, Call, Vendor Portal), account owner, and a **Latest Interaction coordination banner** so teammates never double-pitch.
 - **Qualification & ACES Service Fit**: Tag prospects for `Annotation & Data Collection`, `Model Evaluation`, `Business Systems`, and `AI Agents`, plus structured Buying Signal, Proposed Pitch / Pilot Offer, and Fit Tier.
@@ -36,7 +36,7 @@ cp .env.example .env.local
 npm install
 npm run dev
 ```
-Without Supabase credentials configured yet, ACES Leads starts in **Local Preview Storage** mode (`.data/acesleads-db.json` pre-seeded with realistic ACES leads) so you can immediately sign in with any `@acesintelligence.xyz` email (e.g. `admin@acesintelligence.xyz` / `aspiringaces`).
+Without Supabase credentials configured yet, ACES Leads starts in **Local Preview Storage** mode (`.data/acesleads-db.json` pre-seeded with realistic ACES leads). Set a local-only `ACES_TEAM_PASSWORD` in `.env.local` if testing password login locally, or configure Supabase Auth / Google OAuth.
 
 ### 2. Connect Supabase (Production Backend)
 1. Create a Supabase project at [supabase.com](https://supabase.com).
