@@ -5,7 +5,15 @@ import { z } from 'zod';
 import { db } from '../db';
 import { isHostedProduction } from '../service-origins';
 import { callWorkzoneHandoff, hasLiveWorkzone, simulatorRoot } from './projects';
-import { fixture, isProductionMode, local, requireThat, transaction, withWorkforceState } from './store';
+import {
+  findMemberIdByWorkzoneActorId,
+  fixture,
+  isProductionMode,
+  local,
+  requireThat,
+  transaction,
+  withWorkforceState,
+} from './store';
 
 // Bind the mapped staff ID to the existing Leads member AND auth subject.
 // Company-exit revocation stays available even when WORKZONE_HANDOFF=0.
@@ -79,42 +87,47 @@ export async function exitEvent(req: Request) {
     verifiedSequence = current.data.sequence;
   }
 
-  const member = await db.findTeamMemberById(staff);
+  const memberId = (await findMemberIdByWorkzoneActorId(staff)) || staff;
+  const member = await db.findTeamMemberById(memberId);
   if (!member) {
     // Non-Leads employee (e.g. E1) verified as exited in Workzone: record exit fence and confirm zero Leads access.
     if (local()) requireThat(!n, 404);
     if (local()) {
       transaction((s) => {
         for (const [id, intent] of Object.entries(s.intents))
-          if (intent.actor.member === staff) delete s.intents[id];
+          if (intent.actor.member === staff || intent.actor.member === memberId) delete s.intents[id];
       });
     }
     return withWorkforceState((wf) => {
       if (!wf.exited.includes(staff)) wf.exited.push(staff);
+      if (!wf.exited.includes(memberId)) wf.exited.push(memberId);
       wf.events['workzone:' + ev.id] = true;
       wf.workforce[staff] = Math.max(wf.workforce[staff] || 0, verifiedSequence);
+      wf.workforce[memberId] = Math.max(wf.workforce[memberId] || 0, verifiedSequence);
       return { result: 'applied', revoked: true, noLeadsAccount: true, sequence: wf.workforce[staff] };
     });
   }
 
   if (local() && n) {
-    requireThat(member.id === staff && member.auth_user_id === fixture(n + 10), 404);
+    requireThat(member.id === memberId && member.auth_user_id === fixture(n + 10), 404);
   }
   await withWorkforceState((wf) => {
     if (!wf.exited.includes(staff)) wf.exited.push(staff);
+    if (!wf.exited.includes(memberId)) wf.exited.push(memberId);
   });
   if (local()) {
     transaction((s) => {
       for (const [id, intent] of Object.entries(s.intents))
-        if (intent.actor.member === staff) delete s.intents[id];
+        if (intent.actor.member === staff || intent.actor.member === memberId) delete s.intents[id];
     });
   }
   // Leads invitations are pre-created member rows, including rows with no last login.
-  if (member.active) await db.updateTeamMember(staff, { active: false });
-  requireThat((await db.findTeamMemberById(staff))?.active === false, 503);
+  if (member.active) await db.updateTeamMember(memberId, { active: false });
+  requireThat((await db.findTeamMemberById(memberId))?.active === false, 503);
   return withWorkforceState((wf) => {
     wf.events['workzone:' + ev.id] = true;
     wf.workforce[staff] = Math.max(wf.workforce[staff] || 0, verifiedSequence);
+    wf.workforce[memberId] = Math.max(wf.workforce[memberId] || 0, verifiedSequence);
     return { result: 'applied', revoked: true, sequence: wf.workforce[staff] };
   });
 }

@@ -532,6 +532,23 @@ export async function getStaffBinding(
   };
 }
 
+export async function findMemberIdByWorkzoneActorId(
+  workzoneActorId: string,
+  client?: SupabaseClientLike,
+): Promise<string | null> {
+  if (!client && !isProductionMode()) return null;
+  const sb = requireSb(client);
+  const res = await sb
+    .from('partnerships_staff_bindings')
+    .select('member_id')
+    .eq('workzone_actor_id', workzoneActorId)
+    .maybeSingle();
+  if (res.error || !res.data || typeof res.data.member_id !== 'string') {
+    return null;
+  }
+  return res.data.member_id;
+}
+
 export async function getApprovedDealScopeRecord(
   opportunityId: string,
   client?: SupabaseClientLike,
