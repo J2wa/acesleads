@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import {
   addDaysIsoDate,
-  buildGmailComposeUrl,
+  buildAcesMailComposeUrl,
   STAGE_LABEL_MAP,
 } from '@/lib/constants';
 import {
@@ -196,13 +196,13 @@ export default function ReplyClassifierTool({
       });
       if (richCopied) {
         onToast?.(
-          'Opened Gmail & copied rich ACES logo signature — press Ctrl/Cmd+V in Gmail to include the logo!'
+          'Opened ACES Mail & copied rich ACES logo signature — paste with Ctrl/Cmd+V if you want the logo!'
         );
       }
     } catch {
-      // Proceed to open Gmail compose URL
+      // Proceed to open ACES Mail compose URL
     }
-    const url = buildGmailComposeUrl({
+    const url = buildAcesMailComposeUrl({
       to: primaryContact?.email || '',
       subject: result.draft_reply.subject,
       body: formatted,
@@ -218,7 +218,7 @@ export default function ReplyClassifierTool({
             <MailCheck size={12} /> AI TOOL · INBOUND REPLY CLASSIFIER + AUTO-FOLLOW-UP
           </span>
           <h3 className="card-title" style={{ marginTop: 2 }}>
-            Classify Prospect Reply &amp; Draft Gmail Response
+            Classify Prospect Reply &amp; Draft ACES Mail Response
           </h3>
         </div>
         <button
@@ -324,7 +324,7 @@ export default function ReplyClassifierTool({
 
           <div className="decision-subcard">
             <div className="decision-subcard-head">
-              <span className="decision-subcard-title">Drafted Gmail Reply</span>
+              <span className="decision-subcard-title">Drafted ACES Mail Reply</span>
               <span className="mono decision-conf">{result.draft_reply.subject}</span>
             </div>
             <pre className="tool-email-preview">{result.draft_reply.body}</pre>
@@ -368,7 +368,7 @@ export default function ReplyClassifierTool({
                 className="btn btn-primary btn-sm"
                 onClick={handleOpenGmailReply}
               >
-                <ExternalLink size={13} /> Open in Gmail
+                <ExternalLink size={13} /> Open in ACES Mail
               </button>
             </div>
           </div>

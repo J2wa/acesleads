@@ -26,7 +26,7 @@ import AcesLoader from './AcesLoader';
 import ContactFinderPanel from './ContactFinderPanel';
 import {
   addDaysIsoDate,
-  buildGmailComposeUrl,
+  buildAcesMailComposeUrl,
   fillTemplateVars,
   OUTREACH_CHANNELS,
   REPLY_STATUSES,
@@ -1011,7 +1011,7 @@ export default function OutreachComposerModal({
     setNewMethodLabel('');
   }
 
-  async function handleOpenGmail(bypassWarning = false) {
+  async function handleOpenAcesMail(bypassWarning = false) {
     if (!bypassWarning && isEmailChannel && highRiskRecipientWarnings.length > 0) {
       setPendingSendAction('gmail');
       return;
@@ -1042,14 +1042,14 @@ export default function OutreachComposerModal({
         });
         if (richCopied) {
           onToast(
-            'Opened Gmail & copied rich logo signature — press Ctrl/Cmd+V in Gmail to include the logo!'
+            'Opened ACES Mail & copied rich logo signature — paste with Ctrl/Cmd+V if you want the logo signature!'
           );
         }
       } catch {
-        // Ignore clipboard denial; still open Gmail compose URL below
+        // Ignore clipboard denial; still open ACES Mail compose URL below
       }
     }
-    const href = buildGmailComposeUrl({ to, subject, body: formatted || body });
+    const href = buildAcesMailComposeUrl({ to, subject, body: formatted || body });
     window.open(href, '_blank', 'noopener,noreferrer');
   }
 
@@ -2133,14 +2133,14 @@ export default function OutreachComposerModal({
                       type="button"
                       className="btn btn-ghost btn-sm"
                       disabled={!body}
-                      onClick={() => void handleOpenGmail(false)}
+                      onClick={() => void handleOpenAcesMail(false)}
                       title={
                         includeLogoFooter
-                          ? 'Opens Gmail compose with formatted paragraphs and copies the rich logo signature to your clipboard (Ctrl/Cmd+V in Gmail)'
-                          : 'Opens Gmail compose with clean plain-text formatting (no HTML logo or links)'
+                          ? 'Opens ACES Mail compose with formatted paragraphs and copies the rich logo signature to your clipboard (Ctrl/Cmd+V in ACES Mail)'
+                          : 'Opens ACES Mail compose with clean plain-text formatting (no HTML logo or links)'
                       }
                     >
-                      <ExternalLink size={13} /> Open in Gmail
+                      <ExternalLink size={13} /> Open in ACES Mail
                     </button>
                   )}
                 </div>
@@ -2161,7 +2161,7 @@ export default function OutreachComposerModal({
                 >
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
                     <AlertTriangle size={14} />
-                    Confirm before {pendingSendAction === 'gmail' ? 'opening Gmail' : 'copying'}:
+                    Confirm before {pendingSendAction === 'gmail' ? 'opening ACES Mail' : 'copying'}:
                     high spam risk detected
                   </div>
                   <ul
@@ -2201,14 +2201,14 @@ export default function OutreachComposerModal({
                       className="btn btn-danger btn-sm"
                       onClick={() => {
                         if (pendingSendAction === 'gmail') {
-                          void handleOpenGmail(true);
+                          void handleOpenAcesMail(true);
                         } else {
                           void handleCopy(true);
                         }
                       }}
                     >
                       {pendingSendAction === 'gmail'
-                        ? 'Open in Gmail Anyway'
+                        ? 'Open in ACES Mail Anyway'
                         : 'Copy Message Anyway'}
                     </button>
                   </div>
@@ -2422,8 +2422,8 @@ export default function OutreachComposerModal({
                       </div>
                     </div>
                     <span className="muted" style={{ fontSize: 11.5 }}>
-                      <strong>Copy Rich (Logo)</strong> &amp; <strong>Open in Gmail</strong> copy
-                      the HTML logo signature — press <code>Ctrl/Cmd+V</code> in Gmail to embed the
+                      <strong>Copy Rich (Logo)</strong> &amp; <strong>Open in ACES Mail</strong> copy
+                      the HTML logo signature — press <code>Ctrl/Cmd+V</code> in ACES Mail to embed the
                       logo. Best saved for warm threads after a reply.
                     </span>
                   </>

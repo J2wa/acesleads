@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import {
   addDaysIsoDate,
-  buildGmailComposeUrl,
+  buildAcesMailComposeUrl,
   SERVICE_LINES,
 } from '@/lib/constants';
 import {
@@ -156,13 +156,13 @@ export default function SequenceTool({
       });
       if (richCopied) {
         onToast?.(
-          'Opened Gmail & copied rich ACES logo signature — press Ctrl/Cmd+V in Gmail to include the logo!'
+          'Opened ACES Mail & copied rich ACES logo signature — paste with Ctrl/Cmd+V if you want the logo!'
         );
       }
     } catch {
-      // Proceed to open Gmail compose URL
+      // Proceed to open ACES Mail compose URL
     }
-    const url = buildGmailComposeUrl({
+    const url = buildAcesMailComposeUrl({
       to: sequence?.contact_email || primaryEmail,
       subject: touch.subject,
       body: formatted,
@@ -322,7 +322,7 @@ export default function SequenceTool({
                       className="btn btn-primary btn-sm"
                       onClick={() => handleOpenTouchInGmail(touch)}
                     >
-                      <ExternalLink size={12} /> Open in Gmail
+                      <ExternalLink size={12} /> Open in ACES Mail
                     </button>
                     {!isSent && (
                       <button

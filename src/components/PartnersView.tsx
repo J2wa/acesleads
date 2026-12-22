@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import {
   addDaysIsoDate,
-  buildGmailComposeUrl,
+  buildAcesMailComposeUrl,
   formatShortDate,
   isDueToday,
   isOverdue,
@@ -625,7 +625,7 @@ export default function PartnersView({
                       )}
                       {partner.contact_email && (
                         <a
-                          href={buildGmailComposeUrl({ to: partner.contact_email })}
+                          href={buildAcesMailComposeUrl({ to: partner.contact_email })}
                           target="_blank"
                           rel="noreferrer"
                           className="mono"

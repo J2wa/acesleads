@@ -26,7 +26,7 @@ import SequenceTool from './SequenceTool';
 import SourceEvidenceBox from './SourceEvidenceBox';
 import {
   addDaysIsoDate,
-  buildGmailComposeUrl,
+  buildAcesMailComposeUrl,
   CHANNEL_LABEL_MAP,
   FIT_TIERS,
   formatCurrency,
@@ -1207,7 +1207,7 @@ export default function CompanyDrawer({
                       >
                         {ct.email && (
                           <a
-                            href={buildGmailComposeUrl({ to: ct.email })}
+                            href={buildAcesMailComposeUrl({ to: ct.email })}
                             target="_blank"
                             rel="noreferrer"
                             className="mono"

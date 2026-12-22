@@ -17,7 +17,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import AcesLoader from './AcesLoader';
-import { buildGmailComposeUrl } from '@/lib/constants';
+import { buildAcesMailComposeUrl } from '@/lib/constants';
 import {
   appendContactFormToNotes,
   appendContactMethodToNotes,
@@ -809,11 +809,11 @@ export default function ContactFinderPanel({
                   <Copy size={11} />
                 </button>
                 <a
-                  href={buildGmailComposeUrl({ to: em.email })}
+                  href={buildAcesMailComposeUrl({ to: em.email })}
                   target="_blank"
                   rel="noreferrer"
                   className="reach-chip-icon"
-                  title="Open blank Gmail to this address"
+                  title="Open blank ACES Mail compose to this address"
                 >
                   <ExternalLink size={11} />
                 </a>

@@ -22,7 +22,7 @@ import MyWorkFitCheckCard from './MyWorkFitCheckCard';
 import {
   ACTIVE_STAGES,
   addDaysIsoDate,
-  buildGmailComposeUrl,
+  buildAcesMailComposeUrl,
   daysBetween,
   formatCurrency,
   formatShortDate,
@@ -405,7 +405,7 @@ export default function MyWorkView({
               {reach.contactEmails.slice(0, 2).map((em) => (
                 <a
                   key={em.email}
-                  href={buildGmailComposeUrl({ to: em.email })}
+                  href={buildAcesMailComposeUrl({ to: em.email })}
                   target="_blank"
                   rel="noreferrer"
                   className="reach-chip reach-chip-link"
@@ -812,9 +812,9 @@ export default function MyWorkView({
                               includeLogoFooter: true,
                             });
                           } catch {
-                            // Proceed to open Gmail compose URL
+                            // Proceed to open ACES Mail compose URL
                           }
-                          const url = buildGmailComposeUrl({
+                          const url = buildAcesMailComposeUrl({
                             to: seq.contact_email,
                             subject: nextTouch.subject,
                             body: formatted,
@@ -822,7 +822,7 @@ export default function MyWorkView({
                           window.open(url, '_blank', 'noopener,noreferrer');
                         }}
                       >
-                        <ExternalLink size={12} /> Open in Gmail
+                        <ExternalLink size={12} /> Open in ACES Mail
                       </button>
                       <button
                         type="button"

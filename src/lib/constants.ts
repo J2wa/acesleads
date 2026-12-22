@@ -695,15 +695,30 @@ export function fillTemplateVars(
   });
 }
 
+export const ACES_MAIL_URL = (
+  process.env.NEXT_PUBLIC_ACES_MAIL_URL || 'https://mail.acesintelligence.xyz'
+).replace(/\/+$/, '');
+
+export function buildAcesMailComposeUrl(params: {
+  to?: string | null;
+  cc?: string | null;
+  subject?: string | null;
+  body?: string | null;
+}): string {
+  const qs = new URLSearchParams();
+  qs.set('compose', '1');
+  if (params.to?.trim()) qs.set('to', params.to.trim());
+  if (params.cc?.trim()) qs.set('cc', params.cc.trim());
+  if (params.subject?.trim()) qs.set('subject', params.subject.trim());
+  if (params.body) qs.set('body', params.body);
+  return `${ACES_MAIL_URL}/#${qs.toString()}`;
+}
+
 export function buildGmailComposeUrl(params: {
   to?: string | null;
   subject?: string | null;
   body?: string | null;
 }): string {
-  const parts = ['view=cm', 'fs=1'];
-  if (params.to?.trim()) parts.push(`to=${encodeURIComponent(params.to.trim())}`);
-  if (params.subject?.trim()) parts.push(`su=${encodeURIComponent(params.subject.trim())}`);
-  if (params.body) parts.push(`body=${encodeURIComponent(params.body)}`);
-  return `https://mail.google.com/mail/?${parts.join('&')}`;
+  return buildAcesMailComposeUrl(params);
 }
 
