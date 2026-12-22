@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { NextRequest } from 'next/server';
+import { after, NextRequest } from 'next/server';
 import { jsonError, jsonOk } from '@/lib/api-helpers';
 import {
   ALL_SERVICE_LINE_IDS,
@@ -7,9 +7,9 @@ import {
   normalizeDomain,
   normalizeEmail,
   normalizeServiceLine,
-  todayIsoDate,
 } from '@/lib/constants';
-import { db } from '@/lib/db';
+import { inquiryDb, deliverEmail } from '@/lib/inquiries';
+import { z } from 'zod';
 import type { ServiceLine } from '@/lib/types';
 
 const FREE_EMAIL_DOMAINS = new Set([
@@ -32,25 +32,26 @@ const FREE_EMAIL_DOMAINS = new Set([
 
 const VALID_SERVICE_LINES = new Set<ServiceLine>(ALL_SERVICE_LINE_IDS);
 
-interface InboundLeadPayload {
-  submissionId?: string;
-  sourceSite?: string;
-  sourcePage?: string;
-  campaign?: string;
-  name?: string;
-  email?: string;
-  companyName?: string;
-  website?: string;
-  industry?: string;
-  region?: string;
-  serviceFocus?: string;
-  serviceLine?: ServiceLine;
-  message?: string;
-  budgetRange?: string;
-  facebookUrl?: string;
-  instagramUrl?: string;
-  metadata?: Record<string, string | undefined>;
-}
+const serviceCodes = new Map<string, ServiceLine>([
+  ['speech-collection', 'data_collection'], ['data-collection', 'data_collection'],
+  ['robotics', 'data_collection'], ['rlhf', 'model_evaluation'], ['llm', 'model_evaluation'],
+  ['safety', 'model_evaluation'], ['annotation', 'annotation_data'], ['music', 'annotation_data'],
+  ['vlm', 'annotation_data'], ['speech', 'model_evaluation'], ['legal', 'domain_expert_pods'],
+  ['medical', 'domain_expert_pods'], ['pod', 'domain_expert_pods'],
+]);
+
+const optionalText = z.string().trim().max(600).optional();
+const inquiry = z.object({
+  submissionId: z.string().trim().regex(/^[a-zA-Z0-9_-]{1,120}$/),
+  sourceSite: z.enum(['acesintelligence.xyz','agents.acesintelligence.xyz','business.acesintelligence.xyz']),
+  sourcePage: optionalText, campaign: optionalText, name: z.string().trim().min(1).max(120),
+  email: z.string().trim().max(254), companyName: optionalText, website: optionalText,
+  industry: optionalText, region: optionalText, serviceFocus: optionalText,
+  serviceLine: optionalText, serviceCode: z.string().regex(/^[a-z0-9-]{1,64}$/),
+  message: z.string().trim().max(6000).optional(), budgetRange: optionalText,
+  facebookUrl: optionalText, instagramUrl: optionalText, consent: z.literal(true),
+  notifyEmail: z.boolean().default(false), metadata: z.record(z.string().max(60), optionalText).optional(),
+});
 
 function verifySecret(req: NextRequest): boolean {
   const expected = (process.env.ACES_INBOUND_LEAD_SECRET || '').trim();
@@ -74,7 +75,7 @@ function inferServiceLines(
   sourceSite: string,
   serviceFocus: string,
   message: string,
-  explicit?: ServiceLine
+  explicit?: string
 ): ServiceLine[] {
   const normalizedExplicit = normalizeServiceLine(explicit);
   if (normalizedExplicit && VALID_SERVICE_LINES.has(normalizedExplicit)) {
@@ -118,18 +119,6 @@ function inferServiceLines(
   return Array.from(new Set(lines));
 }
 
-function hasSubmissionIdInNotes(
-  notes: string | null | undefined,
-  submissionId: string
-): boolean {
-  const id = submissionId.trim().toLowerCase();
-  if (!id || !notes) return false;
-  const target = `submission id: ${id}`;
-  return notes
-    .split(/\r?\n/)
-    .some((line) => line.trim().toLowerCase() === target);
-}
-
 function extractCorporateDomain(website: string, email: string): string {
   const fromSite = normalizeDomain(website);
   if (fromSite && !FREE_EMAIL_DOMAINS.has(fromSite)) return fromSite;
@@ -170,64 +159,29 @@ export async function POST(req: NextRequest) {
     return jsonError('Unauthorized webhook request.', 401);
   }
 
-  let body: InboundLeadPayload;
-  try {
-    body = (await req.json()) as InboundLeadPayload;
-  } catch {
-    return jsonError('Invalid JSON payload.', 400);
-  }
-
+  const parsed = inquiry.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return jsonError('Invalid inquiry or missing consent.', 400);
+  const body = parsed.data;
   const name = (body.name || '').trim().slice(0, 120);
   const email = normalizeEmail(body.email);
-  const message = (body.message || '').trim().slice(0, 5000);
-  const sourceSite = (body.sourceSite || 'acesintelligence.xyz').trim().slice(0, 120);
+  const message = (body.message || '').trim().slice(0, 6000);
+  const sourceSite = body.sourceSite;
   const sourcePage = (body.sourcePage || '/').trim().slice(0, 200);
-  const serviceFocus = (body.serviceFocus || '').trim().slice(0, 180);
+  const serviceFocus = (body.serviceFocus || '').trim().slice(0, 400);
   const campaign = (body.campaign || '').trim().slice(0, 150);
-  const submissionId = (body.submissionId || '').trim().slice(0, 120);
+  const submissionId = body.submissionId;
 
   if (!name || !email || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email)) {
     return jsonError('Valid contact name and email are required.', 400);
   }
 
   try {
-    if (submissionId) {
-      const existingOpps = await db.listOpportunities();
-      const duplicateOpp = existingOpps.find((opp) =>
-        hasSubmissionIdInNotes(opp.notes, submissionId)
-      );
-      if (duplicateOpp) {
-        return jsonOk(
-          {
-            ok: true,
-            duplicate: true,
-            companyId: duplicateOpp.company_id,
-            opportunityId: duplicateOpp.id,
-            serviceLine: duplicateOpp.service_line,
-            sourcePage: sourcePage || null,
-            serviceFocus: serviceFocus || null,
-            submissionId,
-          },
-          200
-        );
-      }
-    }
-
-    const team = await db.listTeamMembers();
-    const activeTeam = team.filter((m) => m.active);
-    const preferredOwner =
-      activeTeam.find((m) => m.email.toLowerCase() === 'admin@acesintelligence.xyz') ||
-      activeTeam.find((m) => m.role === 'admin') ||
-      activeTeam.find((m) => m.role === 'manager') ||
-      activeTeam[0] ||
-      null;
-    const ownerId = preferredOwner?.id ?? null;
-
-    const serviceLines = inferServiceLines(sourceSite, serviceFocus, message, body.serviceLine);
+    const client = inquiryDb();
+    const serviceLines = inferServiceLines(sourceSite, serviceFocus, message,
+      body.serviceLine || (sourceSite === 'acesintelligence.xyz' ? serviceCodes.get(body.serviceCode) : undefined));
     const primaryServiceLine = serviceLines[0];
     const corpDomain = extractCorporateDomain(body.website || '', email);
     const companyName = inferCompanyName(body.companyName || '', name, corpDomain);
-    const sourceLabel = `Inbound · ${sourceSite}`;
     const sourceUrl = `https://${sourceSite.replace(/^https?:\/\//i, '')}${sourcePage.startsWith('/') ? sourcePage : `/${sourcePage}`}`;
 
     const metaLines: string[] = [
@@ -252,125 +206,33 @@ export async function POST(req: NextRequest) {
       .join('\n')
       .trim();
 
-    // 1. Find existing company via corporate domain or existing contact email
-    let existingContact = await db.findContactByEmail(email);
-    let company = corpDomain ? await db.findCompanyByDomain(corpDomain) : null;
-    if (!company && existingContact) {
-      const allCompanies = await db.listCompanies();
-      company = allCompanies.find((c) => c.id === existingContact!.company_id) || null;
-    }
-
     const buyingSignal = `Inbound website inquiry (${sourceSite}): ${serviceFocus || primaryServiceLine}${
       body.budgetRange ? ` · Budget: ${body.budgetRange.trim()}` : ''
     }`;
 
-    let companyCreated = false;
-    if (!company) {
-      company = await db.createCompany({
-        name: companyName,
-        website: (body.website || (corpDomain ? `https://${corpDomain}` : '')).trim(),
-        domain: corpDomain,
-        industry: (body.industry || '').trim(),
-        region: (body.region || '').trim(),
-        company_size: '',
-        source: sourceLabel,
-        source_url: sourceUrl,
-        source_post_title: serviceFocus || `Inbound lead from ${sourceSite}`,
-        source_post_excerpt: message.slice(0, 320),
-        source_posted_at: todayIsoDate(),
-        date_found: todayIsoDate(),
-        buying_signal: buyingSignal,
-        proposed_pitch:
-          primaryServiceLine === 'business_systems' || primaryServiceLine === 'ai_agents'
-            ? 'Schedule discovery call & share interactive ACES workflow prototype'
-            : inferRecommendedOutcomeOffer(serviceLines, `${serviceFocus} ${message}`).pitchLine,
-        service_fit: serviceLines,
-        fit_tier: 'high',
-        priority: 'P0',
-        recent_funding: '',
-        funding_date: '',
-        outreach_wave: 'Inbound',
-        instagram_url: normalizeSocialUrl(body.instagramUrl || '', 'instagram'),
-        facebook_url: normalizeSocialUrl(body.facebookUrl || '', 'facebook'),
-        owner_id: ownerId,
-        notes: fullNotes,
-        created_by: ownerId,
-      });
-      companyCreated = true;
-    } else {
-      const mergedServiceFit = Array.from(new Set([...(company.service_fit || []), ...serviceLines]));
-      const appendedNotes = company.notes
-        ? `${company.notes}\n\n--- New Inbound Inquiry (${todayIsoDate()}) ---\n${fullNotes}`
-        : fullNotes;
-      company = await db.updateCompany(company.id, {
-        service_fit: mergedServiceFit,
-        fit_tier: 'high',
-        priority: 'P0',
-        buying_signal: buyingSignal,
-        notes: appendedNotes,
-        owner_id: company.owner_id || ownerId,
+    const { data, error } = await client.rpc('capture_inquiry', { p: {
+      submissionId, sourceSite, sourcePage, serviceCode: body.serviceCode, serviceFocus,
+      consent: body.consent, notifyEmail: body.notifyEmail, name, email, message,
+      companyName, serviceLines, domain: corpDomain, sourceUrl, buyingSignal, notes: fullNotes,
+      website: body.website || (corpDomain ? `https://${corpDomain}` : ''),
+      industry: body.industry || '', region: body.region || '',
+      instagramUrl: normalizeSocialUrl(body.instagramUrl || '', 'instagram'),
+      facebookUrl: normalizeSocialUrl(body.facebookUrl || '', 'facebook'),
+      pitch: primaryServiceLine === 'business_systems' || primaryServiceLine === 'ai_agents'
+        ? 'Schedule discovery call & share interactive ACES workflow prototype'
+        : inferRecommendedOutcomeOffer(serviceLines, `${serviceFocus} ${message}`).pitchLine,
+    } });
+    if (error || !data?.ok || !data.opportunityId || data.submissionId !== submissionId) {
+      return jsonError('Could not confirm CRM capture. Retry with the same submission ID.', 500);
+    }
+    if (data.emailQueued) {
+      after(async () => {
+        try { await deliverEmail(data.id); }
+        catch { console.error('Inquiry email worker unavailable. Retry scheduled.'); }
       });
     }
-
-    // 2. Create or reuse contact
-    let contactCreated = false;
-    if (!existingContact) {
-      existingContact = await db.createContact({
-        company_id: company.id,
-        full_name: name,
-        role: 'Inbound Inquiry',
-        email,
-        linkedin_url: '',
-        whatsapp: '',
-        phone: '',
-        preferred_channel: 'email',
-        is_primary: true,
-        notes: `Submitted via ${sourceSite}${sourcePage}`,
-      });
-      contactCreated = true;
-    }
-
-    // 3. Always create a tracked New Opportunity for this inquiry
-    const oppTitle = serviceFocus
-      ? `${company.name} — ${serviceFocus}`
-      : `${company.name} — Inbound ${sourceSite} Inquiry`;
-
-    const opportunity = await db.createOpportunity({
-      company_id: company.id,
-      title: oppTitle.slice(0, 180),
-      owner_id: company.owner_id || ownerId,
-      stage: 'new',
-      service_line: primaryServiceLine,
-      estimated_value: 0,
-      next_action: `Respond to inbound inquiry from ${name} (${sourceSite})`,
-      next_action_date: todayIsoDate(),
-      paused_until: null,
-      source: sourceLabel,
-      template_id: null,
-      lost_reason: '',
-      notes: fullNotes,
-      created_by: ownerId,
-    });
-
-    return jsonOk(
-      {
-        ok: true,
-        companyId: company.id,
-        contactId: existingContact.id,
-        opportunityId: opportunity.id,
-        ownerId: company.owner_id || ownerId,
-        serviceLine: primaryServiceLine,
-        sourcePage: sourcePage || null,
-        serviceFocus: serviceFocus || null,
-        submissionId: submissionId || null,
-        companyCreated,
-        contactCreated,
-      },
-      201
-    );
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Failed to ingest inbound lead.';
-    console.error('aces_inbound_lead_error', msg);
-    return jsonError('Failed to record inbound lead.', 500);
+    return jsonOk(data, data.duplicate ? 200 : 201);
+  } catch {
+    return jsonError('Inbound lead storage unavailable.', 503);
   }
 }

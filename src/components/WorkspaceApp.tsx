@@ -64,6 +64,7 @@ import CompaniesView from './CompaniesView';
 import CompanyDrawer from './CompanyDrawer';
 import CompanyProfileView from './CompanyProfileView';
 import ContactsView from './ContactsView';
+import InquiryDeliveries from './InquiryDeliveries';
 import DashboardView from './DashboardView';
 import DiscoveryView from './DiscoveryView';
 import EmployeeDrawer from './EmployeeDrawer';
@@ -851,6 +852,9 @@ export default function WorkspaceApp({ initialData, emailDealId, pilot }: { pilo
             />
           )}
 
+          {activeTab === 'dashboard' && data.storageMode === 'supabase' && (
+            <InquiryDeliveries admin={data.currentUser.role === 'admin'} />
+          )}
           {activeTab === 'dashboard' && (
             <DashboardView
               team={data.team}
